@@ -13,9 +13,6 @@ function createPopover({ root, layer, panel, signal, onClose, closeOnBlur = true
   function place(align) {
     const edge = 8;
     const at = anchor.getBoundingClientRect();
-    const top = Math.round(at.bottom + 6);
-    panel.style.maxHeight = Math.max(96, window.innerHeight - top - edge) + "px";
-    panel.style.top = top + "px";
     const width = panel.offsetWidth;
     const wanted = align === "end" ? at.right - width : at.left;
     panel.style.left = Math.round(Math.max(edge, Math.min(wanted, window.innerWidth - width - edge))) + "px";

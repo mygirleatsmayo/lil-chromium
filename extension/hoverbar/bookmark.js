@@ -8,6 +8,8 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
   const form = element("form", "", "", { autocomplete: "off" });
   const name = element("input", "", "", { type: "text", id: "bm-name", spellcheck: "false" });
   const folder = element("select", "", "", { id: "bm-folder" });
+  const picker = element("span", "picker");
+  picker.append(folder, icon("expand_more"));
   const remove = element("button", "btn quiet", "Remove", { type: "button" });
   const done = element("button", "btn primary", "Done", { type: "submit" });
   const buttons = element("div", "buttons");
@@ -17,7 +19,7 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     element("label", "", "Name", { for: "bm-name" }),
     name,
     element("label", "", "Folder", { for: "bm-folder" }),
-    folder,
+    picker,
     buttons
   );
   panel.appendChild(form);
@@ -78,6 +80,7 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     popover.open(anchor, { align: "end" });
     name.focus();
     name.select();
+    name.scrollLeft = 0; // a long name shows its start
   }
 
   // Done, Return and a press elsewhere keep the edits. Escape and Remove don't.

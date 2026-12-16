@@ -104,39 +104,44 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
 .url { display: flex; align-items: center; justify-content: center; padding: 0 62px; white-space: nowrap; cursor: text; }
 .url:hover { background: var(--field-hover); }
 .url span { overflow: hidden; text-overflow: ellipsis; }
-.url .strong { flex: 0 1 auto; font-weight: 600; }
-.url .muted { flex: 0 1000 auto; color: var(--fg-2); }
+/* The part that names the page gives way last. */
+.url .strong { flex: none; max-width: 100%; font-weight: 600; }
+.url .muted { flex: 0 1 auto; color: var(--fg-2); }
 .addr { padding: 0 62px 0 12px; background: var(--field-edit); box-shadow: inset 0 0 0 0.5px var(--field-line), 0 0 0 2px var(--accent); cursor: text; user-select: text; -webkit-user-select: text; }
 .addr:focus-visible { outline: none; } /* the ring above is drawn for the pointer too, as in the browser */
 .addr::placeholder { color: var(--fg-2); }
 .addr::selection, .bookmark input::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .inset { position: absolute; top: 2px; right: 2px; display: flex; gap: 1px; }
 .inset .btn { width: 28px; height: 26px; border-radius: 7px; }
+/* The star speaks for the page shown, not for an address being typed. */
+.editing .star { display: none; }
+.editing .addr { padding-right: 34px; }
 .star.on { color: var(--accent); }
 
-/* ---- Popovers ------------------------------------------------------------ */
+/* ---- Popovers: all hang just below the bar ------------------------------- */
 
 .omni, .menu, .bookmark, .tip {
   position: fixed;
+  top: 49px;
   background: var(--pop);
   backdrop-filter: blur(30px) saturate(1.6);
   box-shadow: var(--pop-shadow);
   border-radius: 12px;
 }
-.omni, .menu, .bookmark { display: none; padding: 5px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; outline: none; }
+.omni, .menu, .bookmark { display: none; max-height: calc(100vh - 57px); padding: 5px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; outline: none; }
 .omni.open, .menu.open, .bookmark.open { display: block; animation: appear 90ms ease-out; }
 @keyframes appear { from { opacity: 0; } }
 
 .menu { min-width: 220px; max-width: min(320px, calc(100vw - 16px)); }
 .menu.history { width: min(320px, calc(100vw - 16px)); }
-.item, .orow { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 9px; border-radius: 7px; white-space: nowrap; outline: none; }
+.item, .orow { display: flex; align-items: center; gap: 9px; height: 26px; padding: 0 9px; border-radius: 7px; white-space: nowrap; outline: none; }
 .item:focus, .orow.sel { background: var(--sel); }
 .item .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .item .key { margin-left: 18px; }
 .item .check { margin-left: 18px; }
 .heading, .note { padding: 5px 9px 3px; font-size: 11px; font-weight: 600; color: var(--fg-2); }
 .note { font-weight: 400; padding-bottom: 5px; }
-.sep { height: 1px; background: var(--line); margin: 5px 9px; }
+.sep { border-top: 1px solid var(--line); margin: 5px 9px; }
 .dot { width: 10px; height: 10px; margin: 0 3px; border-radius: 50%; flex: none; }
 .site { width: 16px; height: 16px; flex: none; color: var(--fg-2); }
 .site img { width: 16px; height: 16px; display: block; border-radius: 3px; }
@@ -161,7 +166,9 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
   background-color: var(--field);
   box-shadow: inset 0 0 0 0.5px var(--field-line);
 }
-.bookmark select { padding: 0 4px; }
+.bookmark select { appearance: none; padding-right: 28px; text-overflow: ellipsis; }
+.picker { position: relative; min-width: 0; }
+.picker .ico { --ico: 16px; position: absolute; top: 6px; right: 7px; color: var(--fg-2); pointer-events: none; }
 .bookmark input { cursor: text; user-select: text; -webkit-user-select: text; }
 .bookmark option { background: var(--pop-opaque); color: var(--fg); }
 .bookmark .buttons { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
@@ -175,7 +182,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
 
 .toast {
   position: fixed;
-  top: 54px;
+  top: 52px;
   left: 50%;
   display: flex;
   align-items: center;
@@ -227,7 +234,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
   .trail { gap: 0; }
   /* Both are in the caret menu. */
   .inset { display: none; }
-  .url, .addr { padding: 0 10px; }
+  .url, .addr, .editing .addr { padding: 0 10px; }
   .editing .reload, .editing .promote { display: none; }
 }
 
@@ -273,7 +280,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
     --line: var(--fg);
     --pop-shadow: 0 0 0 1px var(--fg), 0 10px 32px rgba(0, 0, 0, 0.3);
   }
-  .url, .addr, .bookmark input, .bookmark select { box-shadow: inset 0 0 0 1px var(--field-line); }
+  .url, .bookmark input, .bookmark select { box-shadow: inset 0 0 0 1px var(--field-line); }
   .toast { box-shadow: 0 0 0 1px #fff; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -290,6 +297,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
   .omni, .menu, .bookmark, .tip { background: Canvas; }
   .item:focus, .orow.sel { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .item:focus *, .orow.sel * { color: inherit; }
+  .btn.primary { color: HighlightText; forced-color-adjust: none; }
   .btn:hover, .btn[aria-expanded="true"] { outline: 1px solid Highlight; }
   .btn[aria-disabled="true"] { color: GrayText; opacity: 1; }
   .dot { forced-color-adjust: none; }

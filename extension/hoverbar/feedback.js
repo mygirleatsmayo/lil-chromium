@@ -81,7 +81,6 @@ function createTooltips({ root, layer, blocked }) {
     tip.style.left = "0px"; // measure at full width
     const room = window.innerWidth - tip.offsetWidth - 8;
     tip.style.left = Math.round(Math.max(8, Math.min(at.left + at.width / 2 - tip.offsetWidth / 2, room))) + "px";
-    tip.style.top = Math.round(at.bottom + 7) + "px";
     tip.classList.add("show");
   }
   function hide() {

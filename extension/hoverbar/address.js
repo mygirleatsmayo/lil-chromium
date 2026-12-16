@@ -27,6 +27,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     input.value = location.href;
     input.focus();
     input.select();
+    input.scrollLeft = 0; // a long address shows its start
   }
 
   function stop() {
@@ -71,8 +72,8 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     } else {
       const slot = siteIconSlot();
       icons.fill(slot, suggestion.url);
-      row.append(slot, element("span", "title", suggestion.title || suggestion.host));
-      if (suggestion.title) row.append(element("span", "host", suggestion.host));
+      row.append(slot, element("span", "title", suggestion.title));
+      if (suggestion.title !== suggestion.host) row.append(element("span", "host", suggestion.host));
     }
     row.addEventListener("mousemove", () => {
       if (chosen !== i) choose(i);
@@ -89,8 +90,6 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     const short = at.width < 340;
     list.style.left = (short ? edge : at.left) + "px";
     list.style.width = (short ? window.innerWidth - 2 * edge : at.width) + "px";
-    list.style.top = at.bottom + 8 + "px";
-    list.style.maxHeight = window.innerHeight - at.bottom - 16 + "px";
     list.classList.add("open");
     input.setAttribute("aria-expanded", "true");
   }
@@ -113,7 +112,12 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     const ask = ++asked; // supersedes any reply still pending
     const resp = await send({ action: "omnibox", query: q });
     if (ask !== asked || root.activeElement !== input) return;
-    const found = ((resp && resp.suggestions) || []).map(({ url, title, host }) => ({ type: "history", url, title, host }));
+    const found = ((resp && resp.suggestions) || []).map(({ url, title, host }) => ({
+      type: "history",
+      url,
+      title: title || host,
+      host,
+    }));
     suggestions = [...found, { type: "search", title: `Search ${searchEngine()} for “${q}”`, query: q }];
     show();
   }
