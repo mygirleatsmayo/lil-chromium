@@ -1601,6 +1601,25 @@ test("automatic Lil Nap independently skips a dirty-form lil when the form guard
   assert.equal(env.registry()[String(lil.id)].slept, undefined);
 });
 
+test("unsent form text keeps a lil awake after the worker restarts, until its page is gone", async () => {
+  const env = await boot();
+  const lil = await openTitledLil(env, { url: "https://idle.example/", title: "Idle Docs" });
+  await applySleepConfig(env, { enabled: true, afterMinutes: 45, audioGuard: false, formGuard: true, whitelist: [] });
+  await env.message({ action: "formDirty", dirty: true }, sender(lil));
+  await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.restartWorker();
+  await parkIdle(env, lil, 46);
+
+  await env.alarm();
+  assert.equal(lilTab(env, lil).url, "https://idle.example/", "the text is still in the page");
+
+  // The form is submitted: its page goes before it can report itself clean.
+  await env.committed({ tabId: lil.tabs[0].id });
+  await parkIdle(env, lil, 46);
+  await env.alarm();
+  assert.equal(env.registry()[String(lil.id)].slept, true);
+});
+
 test("automatic Lil Nap independently skips a whitelisted domain", async () => {
   const env = await boot();
   const lil = await openTitledLil(env, { url: "https://mail.google.com/inbox", title: "Mail" });

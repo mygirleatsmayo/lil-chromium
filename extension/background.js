@@ -2373,7 +2373,7 @@ async function runSweep() {
       const tab = tabs && tabs[0];
       if (!tab) continue;
       if (ctx.sleep.audioGuard && tab.audible) continue; // playing audio
-      if (ctx.sleep.formGuard && dirtyTabs.has(tab.id)) continue; // unsubmitted form
+      if (ctx.sleep.formGuard && (await hasUnsentInput(tab.id))) continue; // unsubmitted form
       // Page guards (local, whitelist) run inside sleepLil, on the page it naps.
       await sleepLil(windowId, { keepAwake: (parsed) => pageKeepsAwake(ctx.sleep, parsed) });
     }
@@ -2407,7 +2407,27 @@ async function cleanupOrphanCaptures() {
 // FORM-DIRTY + INTERACTION STATE (fed by the content script).
 // ===========================================================================
 
-const dirtyTabs = new Set(); // tab ids with unsubmitted form input
+// A tab with unsent form input has a key in chrome.storage.session: the overlay
+// reports only changes, and the worker can sleep and wake between them.
+const formDirtyKey = (tabId) => "formDirty:" + tabId;
+
+function setFormDirty(tabId, dirty) {
+  const key = formDirtyKey(tabId);
+  const change = dirty ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key);
+  return safe(change, "set form dirty");
+}
+
+async function hasUnsentInput(tabId) {
+  const key = formDirtyKey(tabId);
+  return !!((await safe(chrome.storage.session.get(key), "get form dirty")) || {})[key];
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => void setFormDirty(tabId, false));
+// The flag is about one document, and a submit can navigate away before the page
+// reports itself clean. A document back from the cache reports again.
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
+  if (frameId === 0) void setFormDirty(tabId, false);
+});
 
 async function refreshLastInteraction(windowId) {
   if (windowId === undefined) return;
@@ -3026,10 +3046,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "formDirty": {
-          if (senderTabId !== undefined) {
-            if (msg.dirty) dirtyTabs.add(senderTabId);
-            else dirtyTabs.delete(senderTabId);
-          }
+          if (senderTabId !== undefined) await setFormDirty(senderTabId, !!msg.dirty);
           sendResponse({ ok: true });
           return;
         }

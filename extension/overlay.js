@@ -211,6 +211,17 @@
       { capture: true, signal }
     );
 
+    // Back from the cache: the worker dropped this page's flag when it left.
+    window.addEventListener(
+      "pageshow",
+      (e) => {
+        if (!e.persisted) return;
+        reportedDirty = false;
+        scheduleReport();
+      },
+      { signal }
+    );
+
     // Selects, ranges and colors are left out: untouched, they can already
     // differ from their markup default.
     if (pageInUse) {
