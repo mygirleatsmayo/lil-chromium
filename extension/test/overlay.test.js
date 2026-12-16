@@ -86,6 +86,26 @@ test("arrow keys still navigate suggestions without leaking to the page", async 
   assert.equal(back.defaultPrevented, false);
 });
 
+test("a suggestion with no title shows its address, so two of one site differ", async () => {
+  const page = await mountOverlay({
+    omnibox: [
+      { url: "https://github.com/pulls", title: "", host: "github.com" },
+      { url: "https://github.com/issues", title: "Issues", host: "github.com" },
+    ],
+  });
+  page.key(page.window, "l", { metaKey: true });
+  page.addr.value = "git";
+  page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  await page.flush();
+
+  const rows = [...page.omni.querySelectorAll(".orow")].slice(0, 2);
+  assert.deepEqual(rows.map((row) => [...row.querySelectorAll(".title, .detail")].map((part) => part.textContent)), [
+    ["github.com", "/pulls"],
+    ["Issues", "github.com"],
+  ]);
+});
+
 test("clicking the Search row searches for the typed text, even when it names a destination (#39)", async () => {
   const page = await mountOverlay();
   page.key(page.window, "l", { metaKey: true });

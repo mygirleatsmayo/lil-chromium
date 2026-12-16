@@ -3,7 +3,7 @@
 
 function createAddress({ root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
   const DEBOUNCE_MS = 120;
-  let suggestions = []; // [{type: "history"|"search", url?, title, host?, query?}]
+  let suggestions = []; // [{type: "history"|"search", url?, title, detail?, query?}]
   let chosen = -1;
   let debounce = null;
   let asked = 0;
@@ -73,7 +73,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
       const slot = siteIconSlot();
       icons.fill(slot, suggestion.url);
       row.append(slot, element("span", "title", suggestion.title));
-      if (suggestion.title !== suggestion.host) row.append(element("span", "host", suggestion.host));
+      if (suggestion.detail) row.append(element("span", "detail", suggestion.detail));
     }
     row.addEventListener("mousemove", () => {
       if (chosen !== i) choose(i);
@@ -112,12 +112,12 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     const ask = ++asked; // supersedes any reply still pending
     const resp = await send({ action: "omnibox", query: q });
     if (ask !== asked || root.activeElement !== input) return;
-    const found = ((resp && resp.suggestions) || []).map(({ url, title, host }) => ({
-      type: "history",
-      url,
-      title: title || host,
-      host,
-    }));
+    const found = ((resp && resp.suggestions) || []).map(({ url, title, host }) => {
+      if (title) return { type: "history", url, title, detail: host };
+      // Untitled: name the page by its address, so two of one site differ.
+      const { strong, muted } = Object.fromEntries(addressParts(url));
+      return { type: "history", url, title: strong, detail: muted };
+    });
     suggestions = [...found, { type: "search", title: `Search ${searchEngine()} for “${q}”`, query: q }];
     show();
   }

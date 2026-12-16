@@ -148,7 +148,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
 
 .omni .orow { height: 32px; }
 .orow .title { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.orow .host { flex: 1 1000 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
+.orow .detail { flex: 1 1000 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
 .orow > .ico { color: var(--fg-2); }
 
 /* ---- Bookmark panel ------------------------------------------------------ */
