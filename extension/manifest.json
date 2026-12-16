@@ -38,7 +38,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["sleep.html", "sleep.js", "assets/sleeping-lil-data.js"],
+      "resources": ["sleep.html", "sleep.js"],
       "matches": ["<all_urls>"]
     }
   ],
