@@ -22,10 +22,12 @@ source "${SCRIPT_DIR}/channel.sh"
 APP_EXECUTABLE="LilChromiumApp"
 HOST_EXECUTABLE="lilchromium-host"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd)"
-VERSION="$(git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null || true)"
-if [[ -z "${VERSION}" ]]; then
-  VERSION="0.0.0+unknown"
-fi
+# App and extension ship as one product, so they share one version: the
+# extension manifest's. The build number is the commit count, which macOS and
+# any updater can compare; the commit says exactly what was built.
+VERSION="$(plutil -extract version raw "${REPO_ROOT}/extension/manifest.json")"
+BUILD="$(git -C "${REPO_ROOT}" rev-list --count HEAD)"
+COMMIT="$(git -C "${REPO_ROOT}" describe --always --dirty --exclude '*')"
 
 BUILD_DIR="${MAC_DIR}/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
@@ -34,7 +36,7 @@ MACOS_DIR="${CONTENTS}/MacOS"
 RESOURCES_DIR="${CONTENTS}/Resources"
 
 # --- Build -------------------------------------------------------------------
-echo "==> Version ${VERSION}"
+echo "==> Version ${VERSION} (${BUILD}, ${COMMIT})"
 echo "==> Building (swift build -c release) in ${MAC_DIR}"
 ( cd "${MAC_DIR}" && swift build -c release )
 
@@ -98,7 +100,9 @@ ${CHANNEL_PLIST}
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>${VERSION}</string>
+	<string>${BUILD}</string>
+	<key>LilCommit</key>
+	<string>${COMMIT}</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
