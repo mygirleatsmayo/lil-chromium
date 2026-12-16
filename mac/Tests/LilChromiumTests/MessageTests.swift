@@ -347,7 +347,7 @@ struct MessageTests {
     @Test(arguments: [
         ("https://example.com/docs", true),
         ("HTTP://localhost:5173/", true),
-        ("file:///Users/luke/index.html", true),
+        ("file:///Users/me/index.html", true),
         ("chrome://settings/", false),
         ("javascript:alert(1)", false),
         ("", false),
