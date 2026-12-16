@@ -21,25 +21,26 @@ struct PaletteRowsTests {
         return model
     }
 
-    /// Typed text that names a site puts that site's origin first — not a deep
-    /// page that happens to mention it.
-    @Test func partialSiteNameRanksTheOriginFirst() throws {
-        let rows = try makeModel().rows(for: "gi")
+    /// Typed text that starts a site's name completes to it, so the site leads —
+    /// not a deep page that happens to mention it.
+    @Test func partialSiteNameLeadsWithTheOrigin() throws {
+        let rows = try makeModel().rows(typing: "gi")
 
         #expect(rows.first?.kind == .history)
         #expect(rows.first?.actionURL == "https://github.com")
         #expect(rows.first?.subtitle == "github.com")
     }
 
-    /// The search row always sits at position 2 for a non-URL query, built from
-    /// the configured search engine.
-    @Test func searchRowFollowsTheTopHit() throws {
+    /// The search row leads the typed text's own rows, built from the
+    /// configured search engine.
+    @Test func searchRowLeadsHistory() throws {
         let rows = try makeModel().rows(for: "gi")
 
-        #expect(rows[1].kind == .search)
-        #expect(rows[1].title == "Search Kagi for “gi”")
-        #expect(rows[1].actionURL == "https://kagi.com/search?q=gi")
-        #expect(rows[1].subtitle == "kagi.com")
+        #expect(rows[0].kind == .search)
+        #expect(rows[0].title == "Search Kagi for “gi”")
+        #expect(rows[0].actionURL == "https://kagi.com/search?q=gi")
+        #expect(rows[0].subtitle == "kagi.com")
+        #expect(rows[1].actionURL == "https://github.com")
     }
 
     /// A query nothing matches still offers a search — the palette never dead-ends.
@@ -70,22 +71,11 @@ struct PaletteRowsTests {
 
     /// One chatty site cannot flood the list, and `www.` is not a separate site.
     @Test func oneSiteCannotFloodTheList() throws {
-        let rows = try makeModel().rows(for: "example")
+        let rows = try makeModel().rows(typing: "example")
 
         #expect(rows.filter { $0.host == "example.com" }.count == 3, "at most 3 rows per host")
         #expect(Set(rows.map(\.actionURL)).count == rows.count, "no row repeats a URL")
         #expect(rows.first?.actionURL == "https://example.com")
-    }
-
-    /// The same page revisited with drifting query strings is one destination,
-    /// not three near-identical rows.
-    @Test func nearDuplicatePagesShowOnce() throws {
-        let rows = try makeModel().rows(for: "posts")
-
-        let pages = rows.filter { $0.kind == .history }
-        #expect(pages.count == 1, "?q=sys / ?q=syst / ?q=syste are one page")
-        let page = try #require(pages.first)
-        #expect(page.actionURL.contains("example.com/posts"))
     }
 
     /// An empty palette lists frequent sites and offers no search row.
@@ -170,6 +160,16 @@ struct PaletteSettingsAccessTests {
     }
 }
 
+extension PaletteModel {
+    /// The rows the palette shows once `text` is typed into an empty field: an
+    /// inline completion on top, if there is one, then the text's own rows.
+    func rows(typing text: String) -> [PaletteRow] {
+        var field = PaletteCompletionTests.Field(palette: self)
+        field.type(text)
+        return field.rows
+    }
+}
+
 /// Shared history fixtures for palette suites that build their own history.
 /// A suite adds standing pages through `baseHistory`.
 protocol PaletteHistoryFixture {
@@ -214,36 +214,71 @@ extension PaletteHistoryFixture {
     }
 }
 
-/// Row ORDER around the Search action (issue #13).
-///
-/// The rule under test: for non-empty, non-URL text, only a contiguous literal
-/// match inside the distinctive label of a history entry's registrable domain
-/// may sit above Search. Public suffixes (e.g. `com`) never promote.
-/// Every assertion names rows and action URLs in order — never a score.
+/// Row order (issue #59): Search leads history unless the field completes to an
+/// origin, and history follows Firefox's model (`Ranking`). Every assertion
+/// names rows and action URLs in order — never a score. Cases the hoverbar
+/// shares are in `fixtures/history-ranking.json`.
 struct PaletteOrderingTests: PaletteHistoryFixture {
 
-    // MARK: - Above Search: literal registrable-domain matches
+    // MARK: - What leads Search
 
-    /// "git" prefixes the registrable domain github.com, so the site leads.
-    @Test func registrableDomainPrefixLeadsSearch() {
-        let rows = model(visit("https://github.com/", title: "GitHub")).rows(for: "git")
-
-        #expect(rows.map(\.kind) == [.history, .search])
-        #expect(rows[0].actionURL == "https://github.com")
-    }
-
-    /// "hub" sits inside github.com — an interior match is as eligible as a prefix.
-    @Test func registrableDomainInteriorMatchLeadsSearch() {
-        let rows = model(visit("https://github.com/", title: "GitHub")).rows(for: "hub")
+    /// "git" starts github.com, so the field completes to it and it leads.
+    @Test(.bug(id: 59)) func theCompletedOriginLeadsSearch() {
+        let rows = model(visit("https://github.com/", title: "GitHub")).rows(typing: "git")
 
         #expect(rows.map(\.kind) == [.history, .search])
         #expect(rows[0].actionURL == "https://github.com")
     }
 
-    // MARK: - Below Search: everything else
+    /// "hub" sits inside github.com, which completes nothing.
+    @Test(.bug(id: 59)) func anOriginThatOnlyContainsTheTextFollowsSearch() {
+        let rows = model(visit("https://github.com/", title: "GitHub")).rows(typing: "hub")
 
-    /// "news" matches only the subdomain of news.ycombinator.com, so Search leads.
-    @Test func subdomainOnlyMatchStaysBelowSearch() {
+        #expect(rows.map(\.kind) == [.search, .history])
+        #expect(rows[1].actionURL == "https://github.com")
+    }
+
+    /// Of the origins that start with the text, the most frecent completes. A
+    /// more frecent one that only contains it stays in its place in the list.
+    @Test(.bug(id: 59)) func theCompletionIsTheMostFrecentOriginThatStartsWithTheText() {
+        let rows = model(
+            visit("https://hub.example/", title: "Example", visits: 5),
+            visit("https://hubspot.com/", title: "HubSpot", visits: 20),
+            visit("https://github.com/", title: "Code hosting", visits: 90, typed: 30)
+        ).rows(typing: "hub")
+
+        #expect(rows.map(\.actionURL) == [
+            "https://hubspot.com",
+            "https://www.startpage.com/sp/search?query=hub",
+            "https://hub.example",
+            "https://github.com",
+        ])
+    }
+
+    // MARK: - Below Search
+
+    /// The daily page beats the rarely visited one whose domain contains the
+    /// text, and that one's origin row.
+    @Test(.bug(id: 59)) func theDailyPageIsDirectlyBelowSearch() {
+        let palette = model(
+            visit("https://github.com/pingtools/app/releases", title: "Releases · pingtools/app", visits: 200, daysAgo: 0),
+            visit("https://track.shippingco.com/status?id=123", title: "Track a parcel", visits: 3, daysAgo: 75)
+        )
+
+        #expect(palette.rows(typing: "ping").map(\.actionURL) == [
+            "https://www.startpage.com/sp/search?query=ping",
+            "https://github.com/pingtools/app/releases",
+            "https://track.shippingco.com",
+            "https://track.shippingco.com/status?id=123",
+        ])
+        #expect(palette.rows(typing: "shippi").dropFirst().map(\.actionURL) == [
+            "https://track.shippingco.com",
+            "https://track.shippingco.com/status?id=123",
+        ])
+    }
+
+    /// A subdomain matches as any other part of the URL does.
+    @Test func subdomainMatchStaysBelowSearch() {
         let rows = model(
             visit("https://news.ycombinator.com/", title: "Hacker News")
         ).rows(for: "news")
@@ -252,7 +287,7 @@ struct PaletteOrderingTests: PaletteHistoryFixture {
         #expect(rows[1].actionURL == "https://news.ycombinator.com")
     }
 
-    /// A title word is not a domain, so "gizmo" searches first.
+    /// The origin's own row isn't listed for a word only its page has.
     @Test func titleOnlyMatchStaysBelowSearch() {
         let rows = model(
             visit("https://github.com/", title: "GitHub", visits: 50),
@@ -263,7 +298,6 @@ struct PaletteOrderingTests: PaletteHistoryFixture {
         #expect(rows[1].actionURL == "https://github.com/acme/app/commit/1")
     }
 
-    /// A path segment is not a domain either.
     @Test func pathOnlyMatchStaysBelowSearch() {
         let rows = model(
             visit("https://example.com/", title: "Example", visits: 50),
@@ -274,7 +308,6 @@ struct PaletteOrderingTests: PaletteHistoryFixture {
         #expect(rows[1].actionURL == "https://example.com/pricing")
     }
 
-    /// Nor is a query string.
     @Test func queryStringOnlyMatchStaysBelowSearch() {
         let rows = model(visit("https://example.com/s?q=telescope", title: "Results")).rows(for: "telescope")
 
@@ -296,109 +329,17 @@ struct PaletteOrderingTests: PaletteHistoryFixture {
         #expect(rows.map(\.kind) == [.search])
     }
 
-    // MARK: - Fuzzy matches
-
-    /// Approximate matches stay available, but a subsequence scattered across a
-    /// title cannot outrank a dense one — the gap penalty is what separates them.
-    /// Both sit below Search because neither touches a registrable domain.
-    @Test func denseFuzzyMatchOutranksAScatteredOne() {
+    /// An origin's frecency is its pages' total, so a site visited across many
+    /// pages outranks one with a single, more visited page.
+    @Test(.bug(id: 59)) func anOriginScoresItsPagesTotal() {
         let rows = model(
-            visit("https://example.com/", title: "Example", visits: 50),
-            visit("https://example.com/2", title: "Sunny Weather Update Info"),
-            visit("https://example.com/1", title: "SwiftUI Basics")
-        ).rows(for: "swui")
+            visit("https://one.example/a", visits: 20),
+            visit("https://many.example/a", visits: 10),
+            visit("https://many.example/b", visits: 10),
+            visit("https://many.example/c", visits: 10)
+        ).rows(for: "")
 
-        #expect(rows.map(\.kind) == [.search, .history, .history])
-        #expect(rows[1].actionURL == "https://example.com/1", "dense subsequence ranks higher")
-        #expect(rows[2].actionURL == "https://example.com/2", "every match lands on a word boundary, but the gaps are large")
-    }
-
-    // MARK: - Competing eligible domains
-
-    /// Two domains both contain "exa"; the more frecent one takes the row above
-    /// Search and the other falls in below it.
-    @Test func frecencyBreaksTiesBetweenEligibleDomains() {
-        let rows = model(
-            visit("https://examples.org/", title: "Examples", visits: 2, typed: 0),
-            visit("https://example.com/", title: "Example", visits: 90, typed: 30)
-        ).rows(for: "exa")
-
-        #expect(rows.map(\.kind) == [.history, .search, .history])
-        #expect(rows[0].actionURL == "https://example.com")
-        #expect(rows[2].actionURL == "https://examples.org")
-    }
-
-    /// SP1: both domains are eligible, but one is a prefix match (higher tier)
-    /// and the other is a more-frecent interior match. Frecency, not tier,
-    /// chooses the row above Search.
-    @Test func frecencyNotTierChoosesAmongEligibleDomains() {
-        let rows = model(
-            visit("https://hubspot.com/", title: "HubSpot", visits: 20),
-            visit("https://github.com/", title: "GitHub", visits: 90, typed: 30)
-        ).rows(for: "hub")
-
-        #expect(rows.map(\.kind) == [.history, .search, .history])
-        #expect(rows[0].actionURL == "https://github.com")
-        #expect(rows[2].actionURL == "https://hubspot.com")
-    }
-
-    /// NA1: the promoted row (github.com, more frecent) and the inline
-    /// type-ahead host must be the same site. HubSpot is the higher-tier
-    /// prefix; it stays below Search and must not become the ghost text.
-    @Test func promotedRowAndTypeAheadNameTheSameHost() throws {
-        let palette = model(
-            visit("https://hubspot.com/", title: "HubSpot", visits: 20),
-            visit("https://github.com/", title: "GitHub", visits: 90, typed: 30)
-        )
-        let rows = palette.rows(for: "hub")
-
-        try #require(rows.map(\.kind) == [.history, .search, .history])
-        #expect(rows[0].actionURL == "https://github.com")
-        #expect(rows[2].actionURL == "https://hubspot.com")
-        #expect(rows[0].host == "github.com")
-        #expect(palette.results(for: "hub").autocompleteOrigin == rows[0].origin)
-    }
-
-    /// SP2: seven ineligible host-prefix rows would fill the old rank budget
-    /// and drop the eligible interior match, so Search would lead. Eligibility
-    /// is resolved first; github.com stays above Search.
-    @Test func eligibleMatchIsNotEvictedByIneligiblePrefixRows() {
-        let ineligible = ["alpha", "beta", "gamma", "delta", "echo", "foxtrot", "golf"].map {
-            visit("https://hub.\($0).com/", title: $0, visits: 90, typed: 30)
-        }
-        let rows = model(
-            ineligible + [visit("https://github.com/", title: "GitHub", visits: 5)]
-        ).rows(for: "hub")
-
-        #expect(rows[0].kind == .history)
-        #expect(rows[0].actionURL == "https://github.com")
-        #expect(rows[1].kind == .search)
-    }
-
-    // MARK: - Distinctive label only (no TLD matching)
-
-    /// D1: `com` is the public suffix, not the distinctive label, so it cannot
-    /// promote every `.com` site above Search.
-    @Test func bareTLDQueryFallsToSearch() {
-        let rows = model(
-            visit("https://github.com/", title: "GitHub", visits: 90, typed: 30),
-            visit("https://example.com/", title: "Example", visits: 50)
-        ).rows(for: "com")
-
-        #expect(rows[0].kind == .search)
-        #expect(rows.contains { $0.actionURL == "https://github.com" })
-        #expect(rows.contains { $0.actionURL == "https://example.com" })
-    }
-
-    /// D1: the distinctive label still promotes, including under a country-code
-    /// public suffix.
-    @Test func registrableLabelMatchStillPromotes() {
-        let rows = model(
-            visit("https://shop.example.co.uk/", title: "Shop")
-        ).rows(for: "example")
-
-        #expect(rows.map(\.kind) == [.history, .search])
-        #expect(rows[0].actionURL == "https://shop.example.co.uk")
+        #expect(rows.map(\.actionURL) == ["https://many.example", "https://one.example"])
     }
 
     // MARK: - Duplicates and per-host limits
@@ -415,8 +356,8 @@ struct PaletteOrderingTests: PaletteHistoryFixture {
             visit("https://example.com/d", title: "Delta"),
         ]
 
-        let forward = model(history).rows(for: "example").map(\.actionURL)
-        let reversed = model(history.reversed()).rows(for: "example").map(\.actionURL)
+        let forward = model(history).rows(typing: "example").map(\.actionURL)
+        let reversed = model(history.reversed()).rows(typing: "example").map(\.actionURL)
 
         #expect(forward == reversed, "row order is a function of history content, not its arrival order")
         #expect(forward == [
@@ -471,60 +412,14 @@ struct PaletteAnyOrderTests: PaletteHistoryFixture {
         #expect(historyURLs(palette.rows(for: "  fix   gizmo fix  ")) == expected)
     }
 
-    /// The whole-query fuzzy fallback sees the normalized query too.
-    @Test("Extra spaces and repeats don't change a fuzzy-only match", .bug(id: 42))
-    func normalizationReachesTheFuzzyFallback() {
-        let palette = model([visit("https://example.com/1", title: "SwiftUI Basics")])
-        let expected = ["https://example.com/1"]
-
-        #expect(historyURLs(palette.rows(for: "sui bsc")) == expected)
-        #expect(historyURLs(palette.rows(for: "  sui   bsc sui ")) == expected)
-    }
-
-    /// A term that only matches as a scattered subsequence disqualifies the page.
-    @Test("Fuzzy matching never applies to one term of a multi-term query", .bug(id: 42))
-    func fuzzyNeverAppliesPerTerm() {
-        let rows = model([visit("https://example.com/1", title: "SwiftUI Basics")])
-            .rows(for: "basics swui")
-
-        #expect(rows.map(\.kind) == [.search])
-    }
-
-    /// "sui bsc" matches both pages only as a whole-query subsequence. They
-    /// are still found, and the dense match keeps its tier above the more
-    /// frecent scattered one.
-    @Test("Whole-query matches are never lost", .bug(id: 42))
-    func wholeQueryMatchesAreNeverLost() {
-        let rows = model([
-            visit("https://example.com/scattered", title: "Super user interface bus schedule", visits: 10),
-            visit("https://example.com/dense", title: "SwiftUI Basics"),
-        ]).rows(for: "sui bsc")
-
-        #expect(rows.first?.kind == .search)
-        #expect(historyURLs(rows) == ["https://example.com/dense", "https://example.com/scattered"])
-    }
-
     /// Every term of the first page starts a title word; the second page's
-    /// "alignment" only sits inside "realignment". Its weakest term ranks it
-    /// lower despite more visits.
-    @Test("The weakest term sets an any-order match's tier", .bug(id: 42))
-    func weakestTermSetsTheTier() {
+    /// "alignment" only sits inside "realignment". That ranks it lower despite
+    /// more visits.
+    @Test("One word found only inside another ranks the page lower", .bug(id: 42), .bug(id: 59))
+    func everyTermMustStartAWord() {
         let rows = model(gizmoPages).rows(for: "fix alignment gizmo")
 
         #expect(historyURLs(rows) == ["https://example.com/a", "https://example.com/b"])
-    }
-
-    /// "swift basics" is a dense whole-query subsequence of both titles, but only
-    /// "SwiftUI Basics" also has both words as literal title-word prefixes. That
-    /// stronger tier outranks the more frecent fuzzy-only page.
-    @Test("The stronger of whole-query and any-order tiers wins", .bug(id: 42))
-    func strongerTierWins() {
-        let rows = model([
-            visit("https://example.com/fuzzy", title: "Swift basic stats", visits: 20),
-            visit("https://example.com/both", title: "SwiftUI Basics", visits: 5),
-        ]).rows(for: "swift basics")
-
-        #expect(historyURLs(rows) == ["https://example.com/both", "https://example.com/fuzzy"])
     }
 
     @Test("Any-order rows do not depend on history order", .bug(id: 42))
@@ -538,28 +433,12 @@ struct PaletteAnyOrderTests: PaletteHistoryFixture {
         #expect(forward == ["https://example.com/a", "https://example.com/b", "https://example.com/c"])
     }
 
-    /// `/A` and `/a` collapse to one page; with equal signal, the survivor
-    /// is the same whichever the browser reported first.
-    @Test("Case-only duplicates collapse independently of history order", .bug(id: 42))
-    func caseOnlyDuplicatesCollapseDeterministically() {
-        let history = [
-            visit("https://example.com/Gizmo", title: "Gizmo fix"),
-            visit("https://example.com/gizmo", title: "Gizmo fix"),
-        ]
-
-        let forward = historyURLs(model(history).rows(for: "fix gizmo"))
-        let reversed = historyURLs(model(history.reversed()).rows(for: "fix gizmo"))
-
-        #expect(forward == ["https://example.com/Gizmo"])
-        #expect(reversed == forward)
-    }
-
-    /// Both terms hit github.com's registrable label and title, yet the whole
-    /// query is not a literal domain match, so Search still leads.
+    /// Both terms are in github.com and its title, but no origin starts with
+    /// the whole text, so Search still leads.
     @Test("A multi-term query never puts history above Search", .bug(id: 42))
     func multiTermNeverLeadsSearch() {
         let rows = model([visit("https://github.com/", title: "GitHub hub", visits: 90)])
-            .rows(for: "hub git")
+            .rows(typing: "hub git")
 
         #expect(rows.map(\.kind) == [.search, .history])
     }
@@ -581,6 +460,75 @@ struct PaletteAnyOrderTests: PaletteHistoryFixture {
     }
 }
 
+/// Which history entries are one page, so one row (issue #51): Chrome's rule.
+struct PaletteSamePageTests: PaletteHistoryFixture {
+
+    static let onePage = [
+        ("http://example.com/a", "https://example.com/a"),
+        ("https://www.example.com/a", "https://example.com/a"),
+        ("https://example.com:443/a", "https://example.com/a"),
+        ("http://example.com:80/a", "https://example.com/a"),
+        ("https://EXAMPLE.com/a", "https://example.com/a"),
+        ("https://example.com", "https://example.com/"),
+        ("https://example.com/a#top", "https://example.com/a"),
+    ]
+
+    static let twoPages = [
+        ("https://example.com/watch?v=a", "https://example.com/watch?v=b"),
+        ("https://example.com/a?b=1", "https://example.com/a"),
+        ("https://example.com/A", "https://example.com/a"),
+        ("https://example.com/a/", "https://example.com/a"),
+        ("https://example.com:8080/a", "https://example.com:9090/a"),
+        // One host and port is one origin, but only http's 80 and https's 443
+        // are default ports.
+        ("https://example.com:80/a", "http://example.com/a"),
+    ]
+
+    /// Which of `urls` have a row, when all are in history with one title.
+    private func rows(showing urls: [String]) -> [String] {
+        model(urls.map { visit($0, title: "Gizmo") }).rows(for: "gizmo").map(\.actionURL).filter(urls.contains)
+    }
+
+    @Test(.bug(id: 51), arguments: onePage)
+    func oneRowPerPage(_ a: String, _ b: String) {
+        #expect(rows(showing: [a, b]).count == 1)
+        #expect(rows(showing: [a, b]) == rows(showing: [b, a]), "history order never picks the row")
+        #expect(Ranking.isSamePage(a, b))
+    }
+
+    @Test(.bug(id: 51), arguments: twoPages)
+    func differentPagesKeepTheirRows(_ a: String, _ b: String) {
+        #expect(Set(rows(showing: [a, b])) == [a, b])
+        #expect(Ranking.isSamePage(a, b) == false)
+    }
+
+    /// The most visited entry is the page's row, even when another was visited
+    /// more recently; recency only breaks a tie.
+    @Test(.bug(id: 51), arguments: [
+        (visits: 9, daysAgo: 40.0, shows: "https://www.example.com/a"),
+        (visits: 3, daysAgo: 40.0, shows: "https://example.com/a"),
+        (visits: 3, daysAgo: 0.0, shows: "https://www.example.com/a"),
+    ])
+    func theMostVisitedEntryIsTheRow(visits: Int, daysAgo: Double, shows: String) {
+        let rows = model(
+            visit("https://example.com/a", title: "Gizmo", visits: 3),
+            visit("https://www.example.com/a", title: "Gizmo", visits: visits, daysAgo: daysAgo)
+        ).rows(for: "gizmo")
+
+        #expect(rows.map(\.actionURL).filter { $0.hasSuffix("/a") } == [shows])
+    }
+
+    @Test(.bug(id: 51), arguments: ["Sourdough", "Kayak", "Telescope"])
+    func everyVideoIsFoundByItsTitle(_ title: String) {
+        let palette = model(
+            visit("https://www.youtube.com/watch?v=a1", title: "Sourdough - YouTube"),
+            visit("https://www.youtube.com/watch?v=b2", title: "Kayak - YouTube"),
+            visit("https://www.youtube.com/watch?v=c3", title: "Telescope - YouTube")
+        )
+
+        #expect(palette.rows(for: title).map(\.title).contains("\(title) - YouTube"))
+    }
+}
 
 /// The palette settings (issue #43): `maxResults` is the whole row budget,
 /// and `wordMatch` picks any-order (#42) or whole-phrase matching.
@@ -1240,21 +1188,19 @@ struct PaletteCompletionTests {
         #expect(field.pressReturn()?.url == "https://github.com/acme/app/pulls")
     }
 
-    /// Only the dedupe key's trivial differences make two URLs one page; a
-    /// different port or query is a different destination. An explicit
-    /// default port for its own scheme is no port at all.
-    @Test(.bug(id: 38), arguments: [
-        ("https://example.com", "https://www.Example.com/", true),
-        ("https://example.com", "http://example.com", true),
-        ("https://example.com", "https://example.com:8443/", false),
-        ("https://example.com", "https://example.com/?tab=1", false),
-        ("https://example.com", "https://example.com:443/", true),
-        ("http://example.com", "http://example.com:80/", true),
-        ("http://example.com:80/", "https://example.com:443/", true),
-        ("https://example.com", "http://example.com:443/", false),
-    ])
-    func sameDestinationIgnoresOnlyTrivialDifferences(_ a: String, _ b: String, _ same: Bool) {
-        #expect(Ranking.isSameDestination(a, b) == same)
+    /// The row under a completion that opens the same page goes; one that
+    /// names another page on that origin stays.
+    @Test(.bug(id: 38), .bug(id: 51)) func onlyTheSamePageIsRemovedBelowTheCompletion() {
+        let palette = palette([
+            Self.visit("http://www.github.com:80/#readme", "GitHub"),
+            Self.visit("https://github.com/?tab=1", "GitHub tab", visits: 8),
+        ])
+
+        #expect(field(typing: "git", in: palette).rows.map(\.actionURL) == [
+            "http://www.github.com",
+            "https://www.startpage.com/sp/search?query=git",
+            "https://github.com/?tab=1",
+        ])
     }
 
     /// Backspace or Delete on the selected remainder leaves the typed text as
@@ -1329,7 +1275,7 @@ struct PaletteOriginTests: PaletteHistoryFixture {
          opens: "https://www.example.com:8443", shows: "example.com:8443"),
     ])
     func originRowOpensTheSchemeHostAndPortFromHistory(history: String, typed: String, opens: String, shows: String) {
-        let rows = model(visit(history, title: "Wiki")).rows(for: typed)
+        let rows = model(visit(history, title: "Wiki")).rows(typing: typed)
 
         #expect(rows.first?.kind == .history)
         #expect(rows.first?.actionURL == opens)
@@ -1403,10 +1349,10 @@ struct PaletteOriginTests: PaletteHistoryFixture {
         (recent: "https://example.com/a", older: "http://example.com/b", opens: "https://example.com"),
     ])
     func equalFrecencyGoesToTheMostRecentVisit(recent: String, older: String, opens: String) throws {
-        // log10(1 + 9) · 0.5^0 == log10(1 + 99) · 0.5^(30/30) == 1, exactly.
-        try #require(Ranking.frecency(visitCount: 9, typedCount: 0, lastVisitTime: nowMs, nowMs: nowMs)
-            == Ranking.frecency(visitCount: 99, typedCount: 0, lastVisitTime: nowMs - 30 * 86_400_000, nowMs: nowMs))
-        let rows = model(visit(recent, visits: 9, daysAgo: 0), visit(older, visits: 99, daysAgo: 30)).rows(for: "")
+        // Frecency halves every 30 days, so twice the visits a month ago ties.
+        let recent = visit(recent, visits: 5, daysAgo: 0), older = visit(older, visits: 10, daysAgo: 30)
+        try #require(Ranking.frecency(of: recent, nowMs: nowMs) == Ranking.frecency(of: older, nowMs: nowMs))
+        let rows = model(recent, older).rows(for: "")
 
         #expect(rows.map(\.actionURL) == [opens])
     }
@@ -1556,7 +1502,7 @@ struct PaletteOutOfDateTests {
         let newerResults = model.results(for: "newer")
 
         #expect(model.land(olderResults, from: older) == nil)
-        #expect(model.land(newerResults, from: newer)?.rows.first?.host == "newer.example")
+        #expect(model.land(newerResults, from: newer)?.rows.compactMap(\.host) == ["newer.example"])
         // Closing the palette, or Return settling the rows, outdates it too.
         model.outdateRankings()
         #expect(model.land(newerResults, from: newer) == nil)

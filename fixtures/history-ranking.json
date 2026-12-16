@@ -1,0 +1,110 @@
+{
+  "nowMs": 1700000000000,
+  "cases": [
+    {
+      "name": "a page visited daily beats a rarely visited one whose domain contains the word",
+      "history": [
+        {"url": "https://track.shippingco.com/status?id=123", "title": "Track a parcel", "visits": 3, "typed": 0, "daysAgo": 75},
+        {"url": "https://github.com/pingtools/app/releases", "title": "Releases · pingtools/app", "visits": 200, "typed": 0, "daysAgo": 0},
+        {"url": "https://wiki.example/onboarding", "title": "Onboarding", "visits": 40, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "ping", "pages": ["https://github.com/pingtools/app/releases", "https://track.shippingco.com/status?id=123"]},
+        {"query": "shippi", "pages": ["https://track.shippingco.com/status?id=123"]},
+        {"query": "app releases", "pages": ["https://github.com/pingtools/app/releases"]},
+        {"query": "releases app", "pages": ["https://github.com/pingtools/app/releases"]}
+      ]
+    },
+    {
+      "name": "a word that starts a word beats one inside a word, at equal visits or not",
+      "history": [
+        {"url": "https://a.example/1", "title": "Shipping times", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "https://b.example/2", "title": "Ping times", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "https://c.example/3", "title": "Looping videos", "visits": 90, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "ping", "pages": ["https://b.example/2", "https://c.example/3", "https://a.example/1"]},
+        {"query": "times ping", "pages": ["https://b.example/2", "https://a.example/1"]}
+      ]
+    },
+    {
+      "name": "a capital starts a word",
+      "history": [
+        {"url": "https://a.example/1", "title": "Typescript handbook", "visits": 90, "typed": 0, "daysAgo": 1},
+        {"url": "https://b.example/2", "title": "JavaScript guide", "visits": 5, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "script", "pages": ["https://b.example/2", "https://a.example/1"]}
+      ]
+    },
+    {
+      "name": "among equal matches, visits count half every 30 days and typed ones double",
+      "history": [
+        {"url": "https://a.example/10-now", "title": "Recipe", "visits": 10, "typed": 0, "daysAgo": 0},
+        {"url": "https://b.example/90-in-spring", "title": "Recipe", "visits": 90, "typed": 0, "daysAgo": 120},
+        {"url": "https://c.example/10-typed", "title": "Recipe", "visits": 10, "typed": 10, "daysAgo": 0},
+        {"url": "https://d.example/10-last-month", "title": "Recipe", "visits": 10, "typed": 0, "daysAgo": 40},
+        {"url": "https://e.example/15-now", "title": "Recipe", "visits": 15, "typed": 0, "daysAgo": 0}
+      ],
+      "queries": [
+        {"query": "recipe", "pages": ["https://c.example/10-typed", "https://e.example/15-now", "https://a.example/10-now", "https://b.example/90-in-spring", "https://d.example/10-last-month"]}
+      ]
+    },
+    {
+      "name": "every word must occur, in the title or the URL",
+      "history": [
+        {"url": "https://docs.example/gizmo/setup", "title": "Install guide", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "https://docs.example/widget/setup", "title": "Install guide", "visits": 50, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "guide gizmo", "pages": ["https://docs.example/gizmo/setup"]},
+        {"query": "  INSTALL   gizmo ", "pages": ["https://docs.example/gizmo/setup"]},
+        {"query": "gizmo widget", "pages": []},
+        {"query": "gzmo", "pages": []}
+      ]
+    },
+    {
+      "name": "case and diacritics make no difference",
+      "history": [
+        {"url": "https://a.example/1", "title": "Crème brûlée à la Zoë", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "https://b.example/2", "title": "Creme Brulee", "visits": 3, "typed": 0, "daysAgo": 1},
+        {"url": "https://c.example/3", "title": "Οδοσήμανση", "visits": 5, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "creme brulee", "pages": ["https://a.example/1", "https://b.example/2"]},
+        {"query": "BRÛLÉE", "pages": ["https://a.example/1", "https://b.example/2"]},
+        {"query": "zoe", "pages": ["https://a.example/1"]},
+        {"query": "\u0301", "pages": []},
+        {"query": "ΟΔΟΣ", "pages": ["https://c.example/3"]}
+      ]
+    },
+    {
+      "name": "URLs match without their escapes and scheme",
+      "history": [
+        {"url": "https://files.example/My%20Report", "title": "", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "http://jp.example/%E6%9D%B1%E4%BA%AC", "title": "", "visits": 5, "typed": 0, "daysAgo": 1},
+        {"url": "https://shop.example/sale-100%", "title": "", "visits": 5, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "my report", "pages": ["https://files.example/My%20Report"]},
+        {"query": "東京", "pages": ["http://jp.example/%E6%9D%B1%E4%BA%AC"]},
+        {"query": "https://files.example/My%20Report", "pages": ["https://files.example/My%20Report"]},
+        {"query": "sale-100%", "pages": ["https://shop.example/sale-100%"]},
+        {"query": "https", "pages": []},
+        {"query": "https://", "pages": []}
+      ]
+    },
+    {
+      "name": "the same page is one row, its most visited entry",
+      "history": [
+        {"url": "http://www.wiki.example:80/gizmo#top", "title": "Gizmo", "visits": 3, "typed": 0, "daysAgo": 0},
+        {"url": "https://wiki.example/gizmo", "title": "Gizmo", "visits": 9, "typed": 0, "daysAgo": 40},
+        {"url": "https://video.example/watch?v=a", "title": "Gizmo part 1", "visits": 8, "typed": 0, "daysAgo": 1},
+        {"url": "https://video.example/watch?v=b", "title": "Gizmo part 2", "visits": 7, "typed": 0, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "gizmo", "pages": ["https://video.example/watch?v=a", "https://video.example/watch?v=b", "https://wiki.example/gizmo"]}
+      ]
+    }
+  ]
+}
