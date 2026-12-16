@@ -65,6 +65,7 @@ export function createChrome(options = {}) {
   const windows = new Map();
   const tabs = new Map();
   const menus = new Map();
+  const pages = new Map(); // tabId -> content-script receiver for tabs.sendMessage
   const alarms = new Map();
   const history = [...(options.history || [])];
   const tabGroups = [...(options.tabGroups || [])];
@@ -144,7 +145,7 @@ export function createChrome(options = {}) {
       onDetached: makeEvent(),
       onRemoved: makeEvent(),
     },
-    webNavigation: { onCreatedNavigationTarget: makeEvent() },
+    webNavigation: { onCreatedNavigationTarget: makeEvent(), onCommitted: makeEvent() },
     alarms: { onAlarm: makeEvent() },
     contextMenus: { onClicked: makeEvent() },
     commands: { onCommand: makeEvent() },
@@ -357,6 +358,7 @@ export function createChrome(options = {}) {
     windows,
     tabs,
     menus,
+    pages,
     alarms,
     history,
     tabGroups,
@@ -579,13 +581,20 @@ export function createChrome(options = {}) {
       async group({ tabIds, groupId }) {
         for (const id of tabIds || []) {
           const tab = tabs.get(id);
-          if (tab) tab.groupId = groupId;
+          if (!tab) continue;
+          // Chromium moves a tab into the group's window before grouping it.
+          const group = tabGroups.find((g) => g.id === groupId);
+          const dst = group && windows.get(group.windowId);
+          if (dst && dst.id !== tab.windowId) await moveTabToWindow(tab, dst);
+          tab.groupId = groupId;
         }
         record("tabs.group", { tabIds, groupId });
         return groupId;
       },
       sendMessage(id, message, callback) {
         record("tabs.sendMessage", { tabId: id, message });
+        const page = pages.get(id);
+        if (page) queueMicrotask(() => page(structuredClone(message)));
         if (typeof callback === "function") queueMicrotask(callback);
       },
       async captureVisibleTab(windowId, opts = {}) {
@@ -785,6 +794,7 @@ export function createChrome(options = {}) {
     },
     webNavigation: {
       onCreatedNavigationTarget: events.webNavigation.onCreatedNavigationTarget,
+      onCommitted: events.webNavigation.onCommitted,
     },
   };
 

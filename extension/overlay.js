@@ -1,10 +1,10 @@
 // lil-chromium overlay content script (v0.3).
 //
-// Runs on every http/https page. Asks the SW whether this tab lives in a lil
-// (ephemeral popup window); if not, it does almost nothing (normal browsing must
-// stay untouched, aside from silent form-dirty tracking which the Lil Nap sweep
-// needs — reported only for lils via the SW's per-tab flag). If it is a lil, it
-// mounts a HOVER-REVEAL top bar in a closed shadow DOM with: back, an editable
+// Runs on every http/https/file page. Asks the SW whether this tab lives in a
+// lil (ephemeral popup window), and asks again whenever the SW says that may
+// have changed. Outside a lil it only waits for that message: no UI, timers or
+// page listeners (normal browsing must stay untouched). In a lil it mounts a
+// HOVER-REVEAL top bar in a closed shadow DOM with: back, an editable
 // address field carrying an omnibox suggestions dropdown and an inset copy-URL
 // control, reload, "Open in {Primary browser}" promote, and a caret menu
 // (promote targets, host groups, other browsers, Keep/expiry, Let This Lil Nap,
@@ -109,20 +109,50 @@
     }
   }
 
-  async function init() {
+  // Handle the worker's `action` messages, until `signal` (if any) aborts.
+  function onWorkerMessage(action, handler, signal) {
+    const listener = (msg) => {
+      if (msg && msg.action === action) handler(msg);
+    };
+    try {
+      chrome.runtime.onMessage.addListener(listener);
+    } catch (_) {
+      return; // context invalidated
+    }
+    if (signal) signal.addEventListener("abort", () => chrome.runtime.onMessage.removeListener(listener));
+  }
+
+  // Everything this page runs only in a lil hangs off this controller's signal;
+  // aborting it takes all of that down. Null outside a lil.
+  let lil = null;
+  let lastCheck = 0;
+
+  // Match the page to the window its tab is in now. Moving a tab does not
+  // reload its page, so the answer can change in both directions.
+  async function followTab() {
+    const check = ++lastCheck;
     const resp = await send({ action: "isEphemeral" });
-    if (!resp || !resp.ephemeral) return; // normal window: stay invisible
-    startFormDirtyTracking();
-    startInteractionReporting();
-    listenForHints();
-    mountUI();
+    // Only the newest check counts, and one that failed changes nothing.
+    if (check !== lastCheck || !resp || typeof resp.ephemeral !== "boolean") return;
+    if (resp.ephemeral === (lil !== null)) return;
+    if (!resp.ephemeral) {
+      lil.abort();
+      lil = null;
+      return;
+    }
+    lil = new AbortController();
+    const { signal } = lil;
+    startFormDirtyTracking(signal, check > 1);
+    startInteractionReporting(signal);
+    listenForHints(signal);
+    mountUI(signal);
   }
 
   // =========================================================================
   // INTERACTION REPORTING — refresh the lil's lastInteraction (ephemerality).
   // Debounced to at most one message per INTERACTION_DEBOUNCE_MS.
   // =========================================================================
-  function startInteractionReporting() {
+  function startInteractionReporting(signal) {
     let last = 0;
     const report = () => {
       const now = Date.now();
@@ -130,9 +160,9 @@
       last = now;
       fire({ action: "interaction" });
     };
-    document.addEventListener("pointerdown", report, true);
-    document.addEventListener("keydown", report, true);
-    document.addEventListener("scroll", report, true);
+    document.addEventListener("pointerdown", report, { capture: true, signal });
+    document.addEventListener("keydown", report, { capture: true, signal });
+    document.addEventListener("scroll", report, { capture: true, signal });
     // Report once up front so a freshly opened lil counts as interacted-with.
     fire({ action: "interaction" });
   }
@@ -144,9 +174,10 @@
   // input (value vs defaultValue, checked vs defaultChecked, select
   // defaultSelected, contenteditable textContent); drop an element when it
   // returns to default; clear on submit. Report dirty boolean to the SW,
-  // debounced, ONLY on transitions.
+  // debounced, ONLY on transitions. `pageInUse`: the page was open before its
+  // tab entered this lil, so it may already hold unsaved input.
   // =========================================================================
-  function startFormDirtyTracking() {
+  function startFormDirtyTracking(signal, pageInUse) {
     const dirty = new Set();
     let snapshotted = false;
     let reportedDirty = false;
@@ -200,7 +231,7 @@
           snapshotContentEditable();
         }
       },
-      true
+      { capture: true, signal }
     );
 
     document.addEventListener(
@@ -218,7 +249,7 @@
         else dirty.add(el);
         scheduleReport();
       },
-      true
+      { capture: true, signal }
     );
 
     // selects fire "change" not always "input" for keyboard selection.
@@ -231,7 +262,7 @@
         else dirty.add(el);
         scheduleReport();
       },
-      true
+      { capture: true, signal }
     );
 
     document.addEventListener(
@@ -240,38 +271,43 @@
         dirty.clear();
         scheduleReport();
       },
-      true
+      { capture: true, signal }
     );
+
+    // Selects, ranges and colors are left out: untouched, they can already
+    // differ from their markup default.
+    if (pageInUse) {
+      for (const el of document.querySelectorAll("textarea, input:not([type=range], [type=color])")) {
+        if (!isDefault(el)) dirty.add(el);
+      }
+      scheduleReport();
+    }
+
+    // The flag is the tab's, so retract it: the tab may come back clean.
+    signal.addEventListener("abort", () => {
+      clearTimeout(reportTimer);
+      if (reportedDirty) fire({ action: "formDirty", dirty: false });
+    });
   }
 
   // =========================================================================
   // INCOGNITO HINT — one-shot toast when an incognito lil fell back to normal.
   // =========================================================================
-  let showToastFn = null; // set by mountUI
+  let showToastFn = null; // set by mountUI, cleared when the lil is left
 
-  function listenForHints() {
-    try {
-      chrome.runtime.onMessage.addListener((msg) => {
-        if (msg && msg.action === "incognitoHint" && showToastFn) {
-          showToastFn(
-            "Incognito lils need “Allow in Incognito” — chrome://extensions → lil-chromium → Details"
-          );
-        }
-      });
-    } catch (_) {
-      /* context invalidated */
-    }
+  function listenForHints(signal) {
+    const showHint = () => {
+      if (!showToastFn) return;
+      showToastFn("Incognito lils need “Allow in Incognito” — chrome://extensions → lil-chromium → Details");
+    };
+    onWorkerMessage("incognitoHint", showHint, signal);
     // Also poll for a queued one-shot in case the message raced our mount.
     send({ action: "pendingIncognitoHint" }).then((resp) => {
-      if (resp && resp.hint && showToastFn) {
-        showToastFn(
-          "Incognito lils need “Allow in Incognito” — chrome://extensions → lil-chromium → Details"
-        );
-      }
+      if (resp && resp.hint) showHint();
     });
   }
 
-  function mountUI() {
+  function mountUI(signal) {
     let context = {
       browser: "chrome",
       browserName: "Chrome",
@@ -715,7 +751,7 @@
           if (visible && !cursorOverBar) scheduleHide();
         }
       },
-      true
+      { capture: true, signal }
     );
 
     bar.addEventListener("mouseenter", () => {
@@ -1238,7 +1274,7 @@
         if (e.composedPath && e.composedPath().includes(host)) return;
         closeMenu();
       },
-      true
+      { capture: true, signal }
     );
     document.addEventListener(
       "keydown",
@@ -1256,11 +1292,11 @@
         }
         hide();
       },
-      true
+      { capture: true, signal }
     );
 
-    window.addEventListener("popstate", renderUrl);
-    window.addEventListener("hashchange", renderUrl);
+    window.addEventListener("popstate", renderUrl, { signal });
+    window.addEventListener("hashchange", renderUrl, { signal });
 
     // -----------------------------------------------------------------------
     // clickHint (unchanged).
@@ -1279,7 +1315,7 @@
         if (!anchor) return;
         fire({ action: "clickHint", url: anchor.href, meta: e.metaKey, ts: Date.now() });
       },
-      true
+      { capture: true, signal }
     );
 
     // -----------------------------------------------------------------------
@@ -1299,13 +1335,13 @@
           promote("primary");
         }
       },
-      true
+      { capture: true, signal }
     );
 
     // React to scheme changes for solid/glass adaptive tones.
     if (window.matchMedia) {
       try {
-        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle);
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle, { signal });
       } catch (_) {
         /* older browsers */
       }
@@ -1315,16 +1351,27 @@
     // every live lil. Swap it in and re-derive everything the overlay shows:
     // style/tint, the promote label, and the reveal zone (read live by the
     // mousemove handler above).
-    try {
-      chrome.runtime.onMessage.addListener((msg) => {
-        if (!msg || msg.action !== "contextUpdate" || !msg.context) return;
+    onWorkerMessage(
+      "contextUpdate",
+      (msg) => {
+        if (!msg.context) return;
         context = msg.context;
         applyContextLabels();
         applyStyle();
-      });
-    } catch (_) {
-      /* context invalidated */
-    }
+      },
+      signal
+    );
+
+    // Leaving the lil: the signal drops the page listeners, the host takes its
+    // own with it, and these are the timers that would outlive them. Removing
+    // the host first lets a blur it causes run before they are cleared.
+    signal.addEventListener("abort", () => {
+      host.remove();
+      showToastFn = null;
+      clearTimeout(revealTimer);
+      clearTimeout(omniDebounce);
+      stopPoll();
+    });
 
     // Initial context fetch.
     send({ action: "getContext" }).then((resp) => {
@@ -1337,5 +1384,6 @@
     renderUrl();
   }
 
-  init();
+  onWorkerMessage("recheckEphemeral", followTab);
+  followTab();
 })();

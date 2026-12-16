@@ -1189,12 +1189,14 @@ function queueIncognitoHint(windowId) {
 async function broadcastToWindow(windowId, message) {
   const tabs = await safe(chrome.tabs.query({ windowId }), "tabs.query broadcast");
   const tab = tabs && tabs[0];
-  if (tab && tab.id !== undefined) {
-    try {
-      chrome.tabs.sendMessage(tab.id, message, () => void chrome.runtime.lastError);
-    } catch (_) {
-      /* no receiver */
-    }
+  if (tab && tab.id !== undefined) sendToTab(tab.id, message);
+}
+
+function sendToTab(tabId, message) {
+  try {
+    chrome.tabs.sendMessage(tabId, message, () => void chrome.runtime.lastError);
+  } catch (_) {
+    /* no receiver */
   }
 }
 
@@ -2694,6 +2696,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
   })();
   return true;
+});
+
+// A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
+// keeps its page. So whenever that answer may have changed, have the page ask
+// again; asking, rather than being told, reuses the wait for a lil still being
+// created. Every move lands here: into a lil, out of it as a tab, a tab group
+// or a new window, and the browser's own.
+chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
+// Back/forward can revive a cached page, which heard nothing while its tab moved.
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
+  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
+    sendToTab(tabId, { action: "recheckEphemeral" });
+  }
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
