@@ -281,18 +281,22 @@ function consumeClickHint(url) {
 //
 // WINDOW_ID_NONE is retained as real external-app focus state. Focused lil
 // creates are followed by an explicit focusWindow() because
-// create({focused:true}) is unreliable on macOS (research §Focus); unfocused
-// creates (restoreWindows) skip it.
+// create({focused:true}) is unreliable on macOS (research §Focus), or, from a
+// browser in the background, by bringLilForward(); unfocused creates
+// (restoreWindows) skip it.
 // ===========================================================================
 
 let focusedWindowId = chrome.windows.WINDOW_ID_NONE;
+let lastFocusedWindowId = chrome.windows.WINDOW_ID_NONE; // of any type, kept while the browser is in the background
 let lastNormalWindowId = chrome.windows.WINDOW_ID_NONE;
 // A worker that wakes while the browser already holds focus must not read
 // that focus as "outside the browser": seed both from Chromium unless a focus
 // event has already said otherwise.
 let focusEventSeen = false;
 safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
-  if (focusEventSeen || !win || !win.focused) return;
+  if (focusEventSeen || !win) return;
+  lastFocusedWindowId = win.id;
+  if (!win.focused) return;
   focusedWindowId = win.id;
   if (win.type === "normal") lastNormalWindowId = win.id;
 });
@@ -446,10 +450,64 @@ async function focusWindow(windowId) {
   if (!win) explicitFocus.delete(windowId);
 }
 
+// Waits for a focus change Chromium has yet to report. Resolves when
+// `isReached(focusedWindowId)` holds, or after `ms`, whichever is first.
+const focusWaiters = new Set();
+function focusReported(isReached, ms) {
+  if (isReached(focusedWindowId)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const settle = () => {
+      focusWaiters.delete(waiter);
+      clearTimeout(timer);
+      resolve();
+    };
+    const waiter = () => isReached(focusedWindowId) && settle();
+    const timer = setTimeout(settle, ms);
+    focusWaiters.add(waiter);
+  });
+}
+
+// Bring a new lil forward when the browser is in the background. Focusing it
+// from here alone would also raise the browser window the user last used, if
+// that is on another display; the host knows which case this is and prepares
+// macOS for each focus (ADR-0006). Without an answer the lil is still focused.
+const FRONT_REPLY_MS = 400;
+const frontReplies = new Map(); // front-lil id -> resolve
+let lilsComingForward = 0; // focus changes during one are not the user's
+
+async function bringLilForward(win) {
+  const request = {
+    type: "front-lil",
+    id: "lil-" + win.id,
+    bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
+  };
+  const ask = () =>
+    new Promise((resolve) => {
+      frontReplies.set(request.id, resolve);
+      if (!postToHost(request)) resolve(null);
+      setTimeout(resolve, FRONT_REPLY_MS, null);
+    });
+  lilsComingForward += 1;
+  try {
+    const first = await ask();
+    await focusWindow(win.id);
+    if (!first || !first.again) return;
+    await ask();
+    // The focus below is marked as the worker's own only once Chromium has
+    // reported the one above gone.
+    await focusReported((id) => id === chrome.windows.WINDOW_ID_NONE, 50);
+    await focusWindow(win.id);
+  } finally {
+    frontReplies.delete(request.id);
+    lilsComingForward -= 1;
+  }
+}
+
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   focusEventSeen = true;
   const previous = focusedWindowId;
   focusedWindowId = windowId;
+  for (const waiter of [...focusWaiters]) waiter();
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     endTransferUnlessHandoff();
     focusTrace("focus-changed", { windowId, kind: "none" });
@@ -457,7 +515,8 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   }
   // Decided synchronously: a handoff's onRemoved may run before any await here resumes.
   everFocused.add(windowId);
-  const skipHistory = explicitFocus.delete(windowId) || previous === windowId;
+  lastFocusedWindowId = windowId;
+  const skipHistory = explicitFocus.delete(windowId) || previous === windowId || lilsComingForward > 0;
   if (skipHistory) endTransferUnlessHandoff();
   else lastTransfer = { to: windowId, from: previous, displaced: recordFocusHistory(windowId, previous) };
   const win = await safe(chrome.windows.get(windowId), "windows.get last-normal");
@@ -526,6 +585,7 @@ async function setPriorContext(windowId, prior) {
 // ===========================================================================
 
 let port = null;
+let browserPid; // this browser's process, as the connected host sees it
 let reconnectDelay = 250;
 const RECONNECT_MAX = 5000;
 let reconnectTimer = null;
@@ -596,7 +656,11 @@ async function handlePortMessage(msg) {
       }
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
+    } else if (msg.type === "focus-lil") {
+      const reply = frontReplies.get(msg.id);
+      if (reply) reply(msg);
     } else if (msg.type === "context") {
+      browserPid = msg.browserPid;
       await storeContext(msg);
       // Reconnect catch-up (issue #12): a fresh host-sourced context also
       // converges the lils that missed a config-update while disconnected.
@@ -891,44 +955,51 @@ async function capturePriorContext(appSuppliedPriorContext) {
       bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
     })),
   });
-  const focused = (all || []).find((win) => win.focused && win.id !== undefined);
+  const supplied = normalizePriorContext(appSuppliedPriorContext);
+  // The palette takes key from the window it opens over, so that window reads
+  // unfocused while the app names this browser as where the user was.
+  const overThisBrowser = supplied && supplied.pid !== undefined && supplied.pid === browserPid;
+  const focused =
+    (all || []).find((win) => win.focused && win.id !== undefined) ||
+    (overThisBrowser && (all || []).find((win) => win.id === lastFocusedWindowId));
   if (focused) {
     if (await isEphemeralWindow(focused.id)) return { kind: "lil", windowId: focused.id };
     return focused.type === "normal" ? { kind: "normal-window", windowId: focused.id } : null;
   }
-  const normalized = normalizePriorContext(appSuppliedPriorContext);
-  return normalized && normalized.kind === "external-app" ? normalized : null;
+  return supplied && supplied.kind === "external-app" && !overThisBrowser ? supplied : null;
 }
 
-// `at` names the teardown event the restoration runs from (LILFOCUS only).
+// Resolves to whether something was asked to take focus. `at` names the event
+// the restoration runs from (LILFOCUS only).
 async function restorePriorContext(priorContext, at) {
   const prior = normalizePriorContext(priorContext);
   if (!prior) {
     focusTrace("restore-attempt", { at, priorContext: null, outcome: "no-predecessor" });
-    return;
+    return false;
   }
 
   if (prior.kind === "external-app") {
     const delivered = postToHost({ type: "restore-focus", priorContext: prior });
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: delivered ? "sent-to-host" : "host-unavailable" });
-    return;
+    return delivered;
   }
 
   const win = await safe(chrome.windows.get(prior.windowId), "windows.get prior context");
   if (!win) {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "stale-window" });
-    return;
+    return false;
   }
   if (prior.kind === "lil" && !(await isEphemeralWindow(prior.windowId))) {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "no-longer-a-lil" });
-    return;
+    return false;
   }
   if (prior.kind === "normal-window" && win.type !== "normal") {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "no-longer-normal" });
-    return;
+    return false;
   }
   focusTrace("restore-attempt", { at, priorContext: prior, outcome: "focus-window" });
   await focusWindow(prior.windowId);
+  return true;
 }
 
 // Lils still being created, each `{windowId}`; `windowId` is filled in once
@@ -1007,6 +1078,7 @@ async function createLil(spec, creation) {
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
+  const fromBackground = focus && focusedWindowId === chrome.windows.WINDOW_ID_NONE;
 
   focusTrace("lil-create-begin", {
     url: spec.url,
@@ -1017,7 +1089,7 @@ async function createLil(spec, creation) {
     chosenBy: spec.priorContext !== undefined ? "caller" : "live-focus-capture",
   });
 
-  const opts = { type: "popup", focused: focus, width: bounds.width, height: bounds.height };
+  const opts = { type: "popup", focused: focus && !fromBackground, width: bounds.width, height: bounds.height };
   if (adopting) opts.tabId = spec.tabId;
   else opts.url = spec.url;
   if (spec.incognito) opts.incognito = true;
@@ -1035,7 +1107,7 @@ async function createLil(spec, creation) {
   // The creation focus event is the worker's doing whichever side of this
   // line it lands on; if it is still to come, mark it so it keeps the
   // creation-time prior context chosen above.
-  if (focus && !everFocused.has(win.id)) explicitFocus.add(win.id);
+  if (opts.focused && !everFocused.has(win.id)) explicitFocus.add(win.id);
 
   focusTraceLilCreated(win.id, {
     windowId: win.id,
@@ -1045,10 +1117,8 @@ async function createLil(spec, creation) {
     priorContext,
   });
 
-  if (focus) {
-    // Explicit refocus (create({focused:true}) unreliable when not frontmost).
-    await focusWindow(win.id);
-  }
+  if (fromBackground) await bringLilForward(win);
+  else if (focus) await focusWindow(win.id);
 
   // Incognito lils live in memory only: never persisted, never restored.
   if (spec.incognito) {
@@ -1072,6 +1142,38 @@ async function createLil(spec, creation) {
   signalCreationChange();
   if (focus) await refreshMenusForWindow(win);
   return win;
+}
+
+// Close a lil the user is done with. Focus goes back first, while the lil is
+// still open: macOS then has no key window to replace when it goes, and raises
+// nothing (ADR-0006).
+const FOCUS_HANDBACK_MS = 200;
+
+async function closeLil(windowId, label) {
+  if (focusedWindowId === windowId) {
+    teardownRestores.set(windowId, Promise.resolve(true));
+    const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
+    if (await restorePriorContext(prior, "close-lil")) {
+      await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
+    }
+  }
+  await safe(chrome.windows.remove(windowId), label);
+}
+
+// A lil that came from a window now gone came, before that, from wherever the
+// window itself was opened over.
+async function inheritPriorContext(closedWindowId, closedPrior) {
+  const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
+  for (const [windowId, prior] of incognitoPriorContexts) {
+    if (cameFromClosed(prior)) incognitoPriorContexts.set(windowId, closedPrior);
+  }
+  await updateRegistry((reg) => {
+    for (const [key, entry] of Object.entries(reg)) {
+      if (!cameFromClosed(entry.priorContext)) continue;
+      entry.priorContext = closedPrior;
+      priorContexts.set(parseInt(key, 10), closedPrior);
+    }
+  });
 }
 
 async function refreshMenusForWindow(win) {
@@ -1381,6 +1483,9 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   });
 
   await revertHandoffFrom(windowId);
+  if (wasLil) {
+    await inheritPriorContext(windowId, normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext));
+  }
 
   // Consult the prior context exactly once, before deleting the lil's state,
   // unless the teardown already did.
@@ -2094,7 +2199,7 @@ async function runSweep() {
         const idleMs = now - (entry.lastInteraction || 0);
         if (idleMs > entry.expiry * 3600 * 1000) {
           log("ephemeral close", windowId, "idle(min)=" + Math.round(idleMs / 60000));
-          await safe(chrome.windows.remove(windowId), "windows.remove ephemeral");
+          await closeLil(windowId, "windows.remove ephemeral");
           continue; // gone — skip sleep checks
         }
       }
@@ -2225,6 +2330,8 @@ async function moveTabIntoHostBrowser(tabId, groupId) {
   }
 }
 
+const HANDOFF_MS = 1000;
+
 async function handOffToBrowser(tabId, browserSlug) {
   const tab = await safe(chrome.tabs.get(tabId), "tabs.get handoff");
   if (!tab || !tab.url) return false;
@@ -2234,6 +2341,8 @@ async function handOffToBrowser(tabId, browserSlug) {
   if (!posted) return false;
   const wid = tab.windowId;
   if (wid !== undefined) {
+    // Once the other browser is in front, closing the lil raises nothing here.
+    await focusReported((id) => id !== wid, HANDOFF_MS);
     await deregisterWindow(wid);
     await safe(chrome.windows.remove(wid), "windows.remove handoff");
   }
@@ -2602,7 +2711,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         case "closeWindow": {
           if (senderWindowId !== undefined) {
-            await safe(chrome.windows.remove(senderWindowId), "windows.remove close");
+            await closeLil(senderWindowId, "windows.remove close");
           }
           sendResponse({ ok: true });
           return;

@@ -60,6 +60,20 @@ struct MessageTests {
         #expect(msg.priorContext == .externalApp(pid: nil, bundleId: nil))
     }
 
+    @Test func frontLilNamesTheWindowByItsBounds() throws {
+        let msg = try Fixture.decode(FrontLilMessage.self, from: "message-front-lil")
+
+        #expect(msg.id == "lil-1")
+        #expect(msg.bounds == .init(left: 120, top: 80, width: 1100, height: 800))
+    }
+
+    @Test func focusLilMatchesTheSharedFixture() throws {
+        let out = try jsonObject(LilCodec.encode(FocusLilMessage(id: "lil-1", again: true)))
+        let wire = try jsonObject(Fixture.data("message-focus-lil"))
+
+        #expect(out as NSDictionary == wire as NSDictionary)
+    }
+
     @Test(arguments: [
         PriorContext.lil(windowId: 17),
         PriorContext.normalWindow(windowId: 23),

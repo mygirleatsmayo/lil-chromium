@@ -13,6 +13,8 @@ const SHARED = [
   "history-ranking",
   "message-config-update",
   "message-context",
+  "message-focus-lil",
+  "message-front-lil",
   "message-history-result",
   "message-open-legacy",
   "message-open-prior-context",

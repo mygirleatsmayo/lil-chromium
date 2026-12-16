@@ -1,0 +1,137 @@
+/**
+ * Opening and closing lils without moving any other window (ADR-0006).
+ * The fake host plays its side: see hostReceives in chrome.js.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { boot } from "./harness.js";
+import { fixture } from "./fixture.js";
+
+const BROWSER_PID = 700;
+
+async function bootInBackground(options) {
+  const env = await boot(options);
+  await env.deliver({ ...fixture("message-context"), browserPid: BROWSER_PID });
+  await env.blurBrowser();
+  return env;
+}
+
+const lilAt = (env, url) => env.windows().find((win) => win.type === "popup" && win.tabs[0].url === url);
+const sender = (win) => ({ tab: { id: win.tabs[0].id, windowId: win.id, url: win.tabs[0].url } });
+const requests = (env, type) => env.outgoing().filter((msg) => msg.type === type);
+const focusCalls = (env, windowId) =>
+  env.journal().filter((e) => e.op === "windows.update" && e.windowId === windowId && e.update.focused === true).length;
+const priorContext = (env, win) => JSON.parse(JSON.stringify(env.registry()[String(win.id)].priorContext));
+
+// Which window, if any, held focus at the moment each window was removed.
+function watchRemovals(env) {
+  const focusedAtRemoval = new Map();
+  const remove = env.chrome.windows.remove;
+  env.chrome.windows.remove = (id) => {
+    focusedAtRemoval.set(id, env.windows().find((win) => win.focused)?.id ?? null);
+    return remove(id);
+  };
+  return focusedAtRemoval;
+}
+
+test("a lil opened from another app stays unfocused until the host has prepared macOS", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const created = env.journal().find((e) => e.op === "windows.create" && e.windowId === lil.id);
+  assert.equal(created.create.focused, false);
+  assert.deepEqual(requests(env, "front-lil"), [{ ...fixture("message-front-lil"), id: `lil-${lil.id}` }]);
+  assert.equal(focusCalls(env, lil.id), 1);
+  assert.equal(lil.focused, true);
+});
+
+test("a lil on another display than the browser's top window is focused twice and keeps its prior context", async () => {
+  const env = await bootInBackground({ lilOnAnotherDisplay: true });
+  await env.deliver(fixture("message-open-prior-context"));
+
+  const lil = lilAt(env, "https://example.com/from-mail");
+  assert.equal(requests(env, "front-lil").length, 2);
+  assert.equal(focusCalls(env, lil.id), 2);
+  assert.equal(lil.focused, true);
+  assert.deepEqual(priorContext(env, lil), fixture("message-open-prior-context").priorContext);
+});
+
+test("a host that never answers delays the lil's focus, never drops it", async () => {
+  const env = await bootInBackground({ silentHost: true, clock: true });
+  const opening = env.deliver(fixture("message-open-prior-context"));
+  await env.flush();
+  const lil = lilAt(env, "https://example.com/from-mail");
+  assert.equal(lil.focused, false);
+
+  await env.clock.advance(400);
+  await opening;
+  assert.equal(lilAt(env, lil.tabs[0].url).focused, true);
+});
+
+test("a lil opened from a focused browser window asks the host for nothing", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
+  await env.deliver(fixture("message-open-legacy"));
+
+  assert.equal(lilAt(env, "https://example.com/docs").focused, true);
+  assert.equal(requests(env, "front-lil").length, 0);
+});
+
+test("Close lil hands focus back before the window goes", async () => {
+  const env = await bootInBackground();
+  await env.chrome.windows.create({ url: "https://sibling.example/", type: "normal", focused: false });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const focusedAtRemoval = watchRemovals(env);
+
+  await env.message({ action: "closeWindow" }, sender(lil));
+
+  assert.equal(focusedAtRemoval.get(lil.id), null, "the lil no longer held focus, and no sibling did");
+  assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+});
+
+test("a lil handed to another browser closes only once that browser is in front", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const focusedAtRemoval = watchRemovals(env);
+
+  await env.message({ action: "promote", dest: "browser", browser: "helium" }, sender(lil));
+
+  assert.equal(requests(env, "open-external").length, 1);
+  assert.equal(focusedAtRemoval.get(lil.id), null);
+  assert.equal(requests(env, "restore-focus").length, 0);
+});
+
+test("a lil opened from the palette over a browser window returns to that window", async () => {
+  const env = await boot();
+  await env.deliver({ ...fixture("message-context"), browserPid: BROWSER_PID });
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
+  await env.chrome.windows.create({ url: "https://other.example/", type: "normal", focused: false });
+  await env.blurBrowser(); // the palette takes key
+  await env.deliver({
+    ...fixture("message-open-legacy"),
+    priorContext: { kind: "external-app", pid: BROWSER_PID, bundleId: "net.imput.helium" },
+  });
+
+  const lil = lilAt(env, "https://example.com/docs");
+  assert.deepEqual(priorContext(env, lil), { kind: "normal-window", windowId: normal.id });
+});
+
+test("a lil whose source lil is gone returns where the source lil came from", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const source = lilAt(env, "https://example.com/from-mail");
+  await env.deliver({ type: "open", url: "https://nested.example/", left: 20, top: 20 });
+  const nested = lilAt(env, "https://nested.example/");
+  assert.deepEqual(priorContext(env, nested), { kind: "lil", windowId: source.id });
+
+  await env.chrome.windows.remove(source.id);
+  await env.flush();
+  await env.message({ action: "closeWindow" }, sender(nested));
+
+  assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+});

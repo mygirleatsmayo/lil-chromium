@@ -24,6 +24,7 @@ import Darwin
 //                             while this process lives).
 //   stdin "history-result" -> route to the connection that issued the query.
 //   stdin "restore-focus"  -> reactivate the recorded external app.
+//   stdin "front-lil"      -> bring a new lil forward alone; reply focus-lil.
 //   unknown from socket     -> forward to extension.
 //   unknown from extension  -> drop.
 
@@ -38,12 +39,14 @@ final class Relay {
     // Where the user was before the browser, for restore-focus without a pid
     // (ADR-0004). Main-actor state the entry point creates and hands in.
     private let activationHistory: ActivationHistory
+    private let lilFronter: LilFronter
 
-    init(browserSlug slug: String, activationHistory: ActivationHistory) {
+    init(browserSlug slug: String, activationHistory: ActivationHistory, lilFronter: LilFronter) {
         self.browserSlug = slug
         self.socketPath = LilPaths.socketPath(forBrowser: slug)
         self.server = SocketServer(path: self.socketPath)
         self.activationHistory = activationHistory
+        self.lilFronter = lilFronter
     }
 
     // Map: history-query id -> the socket connection awaiting its result.
@@ -242,6 +245,9 @@ final class Relay {
         case MessageType.restoreFocus.rawValue:
             handleRestoreFocus(data)
 
+        case MessageType.frontLil.rawValue:
+            handleFrontLil(data)
+
         case MessageType.openSettings.rawValue:
             handleOpenSettings()
 
@@ -261,7 +267,7 @@ final class Relay {
         // v3: carry the full config objects verbatim so the extension has the
         // whole runtime picture (ephemerality, sleep, search, hover bar).
         // Browser/name mapping is ContextPayload — the same path as config-update.
-        let ctx = ContextMessage(id: id, browser: browserSlug, config: cfg)
+        let ctx = ContextMessage(id: id, browser: browserSlug, browserPid: getppid(), config: cfg)
 
         guard let payload = try? LilCodec.encode(ctx) else {
             hlog("host: failed to encode context reply")
@@ -363,6 +369,23 @@ final class Relay {
         }
     }
 
+    /// Bring a new lil forward without its browser's other windows, and tell
+    /// the extension when to focus it.
+    private func handleFrontLil(_ data: Data) {
+        guard let msg = try? LilCodec.decode(FrontLilMessage.self, from: data) else {
+            hlog("host: undecodable front-lil dropped")
+            return
+        }
+        Task { @MainActor in
+            let reply = await lilFronter.front(msg)
+            guard let payload = try? LilCodec.encode(reply) else { return }
+            if !native.send(payload) {
+                hlog("host: stdout write failed on focus-lil")
+                extensionUp = false
+            }
+        }
+    }
+
     // MARK: - Shutdown
 
     private func shutdown(reason: String) {
@@ -391,5 +414,6 @@ let browserBundleIds = Set(
         .compactMap { $0 }
 )
 let activationHistory = MainActor.assumeIsolated { ActivationHistory.observing(excluding: browserBundleIds) }
-let relay = Relay(browserSlug: browserSlug, activationHistory: activationHistory)
+let lilFronter = MainActor.assumeIsolated { LilFronter(browser: getppid()) }
+let relay = Relay(browserSlug: browserSlug, activationHistory: activationHistory, lilFronter: lilFronter)
 relay.run()

@@ -19,6 +19,9 @@ public enum MessageType: String, Codable, Sendable {
     case context
     case openExternal = "open-external"
     case restoreFocus = "restore-focus"
+    // Bring a new lil forward without its browser's other windows (ADR-0006).
+    case frontLil = "front-lil"
+    case focusLil = "focus-lil"
     // v3: extension -> host, edits sleep.whitelist in config.json.
     case whitelistOp = "whitelist-op"
     // v4: extension -> host, open native Settings (never forwarded).
@@ -163,6 +166,49 @@ public struct RestoreFocusMessage: Codable, Sendable {
     public init(priorContext: PriorContext) {
         self.type = MessageType.restoreFocus.rawValue
         self.priorContext = priorContext
+    }
+}
+
+/// extension -> host: a lil opened while the browser was in the background;
+/// get macOS ready to focus it alone. Answered by one `focus-lil` (ADR-0006).
+public struct FrontLilMessage: Codable, Sendable {
+    /// Chrome screen coordinates, which CoreGraphics shares.
+    public struct Bounds: Codable, Equatable, Sendable {
+        public let left: Int
+        public let top: Int
+        public let width: Int
+        public let height: Int
+
+        public init(left: Int, top: Int, width: Int, height: Int) {
+            self.left = left
+            self.top = top
+            self.width = width
+            self.height = height
+        }
+    }
+
+    public let type: String
+    public let id: String
+    public let bounds: Bounds
+
+    public init(id: String, bounds: Bounds) {
+        self.type = MessageType.frontLil.rawValue
+        self.id = id
+        self.bounds = bounds
+    }
+}
+
+/// host -> extension: focus the lil now. `again` asks for the same `front-lil`
+/// once more after that focus.
+public struct FocusLilMessage: Codable, Equatable, Sendable {
+    public let type: String
+    public let id: String
+    public let again: Bool
+
+    public init(id: String, again: Bool) {
+        self.type = MessageType.focusLil.rawValue
+        self.id = id
+        self.again = again
     }
 }
 
@@ -326,6 +372,8 @@ public struct ContextMessage: Codable, Sendable {
     public let id: String
     public let browser: String
     public let browserName: String
+    /// Lets the extension tell its own browser from an external app in `open`.
+    public let browserPid: Int32?
     public let primaryBrowser: String
     public let primaryBrowserName: String
     public let linkBehavior: String
@@ -341,6 +389,7 @@ public struct ContextMessage: Codable, Sendable {
         id: String,
         browser: String,
         browserName: String,
+        browserPid: Int32? = nil,
         primaryBrowser: String,
         primaryBrowserName: String,
         linkBehavior: String,
@@ -356,6 +405,7 @@ public struct ContextMessage: Codable, Sendable {
         self.id = id
         self.browser = browser
         self.browserName = browserName
+        self.browserPid = browserPid
         self.primaryBrowser = primaryBrowser
         self.primaryBrowserName = primaryBrowserName
         self.linkBehavior = linkBehavior
@@ -370,11 +420,12 @@ public struct ContextMessage: Codable, Sendable {
 
     /// Fresh-read reconnect reply: host identity plus the same ContextPayload
     /// mapping `config-update` uses, so the two wires cannot drift.
-    public init(id: String, browser: String, config: LilConfig) {
+    public init(id: String, browser: String, browserPid: Int32? = nil, config: LilConfig) {
         self.init(
             id: id,
             browser: browser,
             browserName: BrowserTable.name(forSlug: browser),
+            browserPid: browserPid,
             primaryBrowser: config.primaryBrowser,
             primaryBrowserName: ContextPayload.displayName(forSlug: config.primaryBrowser, in: config),
             linkBehavior: config.linkBehavior,

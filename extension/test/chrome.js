@@ -172,6 +172,21 @@ export function createChrome(options = {}) {
     },
   };
 
+  // The host's side of a focus request, as the native host and macOS play it:
+  // an app it brings forward takes focus from the browser. With
+  // `options.lilOnAnotherDisplay` a new lil needs both turns (ADR-0006).
+  const turnsTaken = new Set();
+  async function hostReceives(msg) {
+    if (options.silentHost) return;
+    if (msg.type === "restore-focus" || msg.type === "open-external") return state.blurBrowser();
+    if (msg.type !== "front-lil") return;
+    const secondTurn = turnsTaken.has(msg.id);
+    turnsTaken.add(msg.id);
+    if (secondTurn) await state.blurBrowser();
+    const again = !!options.lilOnAnotherDisplay && !secondTurn;
+    await native.deliver({ type: "focus-lil", id: msg.id, again });
+  }
+
   function record(op, detail) {
     journal.push({ op, at: Date.now(), ...detail });
   }
@@ -623,6 +638,7 @@ export function createChrome(options = {}) {
         return {
           postMessage(msg) {
             native.outgoing.push(structuredClone(msg));
+            queueMicrotask(() => hostReceives(msg));
           },
           onMessage: {
             addListener(fn) {
