@@ -27,7 +27,16 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*", "file:///*"],
-      "js": ["overlay.js"],
+      "js": [
+        "hoverbar/icons.js",
+        "hoverbar/style.js",
+        "hoverbar/menu.js",
+        "hoverbar/feedback.js",
+        "hoverbar/bookmark.js",
+        "hoverbar/address.js",
+        "hoverbar/bar.js",
+        "overlay.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }

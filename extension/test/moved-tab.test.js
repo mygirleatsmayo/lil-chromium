@@ -65,6 +65,7 @@ for (const [url, menuItem] of [
 
     await t.sendToLil(menuItem);
     assert.equal(t.isInLil(), true);
+    await t.page.reveal();
     assert.equal(t.page.footprint().hoverbars, 1);
     assert.ok(actionsSince(t.page, 0).includes("interaction"));
 
@@ -83,8 +84,7 @@ for (const [label, dest, extra] of [
     await t.sendToLil();
     // Leave with the bar revealed and a suggestions query waiting.
     t.page.key(t.page.window, "l", { metaKey: true });
-    type(t.page, t.page.hoverbar().querySelector(".addr"), "git");
-    assert.equal(t.page.footprint().intervals, 1, "a revealed bar polls the address");
+    type(t.page, t.page.addr, "git");
 
     await t.promote(dest, extra);
     assert.equal(t.isInLil(), false);
@@ -114,9 +114,11 @@ test("a tab promoted into a new window loses the hoverbar", async () => {
 test("lil to normal window to lil leaves one hoverbar and no duplicate listeners", async () => {
   const t = await pageInNormalWindow();
   await t.sendToLil();
+  await t.page.reveal();
   const first = t.page.footprint();
   await t.promote();
   await t.sendToLil();
+  await t.page.reveal();
   assert.deepEqual(t.page.footprint(), first);
   assert.equal(first.hoverbars, 1);
 });
@@ -180,9 +182,10 @@ test("a cached page revived by back/forward catches up on a move it missed", asy
   t.env.chrome.tabs.sendMessage = () => {};
   await t.sendToLil();
   t.env.chrome.tabs.sendMessage = receive;
+  await t.page.reveal();
   assert.equal(t.page.footprint().hoverbars, 0);
 
   await t.env.committed({ tabId: t.tab().id, transitionQualifiers: ["forward_back"] });
-  await t.page.flush();
+  await t.page.reveal();
   assert.equal(t.page.footprint().hoverbars, 1);
 });

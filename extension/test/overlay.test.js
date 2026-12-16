@@ -35,13 +35,13 @@ test("page shortcuts still observe keys when the address field is not focused", 
 });
 
 test("Command+L reveals and focuses the address field when mouse reveal is disabled", async () => {
-  const page = await mountOverlay({ hoverBar: { revealHeight: 0 } });
+  const page = await mountOverlay({ hoverBar: { revealHeight: 0 }, reveal: false });
   page.chrome.pushContext({ hoverBar: { style: "glass", tint: null, revealHeight: 0 } });
 
   const move = new page.window.MouseEvent("mousemove", { bubbles: true, cancelable: true, clientY: 4 });
   page.document.dispatchEvent(move);
   await new Promise((r) => setTimeout(r, 100));
-  assert.equal(page.bar.classList.contains("show"), false);
+  assert.equal(page.bar, null);
 
   page.key(page.window, "l", { metaKey: true });
   assert.equal(page.bar.classList.contains("show"), true);
@@ -95,7 +95,7 @@ test("clicking the Search row searches for the typed text, even when it names a 
   await page.flush();
 
   const rows = page.omni.querySelectorAll(".orow");
-  rows[rows.length - 1].dispatchEvent(new page.window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  page.click(rows[rows.length - 1]);
   // Spread: the message is built in the overlay's realm.
   assert.deepEqual({ ...page.chrome.messages.at(-1) }, { action: "navigate", search: "localhost" });
 });
@@ -134,7 +134,7 @@ test("a long whitespace run in typed text trims in linear time", async () => {
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
   assert.ok(performance.now() - start < 100, "the input handler answers at once");
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(page.chrome.messages.at(-1).query, typed, "the query is the typed text, trimmed");
+  assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
 });
 
 test("Escape drops a suggestions reply still pending", async () => {
@@ -181,13 +181,13 @@ test("keyboard isolation keeps address labels, pointer-transparent chrome, and S
   assert.equal(page.addr.getAttribute("aria-label"), "Address");
   assert.match(page.host.style.cssText, /pointer-events:\s*none/);
   assert.match(page.root.querySelector("style").textContent, /\.bar \{[\s\S]*?pointer-events:\s*auto/);
-  assert.equal(page.root.querySelector(".caretbtn").getAttribute("aria-label"), "More options");
+  assert.equal(page.root.querySelector(".caret").getAttribute("aria-label"), "More options");
   page.key(page.window, "l", { metaKey: true });
-  page.root.querySelector(".caretbtn").dispatchEvent(new page.window.Event("click", { bubbles: true }));
+  page.click(page.root.querySelector(".caret"));
   await page.flush();
-  const menu = page.root.querySelector(".menu");
+  const menu = page.root.querySelector(".menu.open");
   assert.match(menu.textContent, /Settings…/);
-  const foot = menu.querySelector(".foot");
+  const foot = menu.querySelector(".note");
   const manifest = page.chrome.runtime.getManifest();
   assert.equal(foot.textContent, manifest.version_name || manifest.version);
   assert.equal(foot.getAttribute("role"), null);
@@ -220,7 +220,7 @@ test("hoverbar controls draw bundled Material Symbols, not text glyphs", async (
     ".back": "arrow_back",
     ".reload": "refresh",
     ".copy": "link",
-    ".caretbtn": "expand_more",
+    ".caret": "expand_more",
   };
   for (const [selector, symbol] of Object.entries(controls)) {
     const button = page.root.querySelector(selector);
@@ -235,10 +235,10 @@ test("hoverbar controls draw bundled Material Symbols, not text glyphs", async (
 
 test("Copy URL sits inside the address field and keeps one accessible name", async () => {
   const page = await mountOverlay({ clock: true });
-  const copy = page.root.querySelector(".addrwrap > .copy");
+  const copy = page.root.querySelector(".addrwrap .copy");
   assert.ok(copy, "Copy URL is a child of the address field wrapper");
   assert.equal(copy.getAttribute("aria-label"), "Copy URL");
-  assert.equal(copy.getAttribute("title"), "Copy URL");
+  assert.equal(copy.dataset.tip, "Copy URL");
 
   page.click(copy);
   await page.flush();
@@ -248,7 +248,7 @@ test("Copy URL sits inside the address field and keeps one accessible name", asy
   // the name it shows on hover must not change underneath the user.
   assertIconContract(copy.querySelector("svg"), "check");
   assert.equal(copy.getAttribute("aria-label"), "Copy URL");
-  assert.equal(copy.getAttribute("title"), "Copy URL");
+  assert.equal(copy.dataset.tip, "Copy URL");
 
   // Production copy feedback lasts 1200ms. Step just shy of that, then onto
   // the deadline, so a shorter or longer reset cannot pass by accident.
@@ -290,9 +290,9 @@ test("omnibox and menu rows use the same icon system as the bar", async () => {
   assertIconContract(searchRow.querySelector("svg"), "search");
   assert.doesNotMatch(page.omni.textContent, /[⌕⧉]/);
 
-  page.click(page.root.querySelector(".caretbtn"));
+  page.click(page.root.querySelector(".caret"));
   await page.flush();
-  const menu = page.root.querySelector(".menu");
+  const menu = page.root.querySelector(".menu.open");
   const checked = menu.querySelector('[aria-checked="true"]');
   assert.ok(checked, "the menu marks a current choice");
   assertIconContract(checked.querySelector("svg.check"), "check");
