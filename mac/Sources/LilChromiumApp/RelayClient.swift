@@ -180,6 +180,21 @@ enum RelayClient {
         }
     }
 
+    /// Serial, so a release never overtakes its press.
+    private static let closeButtonQueue = DispatchQueue(label: "com.lilchromium.close-button", qos: .userInteractive)
+
+    /// Report a press or release of a close button to that browser's relay.
+    /// Returns at once; with no relay there is no lil to look after.
+    static func sendCloseButton(_ message: CloseButtonMessage, to browser: String) {
+        closeButtonQueue.async {
+            guard let line = try? LilCodec.encodeLine(message),
+                  let fd = try? connect(path: LilPaths.socketPath(forBrowser: browser), timeoutMs: 100)
+            else { return }
+            _ = writeAll(fd, line)
+            Darwin.close(fd)
+        }
+    }
+
     /// The browser slug that served the last successful routed request. Best
     /// effort, for optional caller diagnostics; not required by the palette.
     /// Guarded by a lock since requests run off the main thread.

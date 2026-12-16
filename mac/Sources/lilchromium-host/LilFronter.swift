@@ -144,7 +144,7 @@ final class LilFronter {
 }
 
 private extension CGRect {
-    init(_ bounds: FrontLilMessage.Bounds) {
+    init(_ bounds: WindowBounds) {
         self.init(x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height)
     }
 }

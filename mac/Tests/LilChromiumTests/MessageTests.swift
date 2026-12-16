@@ -67,6 +67,13 @@ struct MessageTests {
         #expect(msg.bounds == .init(left: 120, top: 80, width: 1100, height: 800))
     }
 
+    @Test func closeButtonMatchesTheSharedFixture() throws {
+        let sent = CloseButtonMessage(pressed: true, bounds: .init(left: 120, top: 80, width: 1100, height: 800))
+        let wire = try jsonObject(Fixture.data("message-close-button"))
+
+        #expect(try jsonObject(LilCodec.encode(sent)) as NSDictionary == wire as NSDictionary)
+    }
+
     @Test func focusLilMatchesTheSharedFixture() throws {
         let out = try jsonObject(LilCodec.encode(FocusLilMessage(id: "lil-1", again: true)))
         let wire = try jsonObject(Fixture.data("message-focus-lil"))

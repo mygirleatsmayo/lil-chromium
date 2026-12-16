@@ -11,6 +11,7 @@ const SHARED = [
   "config-v3-complete",
   "config-with-unknown-fields",
   "history-ranking",
+  "message-close-button",
   "message-config-update",
   "message-context",
   "message-focus-lil",

@@ -677,6 +677,8 @@ async function handlePortMessage(msg) {
     } else if (msg.type === "focus-lil") {
       const reply = frontReplies.get(msg.id);
       if (reply) reply(msg);
+    } else if (msg.type === "close-button") {
+      await closeButtonChanged(msg);
     } else if (msg.type === "context") {
       browserPid = msg.browserPid;
       await storeContext(msg);
@@ -1181,18 +1183,60 @@ async function createLil(spec, creation) {
 const FOCUS_HANDBACK_MS = 200;
 
 async function closeLil(windowId, label) {
-  let handedBack = false;
-  if (focusedWindowId === windowId) {
-    const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
-    handedBack = await restorePriorContext(prior, "close-lil");
-    if (handedBack) await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
-  }
-  if ((await removeLil(windowId, label)) || !handedBack || focusedWindowId === windowId) return;
-  // The page's question is in the lil, so the user needs the lil back.
+  const handedBack = await handFocusBack(windowId);
+  if (!(await removeLil(windowId, label)) && handedBack) await returnToLil(windowId);
+}
+
+// Resolves to whether a lil gave focus back.
+async function handFocusBack(windowId) {
+  if (focusedWindowId !== windowId) return false;
+  const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
+  if (!(await restorePriorContext(prior, "close-lil"))) return false;
+  await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
+  return true;
+}
+
+// A lil that gave focus back is still open: the user needs it again.
+async function returnToLil(windowId) {
+  if (focusedWindowId === windowId) return;
   const win = await safe(chrome.windows.get(windowId), "windows.get held open");
   if (!win) return;
   if (focusedWindowId === chrome.windows.WINDOW_ID_NONE) await bringLilForward(win);
   else await focusWindow(windowId);
+}
+
+// The red button is the browser's own, so the app reports the press, which
+// comes before the close: the lil gives focus back, and the release closes it.
+let closePress = null; // Promise<{ windowId, handedBack } | null> while the button is down
+
+function closeButtonChanged({ pressed, bounds }) {
+  if (pressed) {
+    closePress = pressCloseButton(bounds);
+    return closePress;
+  }
+  const press = closePress;
+  closePress = null;
+  return releaseCloseButton(press);
+}
+
+async function pressCloseButton(bounds) {
+  const windowId = focusedWindowId;
+  if (!(await isEphemeralWindow(windowId))) return null;
+  // A press on a lil behind the focused one closes it without moving focus.
+  const win = await safe(chrome.windows.get(windowId), "windows.get pressed");
+  if (!win || ["left", "top", "width", "height"].some((side) => win[side] !== bounds[side])) return null;
+  const handedBack = handFocusBack(windowId);
+  teardownRestores.set(windowId, handedBack);
+  return { windowId, handedBack };
+}
+
+// The pointer can leave the button before the release, and a page can hold its
+// window open: the lil then comes back.
+async function releaseCloseButton(press) {
+  const lil = await press;
+  if (!lil || (await windowClosed(lil.windowId, HELD_OPEN_MS))) return;
+  teardownRestores.delete(lil.windowId);
+  if (await lil.handedBack) await returnToLil(lil.windowId);
 }
 
 // Close a lil once focus is where it belongs, so its teardown moves none.

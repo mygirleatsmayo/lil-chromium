@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.palette.toggle() }
         }
         OpenRouter.startActivationHistory()
+        CloseButtonWatcher.start()
 
         if isFirstRun { WelcomeWindowController.show() }
     }

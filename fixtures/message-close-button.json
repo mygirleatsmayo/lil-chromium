@@ -1,0 +1,10 @@
+{
+  "type": "close-button",
+  "pressed": true,
+  "bounds": {
+    "left": 120,
+    "top": 80,
+    "width": 1100,
+    "height": 800
+  }
+}

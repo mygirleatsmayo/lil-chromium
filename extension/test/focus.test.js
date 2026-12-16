@@ -192,6 +192,50 @@ test("a lil whose page asks about unsaved changes comes back, and still returns 
   assert.equal(lilAt(env, "https://example.com/from-mail"), undefined);
 });
 
+const closeButton = (lil, pressed) => {
+  const { left, top, width, height } = lil;
+  return { ...fixture("message-close-button"), pressed, bounds: { left, top, width, height } };
+};
+
+test("the red button gives focus back while it is held, once", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.deliver(closeButton(lil, true));
+  assert.equal(requests(env, "restore-focus").length, 1);
+
+  await env.closeTab(lil.tabs[0].id);
+  await env.deliver(closeButton(lil, false));
+  assert.equal(requests(env, "restore-focus").length, 1);
+});
+
+test("a red button let go elsewhere leaves the lil open and in front", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.deliver(closeButton(lil, true));
+  await env.deliver(closeButton(lil, false));
+  assert.equal(lilAt(env, "https://example.com/from-mail").focused, true);
+
+  // Its next close is the user's, and gives focus back like any other.
+  await env.closeTab(lil.tabs[0].id);
+  assert.equal(requests(env, "restore-focus").length, 2);
+});
+
+test("the red button of a window that isn't the focused lil moves no focus", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });
+
+  await env.deliver(closeButton({ ...lil, left: lil.left + 40 }, true));
+  await env.chrome.windows.update(normal.id, { focused: true });
+  await env.deliver(closeButton(normal, true));
+  assert.deepEqual(requests(env, "restore-focus"), []);
+});
+
 test("only documents in a lil get the close key", async () => {
   const env = await bootInBackground();
   const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });

@@ -25,6 +25,8 @@ public enum MessageType: String, Codable, Sendable {
     // Bring a new lil forward without its browser's other windows (ADR-0006).
     case frontLil = "front-lil"
     case focusLil = "focus-lil"
+    // The user holds down, or lets go of, a browser window's close button (ADR-0006).
+    case closeButton = "close-button"
     // v3: extension -> host, edits sleep.whitelist in config.json.
     case whitelistOp = "whitelist-op"
     // v4: extension -> host, open native Settings (never forwarded).
@@ -172,29 +174,30 @@ public struct RestoreFocusMessage: Codable, Sendable {
     }
 }
 
+/// A browser window's frame, in Chrome screen coordinates, which CoreGraphics
+/// shares.
+public struct WindowBounds: Codable, Equatable, Sendable {
+    public let left: Int
+    public let top: Int
+    public let width: Int
+    public let height: Int
+
+    public init(left: Int, top: Int, width: Int, height: Int) {
+        self.left = left
+        self.top = top
+        self.width = width
+        self.height = height
+    }
+}
+
 /// extension -> host: a lil opened while the browser was in the background;
 /// get macOS ready to focus it alone. Answered by one `focus-lil` (ADR-0006).
 public struct FrontLilMessage: Codable, Sendable {
-    /// Chrome screen coordinates, which CoreGraphics shares.
-    public struct Bounds: Codable, Equatable, Sendable {
-        public let left: Int
-        public let top: Int
-        public let width: Int
-        public let height: Int
-
-        public init(left: Int, top: Int, width: Int, height: Int) {
-            self.left = left
-            self.top = top
-            self.width = width
-            self.height = height
-        }
-    }
-
     public let type: String
     public let id: String
-    public let bounds: Bounds
+    public let bounds: WindowBounds
 
-    public init(id: String, bounds: Bounds) {
+    public init(id: String, bounds: WindowBounds) {
         self.type = MessageType.frontLil.rawValue
         self.id = id
         self.bounds = bounds
@@ -212,6 +215,20 @@ public struct FocusLilMessage: Codable, Equatable, Sendable {
         self.type = MessageType.focusLil.rawValue
         self.id = id
         self.again = again
+    }
+}
+
+/// app -> extension: the user pressed (`pressed`) or let go of the close button
+/// of the window with these bounds.
+public struct CloseButtonMessage: Codable, Equatable, Sendable {
+    public let type: String
+    public let pressed: Bool
+    public let bounds: WindowBounds
+
+    public init(pressed: Bool, bounds: WindowBounds) {
+        self.type = MessageType.closeButton.rawValue
+        self.pressed = pressed
+        self.bounds = bounds
     }
 }
 

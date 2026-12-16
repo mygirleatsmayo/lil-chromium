@@ -102,6 +102,11 @@ public enum BrowserTable {
         entry(forSlug: slug)?.bundleId
     }
 
+    /// Slug of the browser with this bundle id, or nil for any other app.
+    public static func slug(forBundleId bundleId: String?) -> String? {
+        all.first { $0.bundleId == bundleId }?.slug
+    }
+
     /// Display name for a slug. Falls back to the capitalized slug (or
     /// "Unknown" for the unknown/empty slug) so callers always get something.
     public static func name(forSlug slug: String) -> String {
