@@ -2688,9 +2688,7 @@ async function bookmarkTab(tab) {
     chrome.bookmarks.create({ ...(recent && { parentId: recent.id }), title: tab.title || tab.url, url: tab.url }),
     "bookmarks.create"
   );
-  if (!bookmark) return { ok: false };
-  const [folder] = (await safe(chrome.bookmarks.get(bookmark.parentId), "bookmarks.get folder")) || [];
-  return { ok: true, bookmark, folder: folder ? folder.title : "" };
+  return bookmark ? { ok: true, bookmark } : { ok: false };
 }
 
 // The bookmark a page may change: one of its own site. The id came from a page

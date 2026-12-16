@@ -1,5 +1,6 @@
-// The bookmark star and its panel (issue #48), as in Chromium: the first click
-// saves at once, a click on a filled star edits.
+// The bookmark star and its panel (issues #48, #65). As in Chromium, a page is
+// saved at once and the panel then offers its name and folder; on a saved page
+// the same press only opens the panel.
 
 function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
   let bookmark = null; // the page's, as last heard
@@ -14,8 +15,9 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
   const done = element("button", "btn primary", "Done", { type: "submit" });
   const buttons = element("div", "buttons");
   buttons.append(remove, done);
+  const heading = element("h2", "", "", { id: "bm-title" });
   form.append(
-    element("h2", "", "Edit Bookmark", { id: "bm-title" }),
+    heading,
     element("label", "", "Name", { for: "bm-name" }),
     name,
     element("label", "", "Folder", { for: "bm-folder" }),
@@ -51,10 +53,6 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     }
     bookmark = resp.bookmark;
     render();
-    const { id } = bookmark;
-    toasts.show(`Bookmarked in ${resp.folder || "Bookmarks"}`, {
-      action: { label: "Undo", run: () => drop(id) },
-    });
   }
 
   async function drop(id) {
@@ -63,10 +61,11 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     await refresh();
   }
 
-  async function edit(anchor) {
+  async function edit(anchor, title) {
     const editing = bookmark;
     const resp = await send({ action: "bookmarkFolders" });
-    if (bookmark !== editing) return;
+    if (!bookmark || bookmark.id !== editing.id) return;
+    heading.textContent = title;
     name.value = editing.title;
     folder.replaceChildren(
       ...((resp && resp.folders) || []).map(({ id, title, depth }) => {
@@ -130,11 +129,17 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     { capture: true }
   );
 
-  // `anchor`: the star, or the caret button where the bar has no room for it.
-  function act(anchor) {
-    if (popover.isOpen()) popover.close({ focus: "page" });
-    else if (bookmark) void edit(anchor);
-    else void save();
+  // `anchor`: what the panel hangs from.
+  let busy = false; // a second press must not save the page twice
+  async function act(anchor) {
+    if (busy) return;
+    if (popover.isOpen()) return popover.close({ focus: "page" });
+    busy = true;
+    await refresh(); // a bar built for this press has not heard yet
+    const added = !bookmark;
+    if (added) await save();
+    if (bookmark) await edit(anchor, added ? "Bookmark Added" : "Edit Bookmark");
+    busy = false;
   }
   render();
   return { act, refresh, saved: () => !!bookmark };

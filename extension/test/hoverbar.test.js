@@ -119,39 +119,79 @@ test("Copy URL in the menu copies the address and says so", async () => {
   assert.equal(page.root.querySelector(".toast.show [role=status]").textContent, "URL copied");
 });
 
-test("the star saves at once, offers Undo for seven seconds, and waits while the pointer is on it", async () => {
-  const bookmark = { id: "9", title: "Docs", parentId: "2" };
-  let saved = null;
-  const page = await mount({
-    getBookmark: () => ({ bookmark: saved }),
-    addBookmark: () => ((saved = bookmark), { ok: true, bookmark, folder: "Reading" }),
-    removeBookmark: () => ((saved = null), { ok: true }),
-  });
-  const star = page.root.querySelector(".star");
+test("a toast with an action stays for seven seconds, and waits while the pointer is on it", async () => {
+  const page = await mount({ pendingIncognitoHint: { hint: true } });
   const toast = page.root.querySelector(".toast");
   const over = (type) => toast.dispatchEvent(new page.window.MouseEvent(type));
-  page.click(star);
-  await page.flush();
-  assert.equal(star.getAttribute("aria-label"), "Edit bookmark");
-  assert.match(toast.textContent, /Bookmarked in Reading/);
-
   await page.clock.advance(6000);
   over("mouseenter");
   await page.clock.advance(60_000);
   assert.equal(toast.classList.contains("show"), true);
-  page.click(toast.querySelector("button"));
-  await page.flush();
-  assert.equal(sent(page, "removeBookmark")[0].id, "9");
-  assert.equal(star.getAttribute("aria-label"), "Bookmark this page");
+  over("mouseleave");
+  await page.clock.advance(7000);
   assert.equal(toast.classList.contains("show"), false);
+});
+
+// A browser that keeps at most one bookmark, for this page.
+function bookmarkable(saved = null) {
+  return {
+    getBookmark: () => ({ bookmark: saved && { ...saved } }),
+    addBookmark: () => ((saved = { id: "9", title: "Docs", parentId: "2" }), { ok: true, bookmark: { ...saved } }),
+    removeBookmark: () => ((saved = null), { ok: true }),
+    bookmarkFolders: { folders: [{ id: "1", title: "Bar", depth: 0 }, { id: "2", title: "Other", depth: 0 }] },
+    editBookmark: { ok: true },
+  };
+}
+
+test("the star saves at once and asks for the name and folder (#65)", async () => {
+  const page = await mount(bookmarkable());
+  const star = page.root.querySelector(".star");
+  const panel = page.root.querySelector(".bookmark");
+  page.click(star);
+  page.click(star); // a double click saves once
+  await page.flush();
+  assert.equal(sent(page, "addBookmark").length, 1);
+  assert.equal(star.getAttribute("aria-label"), "Edit bookmark");
+  assert.equal(panel.classList.contains("open"), true);
+  assert.equal(panel.querySelector("h2").textContent, "Bookmark Added");
+
+  const folder = panel.querySelector("select");
+  assert.equal(folder.value, "2");
+  const [bar, other] = folder.querySelectorAll("option");
+  other.removeAttribute("selected");
+  bar.setAttribute("selected", "");
+  panel.querySelector("form").dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+  await page.flush();
+  assert.deepEqual(sent(page, "editBookmark"), [{ action: "editBookmark", id: "9", title: "Docs", parentId: "1" }]);
+});
+
+test("⌘D saves a page once, then edits it, and leaves a page that uses ⌘D alone (#65)", async () => {
+  const page = await mount(bookmarkable(), { reveal: false });
+  const heading = () => page.root.querySelector(".bookmark.open h2")?.textContent;
+  const press = async () => {
+    const event = page.key(page.window, "d", { metaKey: true });
+    await page.flush();
+    return event;
+  };
+  assert.equal((await press()).defaultPrevented, true);
+  assert.equal(heading(), "Bookmark Added");
+  await press();
+  assert.equal(heading(), undefined, "pressed again, it closes the panel");
+  await press();
+  assert.equal(heading(), "Edit Bookmark");
+  await press();
+  assert.equal(sent(page, "addBookmark").length, 1);
+
+  page.document.addEventListener("keydown", (e) => e.preventDefault());
+  page.key(page.document.body, "d", { metaKey: true });
+  await page.flush();
+  assert.equal(heading(), undefined);
 });
 
 test("a filled star edits: Done saves the name, Escape keeps it as it was, Remove deletes", async () => {
   const page = await mount({
-    getBookmark: { bookmark: { id: "9", title: "Docs", parentId: "2" } },
-    bookmarkFolders: { folders: [{ id: "1", title: "Bar", depth: 0 }, { id: "2", title: "Other", depth: 0 }] },
-    editBookmark: { ok: true },
-    removeBookmark: { ok: true },
+    ...bookmarkable({ id: "9", title: "Docs", parentId: "2" }),
+    removeBookmark: { ok: true }, // and the page stays saved, for the next step
   });
   const panel = page.root.querySelector(".bookmark");
   const open = async () => {

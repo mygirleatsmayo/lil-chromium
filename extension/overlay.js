@@ -294,6 +294,16 @@
       },
       { capture: true, signal }
     );
+    // ⌘D bookmarks, unless the page has its own use for it, as in the browser.
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key.toLowerCase() !== "d" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
+        e.preventDefault();
+        hoverbar().bookmarkPage();
+      },
+      { signal }
+    );
     document.addEventListener(
       "keydown",
       (e) => {

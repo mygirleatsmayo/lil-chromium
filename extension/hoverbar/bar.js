@@ -37,7 +37,7 @@ function createHoverbar({ signal, send, context, back }) {
                  aria-controls="suggestions" placeholder="Search or enter address" />
           <div class="inset">
             <button class="btn icon copy" aria-label="Copy URL" data-tip="Copy URL"></button>
-            <button class="btn icon star" aria-haspopup="dialog"></button>
+            <button class="btn icon star" aria-haspopup="dialog" data-keys="⌘D"></button>
           </div>
         </div>
         <div class="trail">
@@ -154,6 +154,10 @@ function createHoverbar({ signal, send, context, back }) {
         e.preventDefault();
         return void send({ action: "closeWindow" });
       }
+      if (e.key.toLowerCase() === "d" && e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        return bookmarkPage();
+      }
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (root.activeElement) root.activeElement.blur();
       hide();
@@ -236,7 +240,13 @@ function createHoverbar({ signal, send, context, back }) {
 
   // ---- The other buttons ----
   const promote = (dest, extra) => send({ action: "promote", dest, ...extra });
-  $(".star").addEventListener("click", () => bookmarks.act($(".star")));
+  // From the star, the caret menu and ⌘D. The caret button stands in for a star
+  // that is not on show.
+  function bookmarkPage() {
+    reveal();
+    void bookmarks.act($(".star").offsetWidth ? $(".star") : caretBtn).then(scheduleHide);
+  }
+  $(".star").addEventListener("click", bookmarkPage);
   $(".reload").addEventListener("click", () => send({ action: "reload" }));
   promoteBtn.addEventListener("click", () => promote("primary"));
 
@@ -288,7 +298,8 @@ function createHoverbar({ signal, send, context, back }) {
       },
       {
         label: bookmarks.saved() ? "Edit Bookmark…" : "Bookmark This Page",
-        run: () => bookmarks.act($(".inset").offsetWidth ? $(".star") : caretBtn),
+        key: "⌘D",
+        run: bookmarkPage,
       },
       separator,
       { heading: "Keep" },
@@ -354,6 +365,7 @@ function createHoverbar({ signal, send, context, back }) {
     setBack,
     hide,
     editAddress: address.edit,
+    bookmarkPage,
     toast: toasts.show,
     // Focus is in the bar, so its keys are handled there.
     hasFocus: () => root.activeElement !== null,

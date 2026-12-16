@@ -17,14 +17,14 @@ async function lilOn(url = PAGE) {
 test("the star saves into Other Bookmarks first, then into the folder changed last", async () => {
   const { ask, bookmarks } = await lilOn();
   const first = await ask("addBookmark");
-  assert.equal(first.folder, "Other Bookmarks");
+  assert.equal(first.bookmark.parentId, "2");
   assert.equal(first.bookmark.title, "A post");
   await ask("removeBookmark", { id: first.bookmark.id });
-  assert.equal((await ask("getBookmark")).bookmark, null, "Undo removes it");
+  assert.equal((await ask("getBookmark")).bookmark, null, "Remove removes it");
 
   const reading = await bookmarks.create({ parentId: "1", title: "Reading" });
   await bookmarks.create({ parentId: reading.id, title: "Elsewhere", url: "https://elsewhere.example/" });
-  assert.equal((await ask("addBookmark")).folder, "Reading");
+  assert.equal((await ask("addBookmark")).bookmark.parentId, reading.id);
 });
 
 test("editing renames and moves the page's bookmark", async () => {
