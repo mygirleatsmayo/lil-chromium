@@ -34,7 +34,7 @@ final class LilFronter {
             return FocusLilMessage(id: request.id, again: false)
         }
         // Without a Space per display there is only one active display.
-        guard NSScreen.screensHaveSeparateSpaces,
+        guard !Self.displaysShareOneSpace,
               let app = NSWorkspace.shared.frontmostApplication?.processIdentifier, app != browser,
               let lil = await windowToRaise(at: CGRect(request.bounds)),
               FrontProcess.bringForward(browser, window: lil)
@@ -65,6 +65,14 @@ final class LilFronter {
         while !isDone(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(2))
         }
+    }
+
+    /// "Displays have separate Spaces" is off in System Settings.
+    // verified: macOS 27, 2026-12-15 — NSScreen.screensHaveSeparateSpaces says
+    // false for either setting in a process that, like this host, has no
+    // NSApplication. This default is what the setting writes.
+    private static var displaysShareOneSpace: Bool {
+        UserDefaults(suiteName: "com.apple.spaces")?.bool(forKey: "spans-displays") ?? false
     }
 
     // MARK: - Placement

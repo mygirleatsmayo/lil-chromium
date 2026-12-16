@@ -301,15 +301,21 @@ safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
   if (win.type === "normal") lastNormalWindowId = win.id;
 });
 
-// Teardown reading (issue #31). Chromium removes a closing window's tabs
-// first, hands key status to a sibling window, and only then fires
-// windows.onRemoved — so `focusedWindowId` at removal already names that
-// sibling. tabs.onRemoved is the last event that still sees the closing
-// window's own focus; the reading taken there is consumed exactly once by
+// Teardown reading (issue #31). A closing window hands key status to a sibling
+// before windows.onRemoved, so `focusedWindowId` at removal already names that
+// sibling. The reading is taken at tabs.onRemoved and consumed exactly once by
 // windows.onRemoved.
-// verified: Helium, issue #30 live trace 2026-08-26 — the handoff
-// `focus-changed` preceded `window-removed` in 26/26 focused closes, so a gate
-// read at removal said "unfocused" every time.
+// The handoff can also come just before tabs.onRemoved. A window that lost
+// focus that recently lost it by closing.
+// verified: Helium, issue #30 live trace 2026-08-26 — the handoff fell between
+// tab-removed and window-removed in 26/26 focused closes. Chrome 159,
+// 2026-12-15 — it came 3–6 ms before tab-removed on ⌘W and windows.remove.
+const KEY_HANDOFF_MS = 50;
+let lastFocusLoss = null; // { windowId, at } for the window focus last left
+function heldFocusAtClose(windowId) {
+  if (focusedWindowId === windowId) return true;
+  return lastFocusLoss?.windowId === windowId && Date.now() - lastFocusLoss.at < KEY_HANDOFF_MS;
+}
 // A removal that keeps the window open (a Lil Nap wake swap) also writes a
 // reading, but the window's last tab is removed before the window is, so the
 // reading in force at windows.onRemoved is always the teardown's own.
@@ -369,7 +375,7 @@ chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId,
 // window fired 19–32 ms after tab-removed and, when the restoration waited
 // for window-removed, left that window one step below the restored app.
 chrome.tabs.onRemoved.addListener((tabId, info) => {
-  const heldFocus = focusedWindowId === info.windowId;
+  const heldFocus = heldFocusAtClose(info.windowId);
   const lastTab = untrackTab(info.windowId, tabId);
   // LILFOCUS: the reading itself, plus both signs of a closing window.
   focusTrace("tab-removed", { tabId, windowId: info.windowId, isWindowClosing: !!info.isWindowClosing, lastTab, heldFocus });
@@ -507,6 +513,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   focusEventSeen = true;
   const previous = focusedWindowId;
   focusedWindowId = windowId;
+  if (previous !== windowId) lastFocusLoss = { windowId: previous, at: Date.now() };
   for (const waiter of [...focusWaiters]) waiter();
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     endTransferUnlessHandoff();
@@ -1151,12 +1158,17 @@ const FOCUS_HANDBACK_MS = 200;
 
 async function closeLil(windowId, label) {
   if (focusedWindowId === windowId) {
-    teardownRestores.set(windowId, Promise.resolve(true));
     const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
     if (await restorePriorContext(prior, "close-lil")) {
       await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
     }
   }
+  await removeLil(windowId, label);
+}
+
+// Close a lil once focus is where it belongs, so its teardown moves none.
+async function removeLil(windowId, label) {
+  teardownRestores.set(windowId, Promise.resolve(true));
   await safe(chrome.windows.remove(windowId), label);
 }
 
@@ -1256,8 +1268,7 @@ async function openExtensionDetails(lilWindowId) {
   } else if (!(await safe(chrome.windows.create({ url, focused: true }), "windows.create details"))) {
     return false;
   }
-  // Closed last: no longer focused, the lil does not restore its prior context.
-  if (lilWindowId !== undefined) await safe(chrome.windows.remove(lilWindowId), "windows.remove file-access");
+  if (lilWindowId !== undefined) await removeLil(lilWindowId, "windows.remove file-access");
   return true;
 }
 
@@ -2344,7 +2355,7 @@ async function handOffToBrowser(tabId, browserSlug) {
     // Once the other browser is in front, closing the lil raises nothing here.
     await focusReported((id) => id !== wid, HANDOFF_MS);
     await deregisterWindow(wid);
-    await safe(chrome.windows.remove(wid), "windows.remove handoff");
+    await removeLil(wid, "windows.remove handoff");
   }
   return posted;
 }
@@ -2687,7 +2698,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             await openIncognitoLil(url, left, top);
             // windows.onRemoved deregisters it, after the incognito lil has
             // inherited where this one came from.
-            await safe(chrome.windows.remove(senderWindowId), "windows.remove reopen");
+            await removeLil(senderWindowId, "windows.remove reopen");
           }
           sendResponse({ ok: true });
           return;
@@ -2744,6 +2755,20 @@ chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualif
     sendToTab(tabId, { action: "recheckEphemeral" });
   }
 });
+
+// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+// and in the ones a tab brings along when it moves into a lil.
+async function watchCloseKey(tabId, documentId) {
+  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
+  if (windowId === undefined) return;
+  await lilCreationSettled(windowId);
+  if (!(await isEphemeralWindow(windowId))) return;
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true };
+  // Rejects on the browser's own pages, where ⌘W stays the browser's.
+  await safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
+}
+chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
+chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
 
 chrome.commands.onCommand.addListener(async (command) => {
   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");

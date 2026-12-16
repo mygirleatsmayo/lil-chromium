@@ -379,12 +379,13 @@ test("the Close lil action restores prior context exactly once before cleanup", 
 });
 
 test("closing an unfocused lil after WINDOW_ID_NONE does not raise a browser window", async () => {
-  const env = await boot();
+  const env = await boot({ clock: true });
   await env.deliver(fixture("message-context"));
   const normal = await env.chrome.windows.create({ url: "https://related.example/", type: "normal" });
   await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
   const lil = env.windows().find((win) => win.type === "popup");
   await env.blurBrowser();
+  await env.clock.advance(1000);
   const before = env.journal().length;
 
   await env.chrome.windows.remove(lil.id);

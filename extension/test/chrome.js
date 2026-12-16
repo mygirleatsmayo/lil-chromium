@@ -272,19 +272,26 @@ export function createChrome(options = {}) {
   // verified: Helium, issue #30 live trace 2026-08-26 — `focus-changed` to the
   // sibling preceded `window-removed` in 26/26 focused closes.
   async function closeWindow(win) {
-    if (win.focused) {
-      const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id));
-      focusExclusive(next === undefined ? WINDOW_ID_NONE : next);
-      await events.windows.onFocusChanged.fire(next === undefined ? WINDOW_ID_NONE : next);
-    }
+    await handOffKey(win);
     windows.delete(win.id);
     forgetFocus(win.id);
     record("windows.remove", { windowId: win.id });
     await events.windows.onRemoved.fire(win.id);
   }
 
+  async function handOffKey(win) {
+    if (!win.focused) return;
+    const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id)) ?? WINDOW_ID_NONE;
+    focusExclusive(next);
+    await events.windows.onFocusChanged.fire(next);
+  }
+
+  // `handoffFirst`: the closing window hands key over before it reports its tab
+  // gone.
+  // verified: Chrome 159, 2026-12-15 — 3–6 ms before, on ⌘W and windows.remove.
   async function removeTab(tab, isWindowClosing) {
     const win = windows.get(tab.windowId);
+    if (win && options.handoffFirst && win.tabIds.length === 1) await handOffKey(win);
     if (win) win.tabIds = win.tabIds.filter((tid) => tid !== tab.id);
     tabs.delete(tab.id);
     record("tabs.remove", { tabId: tab.id });
@@ -756,14 +763,14 @@ export function createChrome(options = {}) {
     },
     scripting: scriptingAvailable
       ? {
-          async executeScript({ target = {}, func, args = [] } = {}) {
+          async executeScript({ target = {}, func, files, args = [] } = {}) {
             const tabId = target.tabId;
             const tab = tabs.get(tabId);
             if (!tab) return rejectMissing("tab", tabId);
             if (rejectScripting(tabId)) {
               return Promise.reject(new Error("scripting.executeScript blocked"));
             }
-            record("scripting.executeScript", { tabId, args: [...args] });
+            record("scripting.executeScript", { tabId, args: [...args], ...(files && { files, target }) });
             if (typeof func !== "function") return [];
 
             const changeInfo = {};
