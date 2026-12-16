@@ -78,52 +78,29 @@ struct RoutingOrderTests {
 
     // MARK: - Steps 3-4: direct browser launch
 
-    /// With no relay answering, the app launches browsers in the same preference
-    /// order and never bare-opens the URL (it is the system default handler).
-    @Test func launchOrderIsPrimaryThenInstalled() {
+    /// With no relay answering, the app tries Primary, then every other
+    /// supported browser; the launcher skips what is not installed. The order
+    /// never depends on `knownBrowsers`, so a config whose scan is empty or out
+    /// of date still opens the link. Never a bare open: this app is the system
+    /// default handler.
+    @Test(arguments: ["helium", "chrome-beta"])
+    func launchOrderIsPrimaryThenEverySupportedBrowser(primary: String) {
         var cfg = LilConfig.defaults
-        cfg.primaryBrowser = "helium"
-        cfg.knownBrowsers = [
-            KnownBrowser(slug: "vivaldi", name: "Vivaldi", bundleId: "com.vivaldi.Vivaldi", installed: false),
-            KnownBrowser(slug: "brave", name: "Brave", bundleId: "com.brave.Browser", installed: true),
-            KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome", installed: true),
-        ]
+        cfg.primaryBrowser = primary
+        cfg.knownBrowsers = []
 
-        #expect(
-            OpenRouter.launchBundleIds(config: cfg)
-                == ["net.imput.helium", "com.brave.Browser", "com.google.Chrome"],
-            "primary, then installed browsers in scan order; uninstalled ones are never launched"
-        )
+        let order = OpenRouter.launchBundleIds(config: cfg)
+
+        #expect(order.first == BrowserTable.bundleId(forSlug: primary))
+        #expect(order.count == BrowserTable.all.count, "each browser once")
+        #expect(Set(order) == Set(BrowserTable.all.map(\.bundleId)))
     }
 
-    /// The installation slug is canonical: a stale known-browser row cannot
-    /// silently turn the stable channel into its Beta sibling.
-    @Test func siblingChannelsKeepTheirCatalogBundleIdentity() {
+    /// A Primary this build does not know must not cost the link.
+    @Test func unknownPrimaryStillLaunchesASupportedBrowser() {
         var cfg = LilConfig.defaults
-        cfg.primaryBrowser = "chrome"
-        cfg.knownBrowsers = [
-            KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome.beta", installed: true),
-            KnownBrowser(slug: "chrome-beta", name: "Google Chrome Beta", bundleId: "com.google.Chrome", installed: true),
-        ]
+        cfg.primaryBrowser = "unknown"
 
-        #expect(OpenRouter.launchBundleIds(config: cfg) == ["com.google.Chrome", "com.google.Chrome.beta"])
-    }
-
-    /// A supported but uninstalled Primary is attempted before the
-    /// installed browsers; the launcher advances when it cannot resolve
-    /// that first bundle id, so the URL remains in the same ordered operation.
-    @Test func missingPrimaryStillKeepsInstalledCandidates() {
-        var cfg = LilConfig.defaults
-        cfg.primaryBrowser = "chrome-beta"
-        cfg.knownBrowsers = [
-            KnownBrowser(slug: "chrome-beta", name: "Google Chrome Beta", bundleId: "com.google.Chrome.beta", installed: false),
-            KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome", installed: true),
-            KnownBrowser(slug: "brave", name: "Brave", bundleId: "com.brave.Browser", installed: true),
-        ]
-
-        #expect(
-            OpenRouter.launchBundleIds(config: cfg)
-                == ["com.google.Chrome.beta", "com.google.Chrome", "com.brave.Browser"]
-        )
+        #expect(OpenRouter.launchBundleIds(config: cfg) == BrowserTable.all.map(\.bundleId))
     }
 }

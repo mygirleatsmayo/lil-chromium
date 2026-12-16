@@ -2685,7 +2685,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (senderWindowId !== undefined) {
             const { left, top } = await cascadeOrigin(senderWindowId);
             await openIncognitoLil(url, left, top);
-            await deregisterWindow(senderWindowId);
+            // windows.onRemoved deregisters it, after the incognito lil has
+            // inherited where this one came from.
             await safe(chrome.windows.remove(senderWindowId), "windows.remove reopen");
           }
           sendResponse({ ok: true });

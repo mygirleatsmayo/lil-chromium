@@ -135,3 +135,17 @@ test("a lil whose source lil is gone returns where the source lil came from", as
 
   assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
 });
+
+test("a lil reopened in incognito returns where the first one came from", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.message({ action: "reopenIncognito", url: lil.tabs[0].url }, sender(lil));
+  await env.flush();
+  const incognito = env.windows().find((win) => win.incognito);
+  assert.ok(incognito);
+  await env.message({ action: "closeWindow" }, sender(incognito));
+
+  assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+});

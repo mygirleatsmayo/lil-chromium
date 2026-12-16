@@ -119,7 +119,7 @@ Incoming URL intake recognizes the dedicated Settings action `lilchromium://sett
 1. `relay-<primaryBrowser>.sock`
 2. any other `relay-*.sock` present (newest mtime first)
 3. `NSWorkspace.open` the URL with the Primary browser installation's bundle id (launches it; normal tab)
-4. same with any other installed known browser, in `knownBrowsers` order.
+4. same with any other installed supported browser, in *Browser slugs* order. `knownBrowsers` is not consulted: a stale scan must not drop a link.
 Never `NSWorkspace.shared.open(url)` bare — the app IS the system default handler (infinite loop).
 
 Palette `history-query` uses the same order but only steps 1–2 (no launch). If no socket answers, or the reply fails or times out, the palette keeps the snapshot it already has (issue #41).
