@@ -237,6 +237,17 @@ export async function boot(options = {}) {
       await state.events.contextMenus.onClicked.fire({ menuItemId, ...info }, tab);
       await flush();
     },
+    // Wire a page's content script to one tab: the worker's tabs.sendMessage
+    // reaches `receive`, and the returned function sends as that tab, from
+    // whichever window holds it at that moment.
+    connectPage(tabId, receive) {
+      state.pages.set(tabId, receive);
+      return (msg) => state.sendRuntimeMessage(msg, { tab: { ...state.tabs.get(tabId) } });
+    },
+    async committed(details) {
+      await state.events.webNavigation.onCommitted.fire({ frameId: 0, transitionQualifiers: [], ...details });
+      await flush();
+    },
     async createdNavigationTarget(details) {
       await state.events.webNavigation.onCreatedNavigationTarget.fire(details);
       await flush();

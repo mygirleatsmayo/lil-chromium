@@ -137,7 +137,10 @@ function installComposedDispatch(window) {
 
   function wrap(target) {
     target.addEventListener = function (type, fn, options) {
+      const signal = options && options.signal;
+      if (signal && signal.aborted) return;
       listenersOf(this).push({ type, fn, capture: captureFlag(options) });
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, options));
     };
     target.removeEventListener = function (type, fn, options) {
       const capture = captureFlag(options);
@@ -183,6 +186,7 @@ function installComposedDispatch(window) {
   // Linkedom lazily creates window's EventTarget on first listener access.
   void window.addEventListener;
   wrap(window);
+  return (node) => listenersOf(node).length;
 }
 
 function installFocus(window) {
@@ -267,6 +271,10 @@ function createChrome(options = {}) {
       },
       sendMessage(msg, cb) {
         messages.push(msg);
+        if (sendToWorker) {
+          sendToWorker(msg).then((reply) => cb && cb(reply));
+          return;
+        }
         queueMicrotask(() => {
           if (!cb) return;
           if (msg.action === "isEphemeral") cb({ ephemeral: options.ephemeral !== false });
@@ -283,14 +291,25 @@ function createChrome(options = {}) {
         addListener(fn) {
           runtimeListeners.push(fn);
         },
+        removeListener(fn) {
+          runtimeListeners.splice(runtimeListeners.indexOf(fn), 1);
+        },
       },
     },
+    runtimeListeners,
     pushContext(next) {
       Object.assign(context, next);
       const msg = { action: "contextUpdate", context };
       for (const fn of runtimeListeners) fn(msg);
     },
   };
+  // `worker: {env, tabId}` answers from a booted worker (harness.js) as that
+  // tab, in place of the canned replies above.
+  const sendToWorker =
+    options.worker &&
+    options.worker.env.connectPage(options.worker.tabId, (msg) => {
+      for (const fn of [...runtimeListeners]) fn(msg);
+    });
   return chrome;
 }
 
@@ -353,8 +372,9 @@ export async function mountOverlay(options = {}) {
     return root;
   };
 
-  installComposedDispatch(window);
+  const listenerCount = installComposedDispatch(window);
   installFocus(window);
+  const intervals = new Set();
 
   const chrome = createChrome(options);
   const clipboard = createClipboard(options);
@@ -371,9 +391,17 @@ export async function mountOverlay(options = {}) {
     console: quietConsole,
     setTimeout: clock ? clock.setTimeout : unrefTimeout,
     clearTimeout: clock ? clock.clearTimeout : clearTimeout,
-    setInterval: unrefInterval,
-    clearInterval,
+    setInterval(fn, ms) {
+      const id = unrefInterval(fn, ms);
+      intervals.add(id);
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id);
+      clearInterval(id);
+    },
     queueMicrotask,
+    AbortController,
     Event: DOMEvent,
     KeyboardEvent,
     MouseEvent,
@@ -408,7 +436,9 @@ export async function mountOverlay(options = {}) {
   if (overlayInjects(u, options)) vm.runInContext(fs.readFileSync(OVERLAY_PATH, "utf8"), sandbox, { filename: OVERLAY_PATH });
   await flush();
 
-  const host = [...document.documentElement.children].find((el) => shadows.has(el)) || null;
+  // Every mounted hoverbar: moving the tab can mount or remove one later.
+  const hosts = () => [...document.documentElement.children].filter((el) => shadows.has(el));
+  const host = hosts()[0] || null;
   const root = host ? shadows.get(host) : null;
   return {
     window,
@@ -419,6 +449,15 @@ export async function mountOverlay(options = {}) {
     root,
     overlayPath: OVERLAY_PATH,
     clock,
+    /** The shadow root of the hoverbar mounted now; `root` is the one at load. */
+    hoverbar: () => shadows.get(hosts()[0]) || null,
+    /** What the overlay costs the page right now. */
+    footprint: () => ({
+      hoverbars: hosts().length,
+      pageListeners: listenerCount(window) + listenerCount(document),
+      workerListeners: chrome.runtimeListeners.length,
+      intervals: intervals.size,
+    }),
     addr: root ? root.querySelector(".addr") : null,
     omni: root ? root.querySelector(".omni") : null,
     bar: root ? root.querySelector(".bar") : null,
