@@ -1171,7 +1171,8 @@ async function createLil(spec, creation) {
   await registerWindow(
     win.id,
     spec.recordUrl || spec.url || (win.tabs && win.tabs[0] && win.tabs[0].url) || "",
-    { left: win.left, top: win.top, width: win.width, height: win.height },
+    // Chromium opens every window full screen while its front one is.
+    win.state === "normal" ? { left: win.left, top: win.top, width: win.width, height: win.height } : bounds,
     Object.assign(
       { expiry: ctx.ephemeralDefault, lastInteraction: Date.now(), priorContext },
       spec.registration
@@ -1554,8 +1555,10 @@ async function handleNavigation(changeInfo, tab) {
   return (await clearNapRegistry(windowId, leftover.captureKey)) ? leftover.captureKey : null;
 }
 
+// A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
+// and a restored one open at the size the user chose.
 chrome.windows.onBoundsChanged.addListener(async (win) => {
-  if (!win || win.id === undefined) return;
+  if (!win || win.id === undefined || win.state !== "normal") return;
   const isLil = await updateRegistry((reg) => {
     const entry = reg[String(win.id)];
     if (!entry) return false;

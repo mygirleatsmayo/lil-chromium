@@ -108,6 +108,8 @@ function snapshotTab(tab) {
   return { ...publicTab };
 }
 
+const SCREEN = { left: 0, top: 0, width: 1920, height: 1080 };
+
 function snapshotWindow(win, tabs) {
   return {
     id: win.id,
@@ -116,6 +118,7 @@ function snapshotWindow(win, tabs) {
     top: win.top,
     width: win.width,
     height: win.height,
+    state: win.state,
     focused: win.focused,
     incognito: win.incognito,
     tabs: win.tabIds.map((id) => snapshotTab(tabs.get(id))),
@@ -399,6 +402,9 @@ export function createChrome(options = {}) {
     }
     const id = nextWindowId++;
     const focused = opts.focused !== false;
+    // verified: Chrome 159 on macOS 27, 2026-12-16 — while the focused window is
+    // full screen, a new one is too, whatever bounds or state it asks for.
+    const fullScreen = [...windows.values()].some((w) => w.focused && w.state === "fullscreen");
     const win = {
       id,
       type: opts.type || "normal",
@@ -406,6 +412,8 @@ export function createChrome(options = {}) {
       top: opts.top ?? 0,
       width: opts.width ?? 1100,
       height: opts.height ?? 800,
+      ...(fullScreen && SCREEN),
+      state: fullScreen ? "fullscreen" : "normal",
       focused,
       incognito: !!opts.incognito,
       tabIds: [],
@@ -525,7 +533,9 @@ export function createChrome(options = {}) {
         const win = windows.get(id);
         if (!win) return rejectMissing("window", id);
         const boundsKeys = ["left", "top", "width", "height"];
-        const boundsChanged = boundsKeys.some((k) => opts[k] !== undefined);
+        const boundsChanged = opts.state === "fullscreen" || boundsKeys.some((k) => opts[k] !== undefined);
+        if (opts.state) win.state = opts.state;
+        if (opts.state === "fullscreen") Object.assign(win, SCREEN);
         if (opts.focused === true) focusExclusive(id);
         if (opts.focused === false) win.focused = false;
         for (const k of boundsKeys) {

@@ -214,6 +214,29 @@ test("resized lil updates registry bounds", async () => {
   assert.equal(bounds.height, 600);
 });
 
+test("a full-screen lil passes its size neither to the next lil nor to its own restore", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const open = async (url) => {
+    await env.deliver({ type: "open", url, left: 10, top: 10 });
+    return env.windows().find((w) => w.tabs[0].url === url);
+  };
+  const first = await open("https://a.example/");
+  await env.chrome.windows.update(first.id, { width: 800, height: 600 });
+  await env.chrome.windows.update(first.id, { state: "fullscreen" });
+  assert.equal(env.registry()[first.id].bounds.width, 800);
+
+  // Opened over the full-screen one, so Chromium makes it full screen too.
+  const second = await open("https://b.example/");
+  assert.equal(second.state, "fullscreen");
+  assert.equal(env.registry()[second.id].bounds.width, 800);
+
+  await env.chrome.windows.remove(second.id);
+  await env.chrome.windows.remove(first.id);
+  const third = await open("https://c.example/");
+  assert.deepEqual([third.width, third.height], [800, 600]);
+});
+
 test("promoting a lil into a host tab moves it and drops the registry entry", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
