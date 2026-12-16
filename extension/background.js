@@ -1172,19 +1172,48 @@ async function createLil(spec, creation) {
 const FOCUS_HANDBACK_MS = 200;
 
 async function closeLil(windowId, label) {
+  let handedBack = false;
   if (focusedWindowId === windowId) {
     const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
-    if (await restorePriorContext(prior, "close-lil")) {
-      await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
-    }
+    handedBack = await restorePriorContext(prior, "close-lil");
+    if (handedBack) await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
   }
-  await removeLil(windowId, label);
+  if ((await removeLil(windowId, label)) || !handedBack || focusedWindowId === windowId) return;
+  // The page's question is in the lil, so the user needs the lil back.
+  const win = await safe(chrome.windows.get(windowId), "windows.get held open");
+  if (!win) return;
+  if (focusedWindowId === chrome.windows.WINDOW_ID_NONE) await bringLilForward(win);
+  else await focusWindow(windowId);
 }
 
 // Close a lil once focus is where it belongs, so its teardown moves none.
+// Resolves to whether it closed: a page with unsaved changes can hold it open
+// to ask about them, and whatever the user answers is a close of its own.
+// verified: Chrome 159, 2026-12-16 — windows.remove then resolves with the
+// window still open and "Leave site?" showing.
+const HELD_OPEN_MS = 300;
+
 async function removeLil(windowId, label) {
   teardownRestores.set(windowId, Promise.resolve(true));
+  const closed = windowClosed(windowId, HELD_OPEN_MS);
   await safe(chrome.windows.remove(windowId), label);
+  if (await closed) return true;
+  teardownRestores.delete(windowId);
+  return false;
+}
+
+// Resolves to whether `windowId` closes within `ms`.
+function windowClosed(windowId, ms) {
+  return new Promise((resolve) => {
+    const settle = (closed) => {
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      clearTimeout(timer);
+      resolve(closed);
+    };
+    const onRemoved = (id) => id === windowId && settle(true);
+    const timer = setTimeout(settle, ms, false);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
 }
 
 // A lil that came from a window now gone came, before that, from wherever the
@@ -2369,7 +2398,6 @@ async function handOffToBrowser(tabId, browserSlug) {
   if (wid !== undefined) {
     // Once the other browser is in front, closing the lil raises nothing here.
     await focusReported((id) => id !== wid, HANDOFF_MS);
-    await deregisterWindow(wid);
     await removeLil(wid, "windows.remove handoff");
   }
   return posted;

@@ -102,6 +102,9 @@ export function createChrome(options = {}) {
   // true ⇒ the call rejects.
   const rejectTabUpdate = options.rejectTabUpdate || (() => false);
   const rejectTabRemove = options.rejectTabRemove || (() => false);
+  // A page that asks about unsaved changes: true ⇒ windows.remove(id) resolves
+  // and the window stays.
+  const holdsWindowOpen = options.holdsWindowOpen || (() => false);
   // Fault injection: predicate over the tabs.query filter; true ⇒ the call rejects.
   const rejectTabQuery = options.rejectTabQuery || (() => false);
   // Stall injection: when it returns a promise, storage.local.get snapshots,
@@ -492,6 +495,7 @@ export function createChrome(options = {}) {
       },
       async remove(id) {
         if (!windows.has(id)) return rejectMissing("window", id);
+        if (holdsWindowOpen(id)) return;
         const win = windows.get(id);
         for (const tabId of [...win.tabIds]) await removeTab(tabs.get(tabId), true);
         await closeWindow(win);

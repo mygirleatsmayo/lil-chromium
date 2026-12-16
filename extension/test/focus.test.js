@@ -176,6 +176,22 @@ test("a lil that closes after the user left it moves no focus", async () => {
   assert.deepEqual(requests(env, "restore-focus"), []);
 });
 
+test("a lil whose page asks about unsaved changes comes back, and still returns focus when it closes", async () => {
+  let unsaved = true;
+  const env = await bootInBackground({ holdsWindowOpen: () => unsaved });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const close = () => env.message({ action: "closeWindow" }, sender(lil));
+
+  await close();
+  assert.equal(lilAt(env, "https://example.com/from-mail").focused, true);
+
+  unsaved = false;
+  await close();
+  assert.equal(requests(env, "restore-focus").length, 2);
+  assert.equal(lilAt(env, "https://example.com/from-mail"), undefined);
+});
+
 test("only documents in a lil get the close key", async () => {
   const env = await bootInBackground();
   const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });
