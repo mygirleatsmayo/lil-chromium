@@ -6,38 +6,40 @@
 
 ### Focus
 - **Only the lil comes forward.** Open a link from any app: your other browser windows stay where they are, on every display.
-- **Close a lil, and you are back where you were.** ⌘W, **Close lil** and the red button all return you to the app or window you came from. No browser window comes up in between.
-- **A lil always takes the keyboard**, also on another display, and also when you open several in a row.
-- Closing Settings gives the front back to the app you were in.
+- **Close a lil, and you are back where you were.** ⌘W, **Close Lil**, and the red close button all return you to the app or window you came from. No browser window jumps in between.
+- **A lil always takes keyboard focus**, even on another display or when you open several in a row.
+- Closing Settings or Welcome returns focus to the app you were in.
 - A full-screen or zoomed lil no longer sets the size of the next one.
 
 ### Palette (⌘⌥N)
-- **Ranking by Firefox's Places model**: how often and how lately you visit decides the order. The hover bar uses the same model.
-- **One row per page.** Pages that differ in query string or port are separate rows.
-- **⌘K** lists what you can do with a row. **⌘O** opens it in your primary browser, **⌘C** copies its URL, and **⌃X** removes it from history. **⌘Z** takes a removal back for 7 seconds.
-- A footer names the keys that work now.
-- Settings: what the palette opens with, where the Search row sits, the number of rows, and your own shortcut.
-- The palette opens on the display you work on.
+- **Ranking by Firefox's Places model**: how often and how lately you visit decides the order. The hoverbar uses the same model.
+- **One row per page.** Pages that differ in query string or port get separate rows.
+- **⌘K** lists actions for the selected row. **⌘O** opens it in your primary browser, **⌘C** copies its URL, and **⌃X** removes it from history (**⌘Z** undoes a removal for 7 seconds).
+- A footer shows the active keys for the selected row.
+- New Palette settings: what shows before you type, where the Search row sits, row count, and a custom global shortcut.
+- The palette opens on your active display.
 
-### Hover bar
-- **Hold ← for your back history.** Drag to a row and let go, or right-click.
-- **A bookmark star**, with Undo, a name, and a folder.
-- The bar follows a tab that you move into or out of a lil. No reload.
-- Pages outside lils load far less script: 14 KB instead of 50 KB.
+### Hoverbar
+- **Hold ← for back history.** Drag to an entry and release, or right-click **←**.
+- **Bookmark star**: one click saves with Undo; clicking a saved star lets you edit the name, change folders, or remove it.
+- The hoverbar follows a tab moved into or out of a lil without reloading.
+- Pages outside lils load far less script: 14 KB instead of 48 KB.
 
 ### App
-- **New icons** for the app, the extension and the menu bar, drawn from the napping lil.
-- **A Welcome window** shows each setup step and its state.
-- **Settings has five panes.** The menu-bar menu shows if your browser is connected, and how to fix it.
-- **The Fallback browser setting is gone.** A link with no lil to go to opens in your primary browser.
-- A local file that the browser does not let the extension open shows a page with an **Allow Access** button.
+- **New icons** for the app, the extension, and the menu bar, drawn from the napping lil.
+- **Welcome window** on first run, showing each setup step and its live status.
+- **Settings reorganized into five panes** (General, Palette, Lils, Lil Nap, About). The menu-bar menu shows whether your browser is connected and offers a one-click fix when it isn't.
+- **The Fallback browser setting is gone.** When no browser relay is available, links open as normal tabs in your primary browser.
+- Opening a local file while the browser blocks file access for the extension shows a page with an **Allow Access** button.
 
 ### Extension permissions
-- New: `bookmarks` for the star, and `favicon` for site icons in the menus.
+- New: `bookmarks` for the bookmark star, `favicon` for site icons in menus, and `scripting` for injecting the hoverbar and close shortcut only inside lils.
 
 ### Known limits
-- **Full screen**: you open a lil from a full-screen window, and the same app also has a window on the desktop. Close the lil, and you stay on the desktop. Also, a lil opens full screen while your browser's front window is full screen.
-- **Two displays, keyboard only**: after a lil opens on another display than your browser, the next one shows on the browser's display for a moment, until you click somewhere.
+- **Full screen**: if you open a lil from a full-screen window of an app that also has a window on the desktop, closing the lil leaves you on the desktop. Also, Chromium opens a new lil in full screen while the browser's front window is full screen.
+- **Two displays, keyboard only**: when you open lils back-to-back on a display other than your browser's without clicking anywhere, the new lil flashes briefly on the browser's display before moving into place.
+
+---
 
 ## v0.3 - 2026-08-11
 
