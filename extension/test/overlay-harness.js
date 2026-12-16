@@ -277,6 +277,7 @@ function createChrome(options = {}) {
       },
       sendMessage(msg, cb) {
         messages.push(msg);
+        if (msg.action === "loadHoverbar") options.loadHoverbar(); // the worker's injection
         if (sendToWorker) {
           sendToWorker(msg).then((reply) => cb && cb(reply));
           return;
@@ -403,7 +404,7 @@ export async function mountOverlay(options = {}) {
   window.Element.prototype.scrollIntoView = () => {};
   const intervals = new Set();
 
-  const chrome = createChrome(options);
+  const chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
   const clipboard = createClipboard(options);
   const navigator = Object.create(window.navigator, {
     clipboard: { value: clipboard, configurable: true },
@@ -459,12 +460,14 @@ export async function mountOverlay(options = {}) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  const runFile = (name) => {
+    const file = path.resolve(path.dirname(OVERLAY_PATH), name);
+    vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
+  };
+  const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
   // The browser decides injection from the manifest; a page it skips gets no overlay at all.
   if (overlayInjects(u, options)) {
-    for (const name of CONTENT_SCRIPT.js) {
-      const file = path.resolve(path.dirname(OVERLAY_PATH), name);
-      vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
-    }
+    CONTENT_SCRIPT.js.forEach(runFile);
   }
   await flush();
   // Past the 80 ms the pointer must stay in the reveal zone.

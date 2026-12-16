@@ -4,8 +4,9 @@
 // lil (ephemeral popup window), and asks again whenever the SW says that may
 // have changed. Outside a lil it only waits for that message: no UI, timers or
 // page listeners (normal browsing must stay untouched). In a lil it reports
-// what the worker needs to know of the page, and builds the hoverbar
-// (hoverbar/bar.js) the first time the pointer or ⌘L asks for it.
+// what the worker needs to know of the page, has the worker add the hoverbar's
+// files (hoverbar/*.js), and builds the bar the first time the pointer or ⌘L
+// asks for it.
 
 (() => {
   // Guard against double injection (SPA re-inject, doc replacement, etc.).
@@ -61,6 +62,7 @@
   // aborting it takes all of that down. Null outside a lil.
   let lil = null;
   let lastCheck = 0;
+  let hoverbarFiles = null; // asked for once: a second copy would redeclare the first
 
   // Match the page to the window its tab is in now. Moving a tab does not
   // reload its page, so the answer can change in both directions.
@@ -79,7 +81,8 @@
     const { signal } = lil;
     startFormDirtyTracking(signal, check > 1);
     startInteractionReporting(signal);
-    mountUI(signal);
+    await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+    if (!signal.aborted) mountUI(signal);
   }
 
   // =========================================================================

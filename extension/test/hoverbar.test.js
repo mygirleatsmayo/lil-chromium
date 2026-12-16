@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { boot } from "./harness.js";
 import { mountOverlay } from "./overlay-harness.js";
 
 const BACK = {
@@ -176,6 +177,22 @@ test("a filled star edits: Done saves the name, Escape keeps it as it was, Remov
   await page.flush();
   assert.equal(sent(page, "removeBookmark").length, 1);
   assert.equal(sent(page, "editBookmark").length, 1, "Remove saves nothing first");
+});
+
+test("only a page in a lil asks for the hoverbar's files, and once", async () => {
+  const outside = await mount({}, { ephemeral: false });
+  assert.deepEqual(sent(outside, "loadHoverbar"), []);
+  const inside = await mount();
+  assert.equal(sent(inside, "loadHoverbar").length, 1);
+});
+
+test("the worker puts every hoverbar file in the page that asks, and only there", async () => {
+  const env = await boot();
+  const { tabs: [tab] } = await env.chrome.windows.create({ url: "https://example.com/", type: "popup" });
+  await env.message({ action: "loadHoverbar" }, { tab, documentId: "asker" });
+  const { files, target } = env.journal().findLast((e) => e.files);
+  assert.deepEqual([...files].sort(), fs.readdirSync(new URL("../hoverbar/", import.meta.url)).map((name) => "hoverbar/" + name));
+  assert.deepEqual([...target.documentIds], ["asker"]);
 });
 
 test("⌘O promotes without building the bar", async () => {

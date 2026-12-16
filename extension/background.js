@@ -2795,6 +2795,8 @@ async function setLilExpiry(windowId, expiry) {
 // OVERLAY / COMMAND / SLEEP-PAGE MESSAGE HANDLING
 // ===========================================================================
 
+const HOVERBAR_FILES = ["icons", "style", "menu", "feedback", "bookmark", "address", "bar"].map((name) => `hoverbar/${name}.js`);
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
@@ -2815,6 +2817,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ephemeral: await isEphemeralWindow(senderWindowId),
             incognito: incognitoLils.has(senderWindowId),
           });
+          return;
+        }
+        case "loadHoverbar": {
+          // Injected on request, so that a page outside a lil never loads it.
+          const target = { tabId: senderTabId, documentIds: [sender.documentId] };
+          await safe(chrome.scripting.executeScript({ target, files: HOVERBAR_FILES }), "load hoverbar");
+          sendResponse({ ok: true });
           return;
         }
         case "getContext": {
