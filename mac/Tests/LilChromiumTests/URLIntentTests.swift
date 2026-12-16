@@ -6,8 +6,8 @@ import Testing
 /// Shared by the palette and (mirrored) the lil hover-bar omnibox.
 struct URLIntentTests {
 
-    /// One contract for the palette and the hoverbar (PROTOCOL.md *URL
-    /// intent*); the extension suite runs the same fixture.
+    /// One contract for the palette and the hoverbar; the extension suite runs
+    /// the same fixture.
     @Test(.bug(id: 39)) func typedTextFollowsTheSharedContract() throws {
         let fixture = try Fixture.decode(URLIntentFixture.self, from: "url-intent")
         for c in fixture.cases {
@@ -93,8 +93,8 @@ struct URLIntentTests {
 
     // MARK: - Search templates
 
-    /// One search URL for the palette and the hoverbar (PROTOCOL.md *URL
-    /// intent*): the typed text is one query value. The extension suite runs
+    /// One search URL for the palette and the hoverbar: the typed text is one
+    /// query value. The extension suite runs
     /// the same cases.
     @Test(.bug(id: 44)) func searchURLsFollowTheSharedContract() throws {
         let search = try Fixture.decode(URLIntentFixture.self, from: "url-intent").search

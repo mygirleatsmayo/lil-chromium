@@ -73,7 +73,7 @@ final class SocketServer {
 
     // MARK: - Bind with stale-socket handling
 
-    /// Bind the socket, handling a stale/leftover file per PROTOCOL.md:
+    /// Bind the socket, handling a stale/leftover file:
     /// on EADDRINUSE, try to connect and ping; if a live host answers pong the
     /// new host must exit(0); otherwise unlink the stale file and rebind.
     /// Returns true on success. Returns false with `otherLiveHost == true` when

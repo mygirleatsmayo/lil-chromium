@@ -75,7 +75,7 @@ const OAUTH_GUARDS = [
 const OAUTH_HOST_SUFFIXES = ["auth0.com", "okta.com"];
 
 // Built-in fallback context — used before the first handshake completes, or if
-// the host never answers. Mirrors PROTOCOL.md v3 defaults.
+// the host never answers. Mirrors the defaults in mac/Sources/LilShared/Config.swift.
 const DEFAULT_SLEEP = {
   enabled: false,
   afterMinutes: 30,
@@ -165,8 +165,8 @@ function normalizeContext(msg) {
     hoverBar: {
       style: hoverBar.style === "solid" ? "solid" : "glass",
       tint: typeof hoverBar.tint === "string" ? hoverBar.tint : null,
-      // Writers clamp to 0..48 before the value leaves the config model
-      // (PROTOCOL.md); a non-number here degrades to the default.
+      // Writers clamp to 0..48 before the value leaves the config model;
+      // a non-number here degrades to the default.
       revealHeight:
         typeof hoverBar.revealHeight === "number" && Number.isFinite(hoverBar.revealHeight)
           ? hoverBar.revealHeight
@@ -174,7 +174,7 @@ function normalizeContext(msg) {
     },
     // `palette` is the app's alone; the worker keeps only the history window.
     history: {
-      // Whole days; 0 = everything the browser retains (PROTOCOL.md).
+      // Whole days; 0 = everything the browser retains.
       windowDays:
         Number.isInteger(history.windowDays) && history.windowDays >= 0
           ? history.windowDays
@@ -769,8 +769,8 @@ async function historyStartTime() {
 }
 
 async function answerHistoryQuery(msg) {
-  // A rejected search is a failure, never an empty history (PROTOCOL.md
-  // history-query): the palette keeps the snapshot it has.
+  // A rejected search is a failure, never an empty history: the palette keeps
+  // the snapshot it has.
   const results = await safe(
     chrome.history.search({
       text: typeof msg.text === "string" ? msg.text : "",
@@ -988,7 +988,7 @@ function normalizePriorContext(value) {
   }
   if (value.kind === "external-app") {
     // Without a pid the external app is whichever one the user came from;
-    // only the host's activation history knows it (PROTOCOL restore-focus).
+    // only the host's activation history knows it (ADR-0004).
     const context = { kind: "external-app" };
     if (Number.isInteger(value.pid) && value.pid > 0) {
       context.pid = value.pid;
@@ -2777,8 +2777,8 @@ function dropIdleSuggestionBurst() {
 // ADDRESS NAVIGATION — resolve URL vs. search (search template from context).
 // ===========================================================================
 
-// The URL-intent contract (PROTOCOL.md *URL intent*), shared with the palette
-// (`URLIntent.intent(of:)`): the first rule that matches wins. Returns null for
+// The URL-intent rules, shared with the palette (`URLIntent.intent(of:)`) and
+// locked by `fixtures/url-intent.json`: the first rule that matches wins. Returns null for
 // empty input, { url } to open, or { query } to search. A `~` path searches:
 // an extension cannot know the home directory.
 function urlIntent(input) {

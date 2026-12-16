@@ -1620,7 +1620,7 @@ test("automatic Lil Nap independently skips a whitelisted domain", async () => {
   assert.equal(env.registry()[String(lil.id)].slept, undefined);
 });
 
-// Every form of "local page" in PROTOCOL.md's localGuard definition.
+// Every form of "local page" the localGuard skips (`isLocalPage`).
 const LOCAL_PAGE_URLS = [
   "file:///Users/me/notes/index.html",
   "http://localhost:3000/",

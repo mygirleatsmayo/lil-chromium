@@ -12,7 +12,7 @@ import Darwin
 //
 // Lifecycle: launched by Chrome when the extension calls connectNative(). Lives
 // only while Chrome holds the stdio port open. On stdin EOF it exits cleanly and
-// removes the socket. See docs/PROTOCOL.md for the wire contract.
+// removes the socket. See docs/MESSAGES.md for the wire contract.
 //
 // Routing:
 //   socket "open"          -> forward to extension (stdout); queue if the write
@@ -127,8 +127,8 @@ final class Relay {
             // connection for the peer to close.
 
         case MessageType.historyQuery.rawValue:
-            // No extension to ask is a failure, not an empty history
-            // (PROTOCOL.md history-query): the app keeps its snapshot.
+            // No extension to ask is a failure, not an empty history: the
+            // app keeps its snapshot.
             let id = env.id ?? UUID().uuidString
             ask(line, id: id, kind: env.type, for: conn,
                 ifDisconnected: HistoryResultMessage.failed(id: id, .extensionDisconnected))
@@ -259,7 +259,7 @@ final class Relay {
             handleOpenSettings()
 
         default:
-            // Unknown from extension -> drop (per PROTOCOL.md).
+            // Unknown from extension -> drop.
             hlog("extension: dropping unforwarded type \(env.type)")
         }
     }

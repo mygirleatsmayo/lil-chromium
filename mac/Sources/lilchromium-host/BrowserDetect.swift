@@ -11,7 +11,7 @@ import Darwin
 /// inspecting the parent process's executable path. The immediate parent may
 /// be a Helper process, but its path contains the browser's `.app` bundle
 /// path, so a lowercased substring match against `BrowserTable` resolves the
-/// installation. See docs/PROTOCOL.md.
+/// installation.
 enum BrowserDetect {
 
     /// Executable path for a pid via proc_pidpath(). nil on failure.

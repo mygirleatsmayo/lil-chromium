@@ -4,7 +4,8 @@ import { boot } from "./harness.js";
 import { fixture } from "./fixture.js";
 
 // The hoverbar's address suggestions rank history as the palette does (issue
-// #61, PROTOCOL.md *History rows*). The production worker answers each query.
+// #61): the Swift suite ranks the same fixture. The production worker answers
+// each query.
 
 const { nowMs, cases } = fixture("history-ranking");
 const DAY_MS = 86_400_000;

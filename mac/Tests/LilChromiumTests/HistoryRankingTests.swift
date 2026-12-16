@@ -2,8 +2,8 @@ import Testing
 @testable import LilChromiumApp
 @testable import LilShared
 
-/// The ranking the palette shares with the hoverbar (PROTOCOL.md *History
-/// rows*). What only the palette has, such as origin rows, is in
+/// The ranking the palette shares with the hoverbar
+/// (`fixtures/history-ranking.json`). What only the palette has, such as origin rows, is in
 /// `PaletteOrderingTests`.
 struct HistoryRankingTests {
 

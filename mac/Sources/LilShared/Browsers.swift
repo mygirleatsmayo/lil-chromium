@@ -3,8 +3,7 @@ import Foundation
 /// The canonical catalog of every supported Chromium-family **browser
 /// installation**. Shared by the app (BrowserCatalog, OpenRouter fallback),
 /// the host (get-context names, open-external launch, parent detection), and
-/// the installer (native-host support dirs). Mirrors docs/PROTOCOL.md
-/// "Browser slugs".
+/// the installer (native-host support dirs).
 ///
 /// Release channels are separate installations, not variants of one browser.
 /// `unknown` is intentionally absent (no bundle id, not a routing target).

@@ -1,7 +1,7 @@
 import LilShared
 
 /// One Remove from History (issue #57): everything a row stands for. A page is
-/// every URL history holds for it (PROTOCOL.md *Same page*); an origin row is
+/// every URL history holds for it (`Ranking.isSamePage`); an origin row is
 /// the whole site.
 struct PaletteRemoval: Equatable {
     /// The row, which Undo selects again.

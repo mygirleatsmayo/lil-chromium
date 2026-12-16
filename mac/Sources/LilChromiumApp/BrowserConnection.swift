@@ -24,8 +24,8 @@ struct BrowserConnection: Equatable {
 
     let primaryName: String
     let primary: PrimaryState
-    /// The browser that takes links while the Primary browser can't (PROTOCOL.md
-    /// routing step 2).
+    /// The browser that takes links while the Primary browser can't: the one
+    /// whose relay answers first in `RelayClient.socketOrder`.
     let standIn: String?
 
     var isConnected: Bool { primary == .connected }

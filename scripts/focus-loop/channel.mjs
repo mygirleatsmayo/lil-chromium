@@ -2,9 +2,9 @@
 //
 // The two halves of one duplex link to the extension:
 //
-//   out  a relay socket line — the private diagnostic control documented in
-//        docs/PROTOCOL.md. The host validates it and forwards only operations
-//        that contract defines.
+//   out  a relay socket line — the private diagnostic control. The host
+//        validates it and forwards only the operations
+//        mac/Sources/LilShared/FocusTraceControl.swift defines.
 //   in   a loopback HTTP collector the extension posts its records to. Its URL
 //        is never sent: the extension derives it from the run's port and id, so
 //        this module and the seam have to agree on the same shape.

@@ -4,7 +4,7 @@ import Testing
 
 /// Config decoding at the disk boundary: a config written by an older component
 /// must still load, and every field the older writer never knew about must
-/// arrive at its documented default (docs/PROTOCOL.md, "Config file").
+/// arrive at its default (`LilConfig.defaults`).
 struct ConfigDecodingTests {
 
     /// v0.4 reads the explicit Chromium destination written by v0.3 under its
@@ -28,7 +28,7 @@ struct ConfigDecodingTests {
         #expect(cfg.linkBehavior == "same-lil")
 
         // Absent from the legacy file: documented defaults. searchEngine is
-        // Startpage (issue #10); every other missing field follows PROTOCOL.md.
+        // Startpage (issue #10); every other missing field follows `LilConfig.defaults`.
         #expect(cfg.ephemeralDefault == "never")
         #expect(cfg.sleep.enabled == false)
         #expect(cfg.sleep.afterMinutes == 30)
@@ -136,7 +136,7 @@ struct LocalGuardTests {
 
 /// The hover-bar reveal zone (issue #12): an additive v0.4 field with a
 /// 15-pixel default, clamped to the inclusive 0...48 range at the config
-/// model — the shared source of truth every consumer reads (PROTOCOL.md).
+/// model — the shared source of truth every consumer reads.
 struct RevealHeightTests {
 
     /// A config written before the reveal zone existed decodes to the

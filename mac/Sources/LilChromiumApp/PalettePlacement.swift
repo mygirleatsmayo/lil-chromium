@@ -26,7 +26,7 @@ enum PalettePlacement {
     }
 
     /// Where a lil opens from a palette at `frame`: Chrome coordinates
-    /// (PROTOCOL.md), left of the palette and level with its top, on the
+    /// (`OpenRouter`), left of the palette and level with its top, on the
     /// palette's own display. That display can sit left of or above the primary
     /// one, so neither number has to be positive.
     static func lilOrigin(palette frame: NSRect, visibleFrame: NSRect, primaryHeight: CGFloat) -> (left: Int, top: Int) {
@@ -34,8 +34,7 @@ enum PalettePlacement {
     }
 
     /// Fraction of a display's visible height between its top edge and the top
-    /// edge of a centered palette. Matches PROTOCOL.md ("panel top at 20% of the
-    /// display's visibleFrame height").
+    /// edge of a centered palette.
     static let topInsetFraction: CGFloat = 0.20
 
     /// AppKit Y (bottom-left origin) of the top edge of a centered palette.
