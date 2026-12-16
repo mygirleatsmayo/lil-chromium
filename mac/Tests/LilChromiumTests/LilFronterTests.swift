@@ -2,15 +2,15 @@ import CoreGraphics
 import Testing
 @testable import lilchromium_host
 
-/// ADR-0006: whether a new lil needs one focus or two turns depends only on
-/// which display the browser's top window is on.
+/// ADR-0006: whether one focus is enough for a new lil depends only on which
+/// display the browser's top window is on.
 struct LilFronterTests {
     private let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
     private let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
     private let lil = CGRect(x: 700, y: 400, width: 520, height: 420)
 
-    private func placement(_ windows: [LilFronter.Window]) -> LilFronter.Placement {
-        LilFronter.placement(of: lil, among: windows, displays: [main, left])
+    private func placement(_ onScreen: [LilFronter.Window], offScreen: [LilFronter.Window] = []) -> LilFronter.Placement {
+        LilFronter.placement(of: lil, onScreen: onScreen, all: onScreen + offScreen, displays: [main, left])
     }
 
     @Test func topWindowOnTheLilsDisplayNeedsOneFocus() {
@@ -53,5 +53,10 @@ struct LilFronterTests {
 
     @Test func aLilNotYetOnScreenIsMissing() {
         #expect(placement([.init(id: 10, bounds: main)]) == .missing)
+    }
+
+    /// Links opened one after the other get the same frame.
+    @Test func aLilNotYetOnScreenIsNotTakenForTheOneAlreadyThere() {
+        #expect(placement([.init(id: 12, bounds: lil), .init(id: 10, bounds: main)], offScreen: [.init(id: 15, bounds: lil)]) == .missing)
     }
 }

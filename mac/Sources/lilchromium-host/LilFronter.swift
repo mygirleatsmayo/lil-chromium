@@ -10,10 +10,11 @@ import LilShared
 /// shares the display gets it. A lil on another display loses to the browser
 /// window the user last used, which comes forward over their work.
 ///
-/// So the lil has to be the browser's top window before the activation that
-/// counts, and only a first activation can make it that. The exchange with the
-/// extension is: raise the lil and have it focused (turn one), give the front
-/// back to the app that had it and have the lil focused again (turn two).
+/// `WindowFocus` gives such a lil key directly. It cannot reach every lil, and
+/// then the lil has to be the browser's top window before the activation that
+/// counts, which takes a first activation. That exchange with the extension is:
+/// raise the lil and have it focused (turn one), give the front back to the app
+/// that had it and have the lil focused again (turn two).
 // verified: Chrome 159 on macOS 27, 2026-12-15 — a browser's top window on the
 // lil's display needs one focus, and both turns would raise that window; on
 // another display it needs both turns. Same result with a second lil open,
@@ -38,7 +39,7 @@ final class LilFronter {
 
     func front(_ request: FrontLilMessage) async -> FocusLilMessage {
         if request.raise == true {
-            if let lil = Self.window(at: CGRect(request.bounds), among: Self.onScreenWindows(of: browser)),
+            if let lil = Self.newestWindow(at: CGRect(request.bounds), among: Self.windows(of: browser, .optionOnScreenOnly)),
                FrontProcess.bringForward(browser, window: lil.id) {
                 await waitUntilFront(browser)
             }
@@ -54,9 +55,14 @@ final class LilFronter {
         // Without a Space per display there is only one active display.
         guard !Self.displaysShareOneSpace,
               let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier, inFront != browser,
-              let lil = await windowToRaise(at: CGRect(request.bounds)),
-              FrontProcess.bringForward(browser, window: lil)
+              let lil = await windowToRaise(at: CGRect(request.bounds))
         else { return FocusLilMessage(id: request.id, again: false) }
+        if WindowFocus.give(to: lil), await waitUntilFront(browser) {
+            return FocusLilMessage(id: request.id, again: false)
+        }
+        guard FrontProcess.bringForward(browser, window: lil) else {
+            return FocusLilMessage(id: request.id, again: false)
+        }
         // A link from another app leaves Lil Chromium in front, which has no
         // window to take key: the browser would keep it through turn two.
         // verified: Chrome 159 on macOS 27, 2026-12-16 — 12/12 opens failed that
@@ -70,23 +76,29 @@ final class LilFronter {
     private func windowToRaise(at bounds: CGRect) async -> CGWindowID? {
         var placement = Placement.missing
         await poll {
-            placement = Self.placement(of: bounds, among: Self.onScreenWindows(of: self.browser), displays: Self.displays())
+            placement = Self.placement(
+                of: bounds, onScreen: Self.windows(of: self.browser, .optionOnScreenOnly),
+                all: Self.windows(of: self.browser, .optionAll), displays: Self.displays())
             return placement != .missing
         }
         guard case let .anotherDisplay(lil) = placement else { return nil }
         return lil
     }
 
-    private func waitUntilFront(_ pid: pid_t) async {
+    @discardableResult
+    private func waitUntilFront(_ pid: pid_t) async -> Bool {
         await poll { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     }
 
     /// Check every 2 ms, for 150 ms at most. The extension stops waiting at 400.
-    private func poll(_ isDone: () -> Bool) async {
+    @discardableResult
+    private func poll(_ isDone: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .milliseconds(150)
-        while !isDone(), ContinuousClock.now < deadline {
+        while !isDone() {
+            guard ContinuousClock.now < deadline else { return false }
             try? await Task.sleep(for: .milliseconds(2))
         }
+        return true
     }
 
     /// "Displays have separate Spaces" is off in System Settings.
@@ -112,15 +124,18 @@ final class LilFronter {
         case anotherDisplay(lil: CGWindowID)
     }
 
-    /// Where a lil is relative to its browser's other windows, given front to back.
-    nonisolated static func placement(of bounds: CGRect, among windows: [Window], displays: [CGRect]) -> Placement {
-        guard let lil = window(at: bounds, among: windows) else { return .missing }
-        guard let top = windows.first(where: { $0.id != lil.id }) else { return .sameDisplay }
+    /// Where a lil is relative to its browser's other windows on screen, given
+    /// front to back. `all` also has the windows that are not on screen: a new
+    /// lil has the frame of one already open and can come on screen later than
+    /// the request about it.
+    nonisolated static func placement(of bounds: CGRect, onScreen: [Window], all: [Window], displays: [CGRect]) -> Placement {
+        guard let lil = newestWindow(at: bounds, among: all), onScreen.contains(lil) else { return .missing }
+        guard let top = onScreen.first(where: { $0.id != lil.id }) else { return .sameDisplay }
         return display(of: top, in: displays) == display(of: lil, in: displays) ? .sameDisplay : .anotherDisplay(lil: lil.id)
     }
 
     /// Of windows with the same frame, the newest is the lil just opened.
-    nonisolated private static func window(at bounds: CGRect, among windows: [Window]) -> Window? {
+    nonisolated private static func newestWindow(at bounds: CGRect, among windows: [Window]) -> Window? {
         windows.filter { $0.bounds == bounds }.max { $0.id < $1.id }
     }
 
@@ -133,8 +148,8 @@ final class LilFronter {
         return displays.max { shown(on: $0) < shown(on: $1) }
     }
 
-    private static func onScreenWindows(of pid: pid_t) -> [Window] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    private static func windows(of pid: pid_t, _ which: CGWindowListOption) -> [Window] {
+        let list = CGWindowListCopyWindowInfo([which, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         return (list ?? []).compactMap { info in
             guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
                   info[kCGWindowLayer as String] as? Int == 0,

@@ -35,7 +35,7 @@ enum FrontProcess {
     private static let userGenerated: UInt32 = 0x200 // kCPSUserGenerated
 
     /// AppKit has already loaded both ApplicationServices and SkyLight.
-    private static func lookUp<Function>(_ name: String) -> Function? {
+    static func lookUp<Function>(_ name: String) -> Function? {
         dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: Function.self) } // RTLD_DEFAULT
     }
 
