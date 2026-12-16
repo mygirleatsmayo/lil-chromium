@@ -6,6 +6,7 @@
 # Contains:  Contents/MacOS/LilChromiumApp    (menu-bar agent, CFBundleExecutable)
 #            Contents/MacOS/lilchromium-host  (native messaging host)
 #            Contents/Resources/extension     (the extension this build speaks to)
+#            Contents/Resources/Assets.car    (the app icon)
 #            Contents/Info.plist, Contents/PkgInfo
 #
 # Requirements: a Swift toolchain (swift build) on macOS. Run from anywhere.
@@ -72,6 +73,28 @@ if [[ -n "${LIL_CHANNEL}" ]]; then
   plutil -replace key -string "${EXTENSION_KEY}" "${EXTENSION_DIR}/manifest.json"
 fi
 
+# --- Icons -------------------------------------------------------------------
+# A channel build takes the same artwork in the channel's colors. The app icon
+# compiles to Assets.car for macOS 26 and later and an .icns for older ones.
+# actool ships with Xcode, not with the command-line tools, and takes absolute
+# paths only.
+ICON="${BUILD_DIR}/AppIcon.icon"
+rm -rf "${ICON}"
+cp -R "${REPO_ROOT}/brand/AppIcon.icon" "${ICON}"
+if [[ -n "${LIL_CHANNEL}" ]]; then
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/icon.json" "${ICON}/"
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/"icon-*.png "${EXTENSION_DIR}/assets/"
+fi
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "${ICON}" --app-icon AppIcon \
+    --compile "${RESOURCES_DIR}" --platform macosx --target-device mac \
+    --minimum-deployment-target 13.0 \
+    --output-partial-info-plist "${BUILD_DIR}/icon.plist" --errors --warnings >/dev/null
+else
+  echo "warning: no Xcode, so this build has no app icon" >&2
+fi
+rm -rf "${ICON}" "${BUILD_DIR}/icon.plist"
+
 # --- Info.plist --------------------------------------------------------------
 # CFBundleURLTypes (http+https) + CFBundleDocumentTypes (public.html/xhtml) are
 # what make macOS list the app in the default-browser picker (verified: both
@@ -93,6 +116,10 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 	<key>CFBundleDisplayName</key>
 	<string>${APP_NAME}</string>
 ${CHANNEL_PLIST}
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>${APP_EXECUTABLE}</string>
 	<key>CFBundlePackageType</key>
