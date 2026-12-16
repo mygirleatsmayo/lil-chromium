@@ -8,8 +8,8 @@
 // module streams it to a local collector that `scripts/focus-loop.mjs` runs.
 //
 // It is a private diagnostic control, validated by the host
-// (mac/Sources/LilShared/FocusTraceControl.swift) before it ever reaches here. Discipline, so it can stay
-// in the tree without becoming product behavior:
+// (mac/Sources/LilShared/FocusTraceControl.swift) before it ever reaches here.
+// Discipline, so it can stay in the tree without becoming product behavior:
 //
 //   - Inert until armed. Arming arrives over the relay socket, never from a page
 //     and never from storage — a worker restart disarms it.

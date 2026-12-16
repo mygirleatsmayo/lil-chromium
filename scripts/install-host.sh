@@ -12,10 +12,11 @@
 #     APP_PATH  optional path to LilChromium.app (defaults to /Applications).
 #
 # Writes the manifest into every EXISTING browser support dir in the catalog
-# (each Chromium app / release channel). A dir is "existing" when that support directory exists; the
-# NativeMessagingHosts subdir is created as needed. Missing installations are
-# skipped, not created. Helium does NOT read Chrome's manifests, so its own
-# dir is required. Channels do not share a support directory.
+# (each Chromium app / release channel). A dir is "existing" when that support
+# directory exists; the NativeMessagingHosts subdir is created as needed. Missing
+# installations are skipped, not created. Helium does NOT read Chrome's
+# manifests, so its own dir is required. Channels do not share a support
+# directory.
 
 set -euo pipefail
 

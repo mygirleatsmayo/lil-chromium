@@ -93,8 +93,8 @@ public struct SleepConfig: Codable, Sendable {
 }
 
 /// Search engine used by BOTH the palette and the lil hover-bar omnibox.
-/// `provider` is the explicit Settings
-/// selection; `name`/`template` are what palette and hoverbar consume.
+/// `provider` is the explicit Settings selection; `name`/`template` are what
+/// palette and hoverbar consume.
 public struct SearchEngineConfig: Codable, Equatable, Sendable {
     public var name: String
     public var template: String   // contains "%s" when committed
