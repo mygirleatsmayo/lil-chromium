@@ -21,11 +21,13 @@ import LilShared
 @MainActor
 final class LilFronter {
     private let browser: pid_t
-    /// Request id -> the app that was in front before turn one.
+    private let activationHistory: ActivationHistory
+    /// Request id -> the app the user was in before turn one.
     private var wasInFront: [String: pid_t] = [:]
 
-    init(browser: pid_t) {
+    init(browser: pid_t, activationHistory: ActivationHistory) {
         self.browser = browser
+        self.activationHistory = activationHistory
     }
 
     func front(_ request: FrontLilMessage) async -> FocusLilMessage {
@@ -35,11 +37,15 @@ final class LilFronter {
         }
         // Without a Space per display there is only one active display.
         guard !Self.displaysShareOneSpace,
-              let app = NSWorkspace.shared.frontmostApplication?.processIdentifier, app != browser,
+              let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier, inFront != browser,
               let lil = await windowToRaise(at: CGRect(request.bounds)),
               FrontProcess.bringForward(browser, window: lil)
         else { return FocusLilMessage(id: request.id, again: false) }
-        wasInFront[request.id] = app
+        // A link from another app leaves Lil Chromium in front, which has no
+        // window to take key: the browser would keep it through turn two.
+        // verified: Chrome 159 on macOS 27, 2026-12-16 — 12/12 opens failed that
+        // way, with no focus change reported between the turns.
+        wasInFront[request.id] = activationHistory.lastExternal?.pid ?? inFront
         await waitUntilFront(browser)
         return FocusLilMessage(id: request.id, again: true)
     }

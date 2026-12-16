@@ -421,6 +421,6 @@ let browserBundleIds = Set(
         .compactMap { $0 }
 )
 let activationHistory = MainActor.assumeIsolated { ActivationHistory.observing(excluding: browserBundleIds) }
-let lilFronter = MainActor.assumeIsolated { LilFronter(browser: getppid()) }
+let lilFronter = MainActor.assumeIsolated { LilFronter(browser: getppid(), activationHistory: activationHistory) }
 let relay = Relay(browserSlug: browserSlug, activationHistory: activationHistory, lilFronter: lilFronter)
 relay.run()
