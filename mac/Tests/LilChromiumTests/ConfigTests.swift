@@ -79,6 +79,44 @@ struct ConfigDecodingTests {
     }
 }
 
+/// The palette's own shortcut: absent means the channel's default.
+struct PaletteShortcutTests {
+
+    @Test func theRecordedShortcutDecodesAndRoundTrips() throws {
+        let cfg = try Fixture.decode(LilConfig.self, from: "config-v3-complete")
+        #expect(cfg.paletteShortcut == KeyShortcut(keyCode: 40, modifiers: [.control, .command]))
+
+        let again = try LilCodec.decode(LilConfig.self, from: LilCodec.encode(cfg))
+        #expect(again.paletteShortcut == cfg.paletteShortcut)
+    }
+
+    /// A shortcut with no real modifier would swallow a letter in every app, so
+    /// a hand-edited one is ignored, and the rest of the file still loads.
+    @Test(arguments: [
+        #"{"keyCode":45,"modifiers":[]}"#,
+        #"{"keyCode":45,"modifiers":["shift"]}"#,
+        #"{"keyCode":45,"modifiers":["hyper"]}"#,
+        #"{"modifiers":["command"]}"#,
+        #""cmd+n""#,
+    ])
+    func anUnusableShortcutFallsBackToTheDefault(json: String) throws {
+        let file = #"{"primaryBrowser":"brave","paletteShortcut":\#(json)}"#
+        let cfg = try LilCodec.decode(LilConfig.self, from: Data(file.utf8))
+
+        #expect(cfg.paletteShortcut == nil)
+        #expect(cfg.primaryBrowser == "brave")
+    }
+
+    @Test func bothBuildsHaveTheirOwnDefault() {
+        let stable = LilChannel(name: nil).defaultPaletteShortcut
+        let next = LilChannel(name: "next").defaultPaletteShortcut
+
+        #expect(stable.modifiers == [.option, .command])
+        #expect(next.modifiers == [.control, .option, .command])
+        #expect(stable.keyCode == next.keyCode)
+    }
+}
+
 /// The Lil Nap local guard (issue #46): an additive field that defaults ON
 /// and survives every write.
 struct LocalGuardTests {

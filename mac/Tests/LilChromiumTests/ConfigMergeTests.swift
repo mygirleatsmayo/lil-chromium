@@ -23,6 +23,20 @@ struct ConfigMergeTests {
         #expect(reloaded.primaryBrowser == "brave", "canonical Primary wins over the preserved legacy key")
     }
 
+    /// Reset writes no shortcut at all, so the stored one has to leave the file;
+    /// a merge that only overlays present keys would bring it back.
+    @Test func resettingThePaletteShortcutRemovesItFromDisk() throws {
+        let existing = try Fixture.data("config-v3-complete")
+        var cfg = try JSONDecoder().decode(LilConfig.self, from: existing)
+
+        let kept = try #require(ConfigMerge.mergedJSONData(existing: existing, applying: cfg))
+        #expect(try jsonObject(kept)["paletteShortcut"] != nil)
+
+        cfg.paletteShortcut = nil
+        let reset = try #require(ConfigMerge.mergedJSONData(existing: kept, applying: cfg))
+        #expect(try jsonObject(reset)["paletteShortcut"] == nil)
+    }
+
     /// The Fallback browser setting is gone, but a value a user already saved is
     /// now just another unknown key: the model never emits it, and neither an
     /// app save nor a host whitelist edit deletes or rewrites it.
