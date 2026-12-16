@@ -350,58 +350,33 @@ final class PaletteModel {
         return Array(([top] + rest).prefix(maxRows))
     }
 
-    /// Compute the rows to display for `query`.
+    /// Compute the rows to display for `query`: Settings if the text names it;
+    /// "Open <url>" if it is URL-like or names an origin in history; "Search
+    /// {engine} for '<query>'"; then the history that matches, in the model's
+    /// order (`Ranking`). Empty query: the `maxRows` most frecent origins.
     ///
-    /// Ordering (Issue #13) — non-URL text behaves like search unless history
-    /// holds a literal match in a registrable domain's distinctive label:
-    ///   1. the best history match whose REGISTRABLE-DOMAIN LABEL literally
-    ///      contains the query, if there is one (prefix or interior; never a
-    ///      public suffix, subdomain, title, path, query string, or fuzzy-only
-    ///      match). Among eligible domains, frecency decides — not match tier.
-    ///   2. "Search {engine} for '<query>'"
-    ///   3. every remaining history match, best-first
-    /// URL-like input instead leads with "Open <url>" and puts Search directly
-    /// after it, so navigation is never mistaken for search. Text that names
-    /// an origin in history is URL-like and opens that origin's URL.
-    /// Empty query: top `maxRows` by frecency, no search row.
+    /// History never leads Search here. It does only as the field's inline
+    /// completion (`rows(for:typedRows:)`), as in Chromium and Firefox.
     ///
-    /// The autocomplete origin comes from the same ranking pass: when a history
-    /// row sits above Search, that is the origin Enter opens — ghost text must
-    /// name it too. Otherwise the best history match's origin, else nil. Text
-    /// that names an origin in history is its own autocomplete origin, so it
-    /// never completes to a longer one, as Chrome makes an exact visited match
-    /// the default (`HistoryURLProvider::DoAutocomplete`).
+    /// The autocomplete origin is the most frecent one that starts with the
+    /// typed text, as Firefox's origin autofill picks it (`originQuery`,
+    /// `UrlbarProviderAutofill.sys.mjs`). Text that names an origin in history
+    /// is its own, so it never completes to a longer one, as Chrome makes an
+    /// exact visited match the default (`HistoryURLProvider::DoAutocomplete`).
     func results(for query: String) -> PaletteResults {
         let trimmed = query.trimmingWhitespace()
 
         if trimmed.isEmpty {
-            let matches = Ranking.rank(query: "", index: index, limit: maxRows)
-            return PaletteResults(
-                rows: matches.map { historyRow($0) },
-                autocompleteOrigin: matches.first?.origin
-            )
+            return PaletteResults(rows: index.origins.prefix(maxRows).map(historyRow), autocompleteOrigin: nil)
         }
 
         var rows: [PaletteRow] = []
         let namedOrigin = origin(named: trimmed)
-        let openURL = namedOrigin?.url ?? URLIntent.intent(of: trimmed).url
-
-        // Rank the full candidate set before spending the display budget, so an
-        // eligible registrable-label match cannot be evicted by ineligible
-        // higher-tier rows that would otherwise fill `maxRows`.
-        var matches = Ranking.rank(
-            query: trimmed,
-            index: index,
-            limit: max(maxRows, index.pages.count + index.origins.count),
-            wordMatch: config.wordMatch
-        )
-        let bestMatchOrigin = matches.first?.origin
 
         if SettingsAction.matchesQuery(trimmed) {
             rows.append(settingsRow())
         }
-
-        if let openURL {
+        if let openURL = namedOrigin?.url ?? URLIntent.intent(of: trimmed).url {
             // Position 1 is the explicit "Open <url>" row (per contract).
             rows.append(PaletteRow(
                 kind: .openURL,
@@ -411,18 +386,15 @@ final class PaletteModel {
                 host: Ranking.URLParts(openURL)?.origin.host,
                 origin: nil
             ))
-        } else if let promoted = bestEligibleIndex(in: matches) {
-            rows.append(historyRow(matches.remove(at: promoted)))
         }
-
         rows.append(searchRow(trimmed))
-        rows.append(contentsOf: matches.map(historyRow))
-        rows = Array(rows.prefix(maxRows))
+        rows += Ranking.rank(query: trimmed, index: index, limit: maxRows - rows.count, wordMatch: config.wordMatch)
+            .map(historyRow)
 
-        let topHistoryOrigin = rows.first.flatMap { openURL == nil && $0.kind == .history ? $0.origin : nil }
+        let typed = trimmed.lowercased()
         return PaletteResults(
             rows: rows,
-            autocompleteOrigin: namedOrigin?.origin ?? topHistoryOrigin ?? bestMatchOrigin
+            autocompleteOrigin: (namedOrigin ?? index.origins.first { $0.origin.text.hasPrefix(typed) })?.origin
         )
     }
 
@@ -432,36 +404,18 @@ final class PaletteModel {
     /// scheme (URL-intent rule 8's `https`, `localhost`'s `http`) or search
     /// (`[::1]:3000`). Chrome's history provider resolves typed text
     /// against visited URLs the same way (`HistoryURLProvider::VisitClassifier`).
-    private func origin(named text: String) -> Ranking.IndexedOrigin? {
+    private func origin(named text: String) -> Ranking.Entry? {
         let text = text.lowercased()
         return index.origins.first { $0.origin.text == text }
     }
 
-    /// Among eligible registrable-label matches, frecency is the tie-breaker
-    /// (criterion 6). Match-tier `score` is ignored here; `isBefore` only
-    /// breaks equal-frecency ties so the pick stays a total order.
-    private func bestEligibleIndex(in matches: [Ranking.RankedResult]) -> Int? {
-        var best: Int?
-        for (i, r) in matches.enumerated() where r.matchesRegistrableLabel {
-            guard let b = best else { best = i; continue }
-            let cur = matches[b]
-            if r.frecency != cur.frecency {
-                if r.frecency > cur.frecency { best = i }
-            } else if Ranking.isBefore(r, cur) {
-                best = i
-            }
-        }
-        return best
-    }
-
     // MARK: - Row builders
 
-    private func historyRow(_ r: Ranking.RankedResult) -> PaletteRow {
-        let subtitle = displaySubtitle(for: r)
-        return PaletteRow(
+    private func historyRow(_ r: Ranking.Entry) -> PaletteRow {
+        PaletteRow(
             kind: .history,
-            title: r.title.isEmpty ? r.url : r.title,
-            subtitle: subtitle,
+            title: r.title,
+            subtitle: displaySubtitle(for: r),
             actionURL: r.url,
             host: r.origin.host,
             origin: r.origin
@@ -470,8 +424,7 @@ final class PaletteModel {
 
     /// The origin row for `origin`, as ranking would show it.
     private func originRow(for origin: Ranking.Origin) -> PaletteRow? {
-        guard let entry = index.origins.first(where: { $0.origin == origin }) else { return nil }
-        return historyRow(Ranking.RankedResult(entry))
+        index.origins.first { $0.origin == origin }.map(historyRow)
     }
 
     private func settingsRow() -> PaletteRow {
@@ -501,7 +454,7 @@ final class PaletteModel {
     }
 
     /// Dimmed origin for origin rows; shortened origin + path for pages.
-    private func displaySubtitle(for r: Ranking.RankedResult) -> String {
+    private func displaySubtitle(for r: Ranking.Entry) -> String {
         if r.isOrigin { return r.origin.text }
         if let parts = Ranking.URLParts(r.url) {
             if parts.path.isEmpty || parts.path == "/" { return parts.origin.text }
