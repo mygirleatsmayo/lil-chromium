@@ -82,6 +82,8 @@ export function createChrome(options = {}) {
   const rejectWindowCreate = options.rejectWindowCreate || (() => false);
   // Fault injection: `rejectHistorySearch: true` ⇒ history.search rejects.
   const rejectHistorySearch = options.rejectHistorySearch === true;
+  // Fault injection: predicate over a URL; true ⇒ history.deleteUrl rejects.
+  const rejectHistoryDelete = options.rejectHistoryDelete || (() => false);
   // Fault injection: `scripting: false` omits chrome.scripting (permission absent);
   // rejectScripting predicate over tabId; true ⇒ executeScript rejects.
   const scriptingAvailable = options.scripting !== false;
@@ -701,6 +703,11 @@ export function createChrome(options = {}) {
         // Chromium treats 0 as "no cap" (QueryOptions::max_count); see answerHistoryQuery.
         if (typeof maxResults === "number" && maxResults > 0) items = items.slice(0, maxResults);
         return items.map((h) => ({ ...h }));
+      },
+      // Removes every visit to exactly this URL; an unknown URL is not an error.
+      async deleteUrl({ url }) {
+        if (rejectHistoryDelete(url)) throw new Error("Url is invalid.");
+        for (let i = history.length - 1; i >= 0; i--) if (history[i].url === url) history.splice(i, 1);
       },
     },
     system: {

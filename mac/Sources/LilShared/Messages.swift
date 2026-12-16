@@ -12,6 +12,9 @@ public enum MessageType: String, Codable, Sendable {
     case open
     case historyQuery = "history-query"
     case historyResult = "history-result"
+    // Issue #57: the palette's Remove from History.
+    case historyDelete = "history-delete"
+    case historyDeleted = "history-deleted"
     case ping
     case pong
     // v2: extension <-> host direct messages (never forwarded to the app).
@@ -293,6 +296,41 @@ public struct HistoryResultMessage: Codable, Sendable {
 
     public static func failed(id: String, _ error: HistoryResultError) -> HistoryResultMessage {
         HistoryResultMessage(id: id, error: error)
+    }
+}
+
+/// app -> extension: delete every visit to these URLs (issue #57). Each is a
+/// URL as a history-result reported it.
+public struct HistoryDeleteMessage: Codable, Sendable {
+    public let type: String
+    public let id: String
+    public let urls: [String]
+
+    public init(id: String, urls: [String]) {
+        self.type = MessageType.historyDelete.rawValue
+        self.id = id
+        self.urls = urls
+    }
+}
+
+/// Why a history-delete did not delete everything. Present only on failure.
+public enum HistoryDeleteError: String, Codable, Sendable {
+    /// The host had no extension port to ask.
+    case extensionDisconnected = "extension-disconnected"
+    /// The browser refused at least one URL.
+    case historyDeleteFailed = "history-delete-failed"
+}
+
+/// extension -> app: reply to a history-delete, matched by `id`.
+public struct HistoryDeletedMessage: Codable, Sendable {
+    public let type: String
+    public let id: String
+    public let error: HistoryDeleteError?
+
+    public init(id: String, error: HistoryDeleteError? = nil) {
+        self.type = MessageType.historyDeleted.rawValue
+        self.id = id
+        self.error = error
     }
 }
 

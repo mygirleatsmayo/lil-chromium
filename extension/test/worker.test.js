@@ -547,6 +547,35 @@ test("a rejected history search replies as a failure, not an empty history (#41)
   assert.deepEqual(reply, expected);
 });
 
+test("history-delete removes exactly the listed URLs from every history surface (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const now = Date.now();
+  const kept = "https://example.com/pricing/team";
+  const history = [...request.urls, kept].map((url) => ({ url, title: "Pricing", lastVisitTime: now, visitCount: 1 }));
+  const env = await boot({ history });
+  const suggested = async () =>
+    Array.from((await env.message({ action: "omnibox", query: "pricing" })).suggestions, (s) => s.url);
+  // A burst that indexed the pages before the delete must not offer them after.
+  assert.equal((await suggested()).length, 2);
+
+  await env.deliver(request);
+
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted"));
+  assert.deepEqual(await suggested(), [kept]);
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [kept]);
+});
+
+test("a refused URL fails the reply but not the other deletes (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const history = request.urls.map((url) => ({ url, title: "", lastVisitTime: Date.now(), visitCount: 1 }));
+  const env = await boot({ history, rejectHistoryDelete: (url) => url === request.urls[0] });
+  await env.deliver(request);
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted-failed"));
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [request.urls[0]]);
+});
+
 // Palette settings (issue #43): `history.windowDays` bounds both history
 // paths — the palette's snapshot and the hoverbar's address suggestions — and
 // a change applies to the next query without a reload. 0 means everything.

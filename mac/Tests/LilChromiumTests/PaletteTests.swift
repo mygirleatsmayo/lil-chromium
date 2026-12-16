@@ -624,13 +624,13 @@ struct PaletteActionTests {
         #expect(action.kind == .open)
         #expect(action.url == "https://example.com/pricing")
         #expect(action.incognito == false)
-        #expect(action.hint == "⏎ Open")
+        #expect(action.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
     }
 
     /// A shortcut that searches the typed text whatever row is selected.
     struct ForcedSearchCase: Sendable, CustomTestStringConvertible {
         let name: String
-        let hint: String
+        let hint: PaletteHint
         let incognito: Bool
         let resolve: @Sendable (PaletteModel, String, PaletteRow) -> PaletteAction?
         var testDescription: String { name }
@@ -640,15 +640,15 @@ struct PaletteActionTests {
         "Shift-Return, Command-Shift-Return, and Tab force search for the typed text",
         .bug(id: 14), .bug(id: 44),
         arguments: [
-            ForcedSearchCase(name: "Shift-Return", hint: "⇧⏎ Search", incognito: false) {
+            ForcedSearchCase(name: "Shift-Return", hint: PaletteHint(title: "Search", keys: .return(.shift)), incognito: false) {
                 $0.action(for: $1, selectedRow: $2, chord: [.shift])
             },
             ForcedSearchCase(
-                name: "Command-Shift-Return", hint: "⇧⌘⏎ Search Incognito", incognito: true
+                name: "Command-Shift-Return", hint: PaletteHint(title: "Search in Incognito Lil", keys: .return([.shift, .command])), incognito: true
             ) {
                 $0.action(for: $1, selectedRow: $2, chord: [.command, .shift])
             },
-            ForcedSearchCase(name: "Tab", hint: "Search ⇥", incognito: false) { model, query, _ in
+            ForcedSearchCase(name: "Tab", hint: PaletteHint(title: "Search", keys: .tab), incognito: false) { model, query, _ in
                 model.tabAction(for: query)
             },
         ]
@@ -690,7 +690,7 @@ struct PaletteActionTests {
         #expect(action.kind == .open)
         #expect(action.url == "https://example.com/private")
         #expect(action.incognito == true)
-        #expect(action.hint == "⌘⏎ Open Incognito")
+        #expect(action.hint == PaletteHint(title: "Open in Incognito Lil", keys: .return(.command)))
     }
 
     @Test("Return uses the current selection", .bug(id: 14))
@@ -709,7 +709,7 @@ struct PaletteActionTests {
         #expect(action.kind == .search)
         #expect(action.url == "https://www.startpage.com/sp/search?query=example.com%2Fpricing")
         #expect(action.incognito == false)
-        #expect(action.hint == "⏎ Search")
+        #expect(action.hint == PaletteHint(title: "Search", keys: .return(.plain)))
     }
 
     @Test(
@@ -751,7 +751,7 @@ struct PaletteActionTests {
         #expect(action.kind == .settings)
         #expect(action.url == SettingsAction.urlString)
         #expect(action.incognito == false)
-        #expect(action.hint == "⏎ Settings")
+        #expect(action.hint == PaletteHint(title: "Open Settings", keys: .return(.plain)))
     }
 
     @Test("Command-Return on Settings is still Settings, not an incognito lil", .bug(id: 9))
@@ -807,7 +807,7 @@ struct PaletteActionTests {
         _ metadata: NSEvent.ModifierFlags
     ) {
         #expect(
-            PaletteController.returnChord(from: translation.flags.union(metadata))
+            PaletteReturnChord(translation.flags.union(metadata))
                 == translation.chord
         )
     }
@@ -829,7 +829,7 @@ struct PaletteActionTests {
         _ translation: TranslationCase
     ) throws {
         let metadata: NSEvent.ModifierFlags = [.capsLock, .numericPad, .function, .help]
-        let chord = PaletteController.returnChord(from: translation.flags.union(metadata))
+        let chord = PaletteReturnChord(translation.flags.union(metadata))
         let model = PaletteModel()
         let selectedRow = try #require(model.rows(for: "example.com/private").first)
 
@@ -983,7 +983,7 @@ struct PaletteCompletionTests {
         let action = try #require(field.pressReturn())
         #expect(action.kind == .open)
         #expect(action.url == "https://github.com")
-        #expect(action.hint == "⏎ Open")
+        #expect(action.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
     }
 
     /// A history refresh works the completion out again from the new
@@ -1022,7 +1022,7 @@ struct PaletteCompletionTests {
         let action = try #require(field.pressReturn())
         #expect(action.kind == .open)
         #expect(action.url == "https://github.com")
-        #expect(action.hint == "⏎ Open")
+        #expect(action.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
     }
 
     /// Below the completion sit the typed text's own rows in today's order —
@@ -1059,7 +1059,7 @@ struct PaletteCompletionTests {
         #expect(action.kind == .open)
         #expect(action.url == "https://github.com")
         #expect(action.incognito)
-        #expect(action.hint == "⌘⏎ Open Incognito")
+        #expect(action.hint == PaletteHint(title: "Open in Incognito Lil", keys: .return(.command)))
     }
 
     /// Forced search uses what the user typed, never the completed host.
@@ -1080,7 +1080,7 @@ struct PaletteCompletionTests {
         let action = try #require(field.pressReturn())
         #expect(action.kind == .search)
         #expect(action.url == "https://www.startpage.com/sp/search?query=github.")
-        #expect(action.hint == "⏎ Search")
+        #expect(action.hint == PaletteHint(title: "Search", keys: .return(.plain)))
     }
 
     /// →, ⌘→, End, or a click drop the selection without editing: the whole
@@ -1097,7 +1097,7 @@ struct PaletteCompletionTests {
         #expect(field.rows.first?.kind == .openURL)
         let action = try #require(field.pressReturn())
         #expect(action.url == "https://github.com")
-        #expect(action.hint == "⏎ Open")
+        #expect(action.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
     }
 
     /// A selection that still covers exactly the remainder (re-selected by
@@ -1374,7 +1374,7 @@ struct PaletteOriginTests: PaletteHistoryFixture {
         let action = try #require(field.pressReturn())
         #expect(action.kind == .open)
         #expect(action.url == "http://localhost:3000")
-        #expect(action.hint == "⏎ Open")
+        #expect(action.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
     }
 
     @Test(.bug(id: 54), arguments: PaletteCompletionTests.Acceptance.allCases)
@@ -1539,7 +1539,7 @@ struct PaletteSelectionTests {
         let first = try #require(model.returnAction(
             for: "example.com/pricing", rows: rows, selection: selection, chord: .plain))
         #expect(first.url == "https://example.com/pricing")
-        #expect(first.hint == "⏎ Open")
+        #expect(first.hint == PaletteHint(title: "Open in Lil", keys: .return(.plain)))
 
         // The user types; the list rebuilds with different rows under the
         // parked pointer, which re-reports row 1 (now Search, not Settings).
@@ -1551,7 +1551,7 @@ struct PaletteSelectionTests {
         try #require(rows.count > 1)
         #expect(rows[1].kind == .search)
         #expect(second.kind == .settings)
-        #expect(second.hint == "⏎ Settings")
+        #expect(second.hint == PaletteHint(title: "Open Settings", keys: .return(.plain)))
     }
 
     @Test("Selected and hovered rows highlight independently; selected wins on one row", .bug(id: 40))

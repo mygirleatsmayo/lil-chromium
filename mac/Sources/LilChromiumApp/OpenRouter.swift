@@ -14,7 +14,7 @@ import LilShared
 enum OpenRouter {
 
     /// The primary screen (the one whose frame origin is (0,0)), falling back to
-    /// NSScreen.main. Used for the Y flip and for palette anchoring.
+    /// NSScreen.main. Used for the Y flip.
     static var primaryScreen: NSScreen? {
         NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.main
     }

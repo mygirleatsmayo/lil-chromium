@@ -11,8 +11,8 @@ import Darwin
 /// request: connect, write a line, optionally read one reply line, close.
 ///
 /// Most methods block the calling thread, so call them off the main thread.
-/// `historyWindow()` suspends instead, and `broadcastConfigAsync` returns at
-/// once. A connect timeout keeps the UI responsive when the relay is down.
+/// `historyWindow()` and `deleteHistory` suspend instead, and
+/// `broadcastConfigAsync` returns at once. A connect timeout keeps the UI responsive when the relay is down.
 enum RelayClient {
 
     enum RelayError: Error {
@@ -23,7 +23,8 @@ enum RelayClient {
         /// No reply line arrived: EOF, a read timeout, or a line over the cap.
         case noReplyLine
         case decodeFailed
-        /// The relay answered with a failure (`history-result.error`).
+        /// The relay answered with a failure (`history-result.error`,
+        /// `history-deleted.error`).
         case reportedFailure
     }
 
@@ -255,19 +256,25 @@ enum RelayClient {
         throw lastError
     }
 
+    /// A history snapshot and the browser it came from.
+    struct HistoryWindow: Sendable {
+        let browser: String
+        let items: [HistoryItem]
+    }
+
     /// Ask for the palette's history snapshot (the whole history window).
     /// Tries routed sockets in order (steps 1–2, no browser launch) and
     /// returns the first reply. Throws when no socket answers, so the caller
     /// can keep the snapshot it has. Blocks; callers use the async
     /// `historyWindow()`.
-    private static func blockingHistoryWindow() throws -> [HistoryItem] {
+    private static func blockingHistoryWindow() throws -> HistoryWindow {
         let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString)
         var lastError: Error = RelayError.connectFailed
         for target in routedSockets() {
             do {
                 let items = try historyQuery(message, socketPath: target.path)
                 setLastServed(target.slug)
-                return items
+                return HistoryWindow(browser: target.slug, items: items)
             } catch {
                 lastError = error
             }
@@ -281,10 +288,26 @@ enum RelayClient {
     /// on a GCD thread: blocking work stays off Swift concurrency's pool,
     /// which has one thread per core (WWDC22 110350, "Visualize and
     /// optimize Swift concurrency").
-    static func historyWindow() async throws -> [HistoryItem] {
+    static func historyWindow() async throws -> HistoryWindow {
+        try await offConcurrencyPool { try blockingHistoryWindow() }
+    }
+
+    /// Delete `urls` from the history of `browser`, the one whose snapshot
+    /// listed them: another browser would report success and keep the pages.
+    static func deleteHistory(_ urls: [String], from browser: String) async throws {
+        try await offConcurrencyPool { try blockingDeleteHistory(urls, from: browser) }
+    }
+
+    /// `deleteHistory` for app termination, which waits for no task.
+    static func blockingDeleteHistory(_ urls: [String], from browser: String) throws {
+        try deleteHistory(HistoryDeleteMessage(id: UUID().uuidString, urls: urls),
+                          socketPath: LilPaths.socketPath(forBrowser: browser))
+    }
+
+    private static func offConcurrencyPool<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try blockingHistoryWindow() })
+                continuation.resume(with: Result(catching: work))
             }
         }
     }
@@ -294,16 +317,29 @@ enum RelayClient {
     /// streams several MB, so its reads get a longer bound and the relay's full
     /// message cap (PROTOCOL.md history-query). A reported failure throws.
     static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
+        let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
+        if result.error != nil { throw RelayError.reportedFailure }
+        return result.items
+    }
+
+    /// One history-delete on one relay socket. A whole site is one browser call
+    /// per page, so the reply can take as long as a history window's.
+    static func deleteHistory(_ message: HistoryDeleteMessage, socketPath: String) throws {
+        let result = try ask(message, expecting: HistoryDeletedMessage.self, socketPath: socketPath)
+        if result.error != nil { throw RelayError.reportedFailure }
+    }
+
+    /// Send one request the extension answers and wait for its reply line.
+    private static func ask<Reply: Decodable>(
+        _ message: some Encodable, expecting: Reply.Type, socketPath: String
+    ) throws -> Reply {
         let fd = try connect(path: socketPath, timeoutMs: 500)
         defer { Darwin.close(fd) }
         var tv = timeval(tv_sec: 15, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         if !writeAll(fd, try LilCodec.encodeLine(message)) { throw RelayError.writeFailed }
         guard let reply = readLine(fd, maxBytes: LilCodec.maxMessageBytes) else { throw RelayError.noReplyLine }
-        guard let result = try? LilCodec.decodeLine(HistoryResultMessage.self, from: reply) else {
-            throw RelayError.decodeFailed
-        }
-        if result.error != nil { throw RelayError.reportedFailure }
-        return result.items
+        guard let decoded = try? LilCodec.decodeLine(Reply.self, from: reply) else { throw RelayError.decodeFailed }
+        return decoded
     }
 }

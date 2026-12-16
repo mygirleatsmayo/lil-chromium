@@ -15,6 +15,8 @@ const SHARED = [
   "message-context",
   "message-focus-lil",
   "message-front-lil",
+  "message-history-delete",
+  "message-history-deleted",
   "message-history-result",
   "message-open-legacy",
   "message-open-prior-context",

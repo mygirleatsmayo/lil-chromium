@@ -91,7 +91,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // the pane then sets its own height below that edge.
         if window.setFrameUsingName(Self.frameAutosaveName, force: true) {
             panes.showPaneInWindow(animated: false)
-        } else if let screen = OpenRouter.primaryScreen {
+        } else if let screen = PalettePlacement.activeScreen {
             // Line up with a centered palette, on the palette's display.
             window.setFrameOrigin(PalettePlacement.centeredOrigin(forSize: window.frame.size, on: screen))
         }
