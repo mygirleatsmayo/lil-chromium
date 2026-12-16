@@ -1,33 +1,72 @@
 import AppKit
 
-/// The palette window: a borderless, non-activating panel with a Liquid Glass
-/// background (macOS 26+) and a NSVisualEffectView fallback for macOS 13–25.
+/// A palette window: a borderless, non-activating panel on glass. The palette
+/// and its actions panel are both one.
 ///
-/// Dismissal policy (v0.2): the panel closes ONLY on Esc, the ⌘⌥N toggle, the X
-/// button, opening a result, or Settings being shown (v0.4 — Settings is a
-/// normal-level window and must not compete with a floating panel) — NEVER on
-/// resignKey / app deactivation, so the user can hop to Raycast / a pasteboard
-/// manager and come back with the palette still up. Accordingly this panel has
-/// NO windowDidResignKey handler and `hidesOnDeactivate = false`.
+/// Dismissal policy (v0.2): the palette closes ONLY on Esc, the ⌘⌥N toggle, the
+/// X button, opening a result, or Settings being shown (v0.4: Settings is a
+/// normal-level window and must not compete with a floating panel), NEVER on
+/// resignKey or app deactivation, so the user can hop to Raycast or a
+/// pasteboard manager and come back with the palette still up. So this panel
+/// has no windowDidResignKey handler and `hidesOnDeactivate = false`.
 ///
-/// It CAN become key (so the search field is typeable) without activating the
-/// app, via `.nonactivatingPanel` + `canBecomeKey = true` + orderFrontRegardless.
+/// It can become key, so its field takes typing, without activating the app:
+/// `.nonactivatingPanel`, `canBecomeKey`, and `orderFrontRegardless`.
 @MainActor
 final class PalettePanel: NSPanel {
 
-    /// The controller owns close(); we forward Esc to it.
-    weak var paletteDelegate: PaletteController?
+    /// A command key went down. Returns whether it was used.
+    var onKeys: ((PaletteKeys) -> Bool)?
+    /// Esc, whether the field or the panel itself has focus.
+    var onCancel: (() -> Void)?
+    var onModifierFlags: ((NSEvent.ModifierFlags) -> Void)?
+    /// The pointer moved while a press tracks it.
+    var onPressMoved: (() -> Void)?
+    /// A press is about to reach the content. Returns whether to swallow it.
+    var onPress: (() -> Bool)?
+
+    init(content: NSView, cornerRadius: CGFloat) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                   styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+                   backing: .buffered, defer: false)
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = false
+        hidesOnDeactivate = false           // stay up when app deactivates
+        isMovableByWindowBackground = false
+        hasShadow = true
+        backgroundColor = .clear            // REQUIRED for glass to show
+        isOpaque = false
+        animationBehavior = .none
+        contentView = PaletteGlass.makeContainer(content: content, cornerRadius: cornerRadius)
+    }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    // MARK: - Events
+
+    /// ⌘ keys come here before they reach the main menu, whose Edit commands
+    /// would otherwise take ⌘C and ⌘Z.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let keys = PaletteKeys(event), onKeys?(keys) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
+        case .keyDown:
+            // Keys with no ⌘ (⌃X, ⇧Fn⌫) are not key equivalents.
+            if let keys = PaletteKeys(event), onKeys?(keys) == true { return }
         case .flagsChanged:
-            paletteDelegate?.modifierFlagsDidChange(event.modifierFlags)
+            onModifierFlags?(event.modifierFlags)
         case .leftMouseDown:
+            if onPress?() == true { return }
             trackingPointerDuringPress { super.sendEvent(event) }
             return
+        case .rightMouseDown:
+            if onPress?() == true { return }
         default:
             break
         }
@@ -41,12 +80,12 @@ final class PalettePanel: NSPanel {
     /// only for the press's duration, then sync once more on release.
     private func trackingPointerDuringPress(_ dispatch: () -> Void) {
         let poll = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.paletteDelegate?.syncHoverToPointer() }
+            MainActor.assumeIsolated { self?.onPressMoved?() }
         }
         RunLoop.current.add(poll, forMode: .common)
         defer {
             poll.invalidate()
-            paletteDelegate?.syncHoverToPointer()
+            onPressMoved?()
         }
         dispatch()
     }
@@ -65,85 +104,83 @@ final class PalettePanel: NSPanel {
         object is PaletteSearchField ? searchFieldEditor : super.fieldEditor(createFlag, for: object)
     }
 
-    /// Esc at the panel level (also reached from the search field's
-    /// cancelOperation which returns false and lets this fire). Closes.
-    override func cancelOperation(_ sender: Any?) {
-        paletteDelegate?.close()
+    /// Esc at the panel level (also reached from a field's cancelOperation,
+    /// which its delegate leaves to the panel).
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+    /// Have VoiceOver say `text`. The field keeps the keyboard, so nothing else
+    /// tells it that the selection moved.
+    func announce(_ text: String, urgently: Bool = true) {
+        let priority: NSAccessibilityPriorityLevel = urgently ? .high : .medium
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: priority.rawValue])
     }
-}
 
-/// Builds the glass (or fallback) container view holding the palette content.
-/// Kept separate so PaletteController stays focused on data flow.
-enum PaletteGlass {
+    // MARK: - Motion
 
-    /// Corner radius for the panel and the glass/mask.
-    static let cornerRadius: CGFloat = 20
+    private static let openDuration: TimeInterval = 0.14
+    private static let closeDuration: TimeInterval = 0.1
 
-    /// Wrap `content` in a Liquid Glass container on macOS 26+, else a rounded
-    /// NSVisualEffectView. `content` is pinned to fill either container.
-    ///
-    /// Returns the container view to assign as the panel's contentView. The
-    /// window's `backgroundColor` MUST be `.clear` for the glass to show through
-    /// (the caller sets that).
-    static func makeContainer(content: NSView) -> NSView {
-        content.translatesAutoresizingMaskIntoConstraints = false
+    /// Counts opens and closes, so a fade that ends after the panel opened
+    /// again doesn't hide it.
+    private var transition = 0
 
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.clipsToBounds = true
-            // Only `contentView` is guaranteed to render inside the glass — do
-            // not addSubview directly (per research note).
-            glass.contentView = content
-            return glass
-        } else {
-            // Fallback: rounded corners on NSVisualEffectView REQUIRE a
-            // maskImage — layer.cornerRadius does not clip the vibrancy blur.
-            let vfx = NSVisualEffectView()
-            vfx.blendingMode = .behindWindow
-            vfx.state = .active
-            vfx.material = .hudWindow
-            vfx.maskImage = roundedMask(cornerRadius: cornerRadius)
-            vfx.addSubview(content)
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: vfx.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: vfx.trailingAnchor),
-                content.topAnchor.constraint(equalTo: vfx.topAnchor),
-                content.bottomAnchor.constraint(equalTo: vfx.bottomAnchor)
-            ])
-            return vfx
+    private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Show the panel and take the keyboard, without activating the app. The
+    /// panel is key before its first frame, so typing lands while it fades in.
+    func appear() {
+        transition += 1
+        ignoresMouseEvents = false
+        if !isVisible { alphaValue = reducesMotion ? 1 : 0 }
+        orderFrontRegardless()
+        makeKey()
+        guard !reducesMotion else { return alphaValue = 1 }
+        fade(to: 1, in: Self.openDuration)
+        guard let layer = contentView?.layer else { return }
+        let grow = CABasicAnimation(keyPath: "transform")
+        grow.fromValue = Self.scale(0.98, aboutCenterOf: layer)
+        grow.toValue = CATransform3DIdentity
+        grow.duration = Self.openDuration
+        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(grow, forKey: "appear")
+    }
+
+    /// Give up the keyboard now, then fade out.
+    func disappear() {
+        transition += 1
+        guard isVisible, !reducesMotion else { return orderOut(nil) }
+        let closing = transition
+        ignoresMouseEvents = true
+        // Only ordering out releases the keyboard, and what opens next needs
+        // it. The group makes out and back in one step on screen.
+        NSAnimationContext.runAnimationGroup { _ in
+            orderOut(nil)
+            orderFrontRegardless()
+        }
+        fade(to: 0, in: Self.closeDuration) { [weak self] in
+            guard let self, self.transition == closing else { return }
+            self.orderOut(nil)
         }
     }
 
-    /// A stretchable rounded-rect mask image (black fill = opaque) for the
-    /// fallback visual-effect view.
-    private static func roundedMask(cornerRadius r: CGFloat) -> NSImage {
-        let img = NSImage(size: NSSize(width: r * 2, height: r * 2), flipped: false) { rect in
-            NSColor.black.set()
-            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
-            return true
+    private func fade(to alpha: CGFloat, in duration: TimeInterval, then finish: (@MainActor () -> Void)? = nil) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = alpha
+        } completionHandler: {
+            MainActor.assumeIsolated { finish?() }
         }
-        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
-        img.resizingMode = .stretch
-        return img
-    }
-}
-
-/// A thin overlay view that draws a 1px hairline border on top of the glass, so
-/// the panel edge reads crisply against light backgrounds. Transparent fill.
-final class HairlineBorderView: NSView {
-    var cornerRadius: CGFloat = PaletteGlass.cornerRadius
-
-    override var isFlipped: Bool { false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let inset = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: inset, xRadius: cornerRadius, yRadius: cornerRadius)
-        path.lineWidth = 1
-        NSColor.white.withAlphaComponent(0.14).setStroke()
-        path.stroke()
     }
 
-    // Never intercept clicks — the rows/field below must receive them.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// AppKit owns a backing layer's anchor point, so the center is worked out
+    /// from wherever it is.
+    private static func scale(_ factor: CGFloat, aboutCenterOf layer: CALayer) -> CATransform3D {
+        let dx = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+        let dy = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+        let scaled = CATransform3DMakeScale(factor, factor, 1)
+        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-dx, -dy, 0), scaled),
+                                   CATransform3DMakeTranslation(dx, dy, 0))
+    }
 }

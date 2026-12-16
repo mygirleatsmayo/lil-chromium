@@ -1,26 +1,30 @@
 import AppKit
 import LilShared
 
-/// Owns and drives the Spotlight-style palette. One long-lived instance; the
-/// glass panel is created lazily and shown/hidden on demand.
+/// Drives the Spotlight-style palette: the field, the rows, the selection, and
+/// what each key does. One long-lived instance, whose panel is shown and hidden
+/// on demand. `PaletteContentView` draws it, `PaletteHistory` feeds it, and
+/// `PaletteActions` is its ⌘K panel.
 ///
 /// Entry points `show()` / `toggle()` are called by AppDelegate — keep them.
 @MainActor
 final class PaletteController: NSObject, NSTextFieldDelegate {
 
-    private let model = PaletteModel()
+    private let model: PaletteModel
+    private let history: PaletteHistory
+    private let actions = PaletteActions()
+    private let content = PaletteContentView()
+    private lazy var panel = PalettePanel(content: content, cornerRadius: PaletteGlass.cornerRadius)
+    private var field: PaletteSearchField { content.field }
 
-    private var panel: PalettePanel?
-    private var container: NSView?
-    private var contentRoot: NSView?
-    private var inputField: PaletteSearchField?
-    private var tabHintLabel: NSTextField?
-    private var resultsStack: PaletteResultsStackView?
-    private var hairline: HairlineBorderView?
+    /// Whether the palette is up. The panel itself stays visible for as long as
+    /// it takes to fade out.
+    private(set) var isOpen = false
 
-    private var currentRows: [PaletteRow] = []
+    private var rows: [PaletteRow] = []
     private var selection = PaletteSelection()
     private var currentReturnChord: PaletteReturnChord = .plain
+    private var browsers = PaletteBrowsers.none
 
     /// Typed text plus any displayed inline completion. Rows and Return derive
     /// from this, never from the raw field text.
@@ -32,75 +36,87 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// didChangeSelection with the caret at the end — an apparent acceptance.
     private var isWritingField = false
 
-    /// Typed queries rank off the main actor: across a full history window
-    /// (20,000 items) one keystroke takes ~100 ms in a release build (issue
-    /// #41). Each edit cancels the ranking in flight and takes a new model
-    /// ranking ticket, so a result that lands after a newer edit is dropped.
+    /// Typed queries rank off the main actor, so a keystroke never waits for
+    /// one however long the history window is (issue #41). Each edit cancels
+    /// the ranking in flight and takes a new model ranking ticket, so a result
+    /// that lands after a newer edit is dropped.
     private var pendingRank: Task<Void, Never>?
 
-    /// Anchor read fresh at each show() (a cheap file read, always fresh) and
-    /// cached for the session so per-keystroke repositioning doesn't re-read the
-    /// config file. Refreshed on the next show().
-    private var currentAnchor: String = "top-center"
+    /// The panel's top left corner, set as it opens. Rows change the height
+    /// below it.
+    private var topLeft = NSPoint.zero
 
-    // Layout metrics.
-    private let panelWidth: CGFloat = 620
-    private let inputRowHeight: CGFloat = 56
-    private let resultRowHeight: CGFloat = 44
-    private let cornerRadius = PaletteGlass.cornerRadius
+    /// "URL copied", for as long as it shows.
+    private var copied: Task<Void, Never>?
 
-    /// The palette's two functional controls (Settings, Close) share one symbol
-    /// size and one square hit area, so neither reads as the smaller of the
-    /// pair and both stay comfortably clickable inside the 56pt input row.
-    private static let paletteSymbolPointSize: CGFloat = 15
-    private static let paletteControlSide: CGFloat = 28
+    /// What VoiceOver last heard, so results that leave the selected row as it
+    /// was say nothing.
+    private var announced: String?
+
+    init(model: PaletteModel = PaletteModel(), history: PaletteHistory? = nil) {
+        self.model = model
+        self.history = history ?? PaletteHistory(model: model)
+        super.init()
+        self.history.onChange = { [weak self] in self?.historyChanged() }
+        content.field.delegate = self
+        content.onSettings = { [weak self] in self?.requestSettings() }
+        content.onClose = { [weak self] in self?.close() }
+        content.list.onPointerChange = { [weak self] in self?.syncHoverToPointer() }
+        content.tabHint.onPress = { [weak self] in self?.searchFromTab() }
+        content.status.action.onPress = { [weak self] in self?.resolveStatus() }
+        content.footer.returnHint.onPress = { [weak self] in self?.activateSelection(chord: self?.currentReturnChord ?? .plain) }
+        content.footer.actionsHint.onPress = { [weak self] in self?.openActions() }
+        content.footer.undoHint.onPress = { [weak self] in self?.undoRemoval() }
+        // The modifiers may have changed while the other panel had them.
+        actions.onClose = { [weak self] in self?.modifierFlagsDidChange(NSEvent.modifierFlags) }
+
+        let center = NotificationCenter.default
+        // NSTextFieldDelegate has no selection callback; the field editor posts
+        // this one. Filtered to our field editor in the handler.
+        center.addObserver(self, selector: #selector(fieldSelectionDidChange(_:)),
+                           name: NSTextView.didChangeSelectionNotification, object: nil)
+        center.addObserver(self, selector: #selector(appWillTerminate),
+                           name: NSApplication.willTerminateNotification, object: nil)
+    }
+
+    @objc private func appWillTerminate() { history.appWillQuit() }
 
     // MARK: - Public entry points (called by AppDelegate)
 
     /// Toggle the palette. Called from the ⌘⌥N hotkey and the menu item.
     func toggle() {
-        if let panel = panel, panel.isVisible {
-            close()
-        } else {
-            show()
-        }
+        if isOpen { close() } else { show() }
     }
 
-    /// Show (or re-focus) the palette. Positions per the current config anchor.
+    /// Show (or re-focus) the palette on the display the user works on.
     func show() {
-        buildPanelIfNeeded()
-        guard let panel = panel, let inputField = inputField else { return }
-
-        // Reset input + autocomplete state each open.
-        input = PaletteInput()
-        inputField.stringValue = ""
-        refreshTabHint()
-        currentReturnChord = .plain
-
-        // Read config fresh at each show() (always current), cache for the
-        // session so per-keystroke reposition/row-building doesn't re-hit the
-        // config file. Anchor drives positioning; searchEngine drives the
-        // "Search {name} for …" row; palette sets the row budget and word
-        // matching (issue #43).
+        connectPanel()
+        // Read config fresh at each show() (always current), cached until the
+        // next so no keystroke reads the file.
         let cfg = LilConfig.load()
-        currentAnchor = cfg.paletteAnchor
         model.searchEngine = cfg.searchEngine
         model.config = cfg.palette
+        model.windowDays = cfg.history.windowDays
+        browsers = PaletteBrowsers(cfg)
+        if let screen = PalettePlacement.activeScreen {
+            topLeft = PalettePlacement.topLeft(anchor: cfg.paletteAnchor, width: PaletteContentView.width, on: screen)
+        }
 
-        // Refresh history cache on open (async) then re-render.
-        refreshHistory()
+        isOpen = true
+        announced = nil
+        input = PaletteInput()
+        field.stringValue = ""
+        content.tabHint.show(nil)
+        currentReturnChord = .plain
 
-        // Render initial (empty-query) rows from whatever is cached. The empty
-        // query is a frecency listing (~1 ms at 20,000 items), so the palette
-        // appears complete at once.
+        // Show what the last snapshot holds at once (~1 ms at 20,000 items),
+        // then again when the fresh one lands.
         cancelPendingRank()
+        history.refresh()
         render(model.rows(for: ""), resetSelection: true)
 
-        positionPanel()
-        // Become key WITHOUT activating the whole app (accessory stays put).
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        panel.makeFirstResponder(inputField)
+        panel.appear()
+        panel.makeFirstResponder(field)
         // Hover reflects only where the pointer is now, never a past session.
         syncHoverToPointer()
     }
@@ -109,8 +125,13 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// button, opening a result, and showing Settings. No resignKey /
     /// deactivation path exists.
     func close() {
+        guard isOpen else { return }
+        isOpen = false
         cancelPendingRank()
-        panel?.orderOut(nil)
+        endCopiedNote()
+        actions.close(returningTo: nil)
+        panel.disappear()
+        history.paletteClosed()
     }
 
     /// The shared Settings launch path: dismiss the palette first so the
@@ -120,237 +141,28 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         SettingsWindowController.show()
     }
 
-    // MARK: - Panel construction
-
-    private func buildPanelIfNeeded() {
-        if panel != nil { return }
-
-        let rect = NSRect(x: 0, y: 0, width: panelWidth, height: inputRowHeight)
-        let panel = PalettePanel(
-            contentRect: rect,
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.paletteDelegate = self
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.hidesOnDeactivate = false           // stay up when app deactivates
-        panel.isMovableByWindowBackground = false
-        panel.hasShadow = true
-        panel.backgroundColor = .clear            // REQUIRED for glass to show
-        panel.isOpaque = false
-
-        // Content root: a plain view holding the input row + results stack.
-        // FIXED WIDTH: the root is pinned to exactly `panelWidth` at REQUIRED
-        // priority so nothing inside (a long title, a long URL) can ever widen
-        // the panel. Everything below inherits this width via the stack.
-        let root = NSView()
-        root.translatesAutoresizingMaskIntoConstraints = false
-        let rootWidth = root.widthAnchor.constraint(equalToConstant: panelWidth)
-        rootWidth.priority = .required
-        rootWidth.isActive = true
-        // Resist any attempt by subviews to compress the root below 620 too.
-        root.setContentHuggingPriority(.required, for: .horizontal)
-        root.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        // --- Input row: a fixed 56pt container. The field is pinned by
-        // centerYAnchor (NOT stretched to fill) so its single line of text is
-        // vertically centered — a tall NSTextField draws its text at the top,
-        // which was the v0.1 "input top-justified" bug. ---
-        let inputRow = NSView()
-        inputRow.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(inputRow)
-
-        let field = PaletteSearchField()
-        field.configureAsPaletteInput()
-        field.delegate = self
-        // NSTextFieldDelegate has no selection callback; the field editor posts
-        // this one. Filtered to our field editor in the handler.
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(fieldSelectionDidChange(_:)),
-            name: NSTextView.didChangeSelectionNotification,
-            object: nil
-        )
-
-        // Dim trailing `Search ⇥` hint (Raycast's Tab hint). It shares a stack
-        // with the field: the stack detaches it while hidden, so the field
-        // spans the row; while shown, the field yields width and scrolls, so
-        // the hint never overlaps typed text.
-        // verified: macOS 27.0.1, 2026-11-19 probe — hiding the hint returns its width plus
-        // the 10pt spacing to the field; shown, field.maxX < hint.minX.
-        let tabHint = NSTextField(labelWithString: "")
-        tabHint.font = .systemFont(ofSize: 13, weight: .regular)
-        tabHint.textColor = .tertiaryLabelColor
-        tabHint.isHidden = true
-        tabHint.setContentHuggingPriority(.required, for: .horizontal)
-        tabHint.setContentCompressionResistancePriority(.required, for: .horizontal)
-        field.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let fieldStack = NSStackView(views: [field, tabHint])
-        fieldStack.translatesAutoresizingMaskIntoConstraints = false
-        fieldStack.orientation = .horizontal
-        fieldStack.alignment = .centerY
-        fieldStack.spacing = 10
-
-        let settingsButton = NSButton()
-        settingsButton.translatesAutoresizingMaskIntoConstraints = false
-        settingsButton.isBordered = false
-        settingsButton.bezelStyle = .regularSquare
-        settingsButton.imagePosition = .imageOnly
-        let gearCfg = NSImage.SymbolConfiguration(pointSize: Self.paletteSymbolPointSize, weight: .regular)
-        let gearImg = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?
-            .withSymbolConfiguration(gearCfg)
-        gearImg?.isTemplate = true
-        settingsButton.image = gearImg
-        settingsButton.contentTintColor = .secondaryLabelColor
-        settingsButton.setAccessibilityLabel("Settings")
-        settingsButton.target = self
-        settingsButton.action = #selector(settingsButtonPressed)
-
-        // X close button (circular xmark), top-right of the input row.
-        let closeButton = NSButton()
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.isBordered = false
-        closeButton.bezelStyle = .regularSquare
-        closeButton.imagePosition = .imageOnly
-        let xCfg = NSImage.SymbolConfiguration(pointSize: Self.paletteSymbolPointSize, weight: .regular)
-        let xImg = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")?
-            .withSymbolConfiguration(xCfg)
-        xImg?.isTemplate = true
-        closeButton.image = xImg
-        closeButton.contentTintColor = .secondaryLabelColor
-        closeButton.setAccessibilityLabel("Close")
-        closeButton.target = self
-        closeButton.action = #selector(closeButtonPressed)
-
-        inputRow.addSubview(fieldStack)
-        inputRow.addSubview(settingsButton)
-        inputRow.addSubview(closeButton)
-
-        // --- Results stack ---
-        let stack = PaletteResultsStackView()
-        stack.onPointerChange = { [weak self] in self?.syncHoverToPointer() }
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.distribution = .fill
-        stack.spacing = 0
-        root.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            // Fixed-height input row spanning the top of the content.
-            inputRow.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            inputRow.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            inputRow.topAnchor.constraint(equalTo: root.topAnchor),
-            inputRow.heightAnchor.constraint(equalToConstant: inputRowHeight),
-
-            // Field (+ Tab hint): leading inset 20, vertically centered,
-            // intrinsic height.
-            fieldStack.leadingAnchor.constraint(equalTo: inputRow.leadingAnchor, constant: 20),
-            fieldStack.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -10),
-            fieldStack.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
-
-            settingsButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
-            settingsButton.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
-            settingsButton.widthAnchor.constraint(equalToConstant: Self.paletteControlSide),
-            settingsButton.heightAnchor.constraint(equalToConstant: Self.paletteControlSide),
-
-            closeButton.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor, constant: -18),
-            closeButton.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: Self.paletteControlSide),
-            closeButton.heightAnchor.constraint(equalToConstant: Self.paletteControlSide),
-
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: inputRow.bottomAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor)
-        ])
-
-        // Hairline border overlay: added to `root` (the glass CONTENT view, the
-        // only reliably-rendered layer inside NSGlassEffectView) as the topmost
-        // subview so it traces the panel edge. hitTest returns nil so it never
-        // intercepts row/field clicks.
-        let hairline = HairlineBorderView()
-        hairline.translatesAutoresizingMaskIntoConstraints = false
-        hairline.cornerRadius = cornerRadius
-        root.addSubview(hairline)   // last-added → drawn on top
-        NSLayoutConstraint.activate([
-            hairline.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            hairline.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            hairline.topAnchor.constraint(equalTo: root.topAnchor),
-            hairline.bottomAnchor.constraint(equalTo: root.bottomAnchor)
-        ])
-
-        // Wrap the root in glass (or fallback).
-        let container = PaletteGlass.makeContainer(content: root)
-        panel.contentView = container
-
-        self.panel = panel
-        self.container = container
-        self.contentRoot = root
-        self.inputField = field
-        self.tabHintLabel = tabHint
-        self.resultsStack = stack
-        self.hairline = hairline
-    }
-
-    // MARK: - Positioning (per config anchor)
-
-    /// Position per `currentAnchor` (read from config fresh at each show()).
-    ///   top-center (default): horizontally centered on the primary display;
-    ///     panel TOP edge at visibleFrame.maxY − 0.20 × visibleFrame.height.
-    ///   top-right: 24pt insets from the top-right of the visibleFrame.
-    private func positionPanel() {
-        guard let panel = panel,
-              let screen = OpenRouter.primaryScreen ?? NSScreen.main else { return }
-        let vf = screen.visibleFrame
-
-        let size = NSSize(width: panelWidth, height: currentPanelHeight())
-        panel.setContentSize(size)
-
-        if currentAnchor == "top-right" {
-            // AppKit origin is bottom-left, so origin.y = topEdge − height.
-            panel.setFrameOrigin(NSPoint(x: vf.maxX - panelWidth - 24,
-                                         y: vf.maxY - 24 - size.height))
-        } else {
-            // "top-center" (default and any unknown value). Settings reuses this
-            // same geometry for its first presentation.
-            panel.setFrameOrigin(PalettePlacement.centeredOrigin(forSize: size, on: screen))
+    private func connectPanel() {
+        guard panel.onKeys == nil else { return }
+        panel.onKeys = { [weak self] in self?.handle($0) ?? false }
+        panel.onCancel = { [weak self] in self?.close() }
+        panel.onModifierFlags = { [weak self] in self?.modifierFlagsDidChange($0) }
+        panel.onPressMoved = { [weak self] in self?.syncHoverToPointer() }
+        // A click beside the open ⌘K panel only closes it, as with a menu.
+        panel.onPress = { [weak self] in
+            guard let self, self.actions.isOpen else { return false }
+            self.actions.close(returningTo: self.panel)
+            return true
         }
-    }
-
-    private func currentPanelHeight() -> CGFloat {
-        // The model caps rows at `palette.maxResults`, so the height follows it.
-        inputRowHeight + CGFloat(currentRows.count) * resultRowHeight
     }
 
     // MARK: - Data flow
 
-    /// Read the history window off the main actor: the relay read waits
-    /// until the reply lands, and parsing every URL in the window is the
-    /// expensive part (done once here, not per keystroke).
-    private func refreshHistory() {
-        let ticket = model.beginRefresh()
-        Task { @concurrent [weak self] in
-            // A failed or timed-out refresh keeps the snapshot the palette has.
-            guard let window = try? await RelayClient.historyWindow() else { return }
-            let index = Ranking.buildIndex(items: window.items)
-            await self?.install(index, from: ticket)
-        }
-    }
-
-    /// Install a refreshed snapshot, unless a newer refresh began since.
-    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket) {
-        guard model.install(index, from: ticket) else { return }
-        // Re-render with whatever is currently typed, working its completion
-        // out again from the new history. `render` clamps rather than
-        // resets: the user may already have arrowed down.
+    /// Render the typed text's rows again after the history under them changed.
+    private func historyChanged() {
+        guard isOpen else { return }
         reload()
+        // The status line and the footer don't wait for the ranking.
+        refreshFooter()
     }
 
     /// Recompute rows for the typed text off the main actor, then render them
@@ -395,7 +207,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
 
     /// Whether the field is still in the state `query` was ranked for.
     private func fieldStillShows(_ query: String) -> Bool {
-        guard let field = inputField, let editor = field.fieldText else { return false }
+        guard let editor = field.fieldText else { return false }
         return Self.completionApplies(rankedFor: query, text: field.stringValue, selection: editor.selectedRange)
     }
 
@@ -403,78 +215,82 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// alone. A displayed completion is worked out again from them, so after
     /// a history refresh one the new history doesn't offer is dropped;
     /// `offeringCompletion` lets them add one.
-    private func renderResults(_ results: PaletteResults, offeringCompletion: Bool) {
+    /// The selection follows `row`, the selected one unless the caller names
+    /// another.
+    private func renderResults(_ results: PaletteResults, offeringCompletion: Bool, selecting row: PaletteRow? = nil) {
         if offeringCompletion || input.completion != nil { input = model.completing(input, with: results) }
-        render(model.rows(for: input, typedRows: results.rows))
+        render(model.rows(for: input, typedRows: results.rows), selecting: row ?? movedRow)
         showSelection()
+        announceSelection(urgently: false)
     }
+
+    /// The row the user arrowed or clicked to. The top row is only where the
+    /// selection starts, so there a better match may take its place.
+    private var movedRow: PaletteRow? { selection.selected == 0 ? nil : selectedRow }
 
     /// Keyboard selection and Return act on the rows for what is typed now:
     /// if they are still being ranked, rank them here instead of acting on the
     /// previous query's rows. Clicks and hover act on the rows on screen.
     private func settleRows() {
-        guard pendingRank != nil else { return }
-        cancelPendingRank()
-        renderResults(model.results(for: input.typed), offeringCompletion: false)
+        if pendingRank != nil { rankNow() }
     }
 
-    /// Show `rows` and rebuild the stacked row views. A fresh open sends the
-    /// selection back to the top; otherwise it is clamped to the new rows.
-    private func render(_ rows: [PaletteRow], resetSelection: Bool = false) {
-        currentRows = rows
-        selection.rowsChanged(count: currentRows.count, resetSelection: resetSelection)
-        rebuildRowViews()
-        positionPanel()
+    /// Rank the typed text here and now (~1 ms), for a change the user made to
+    /// the rows themselves.
+    private func rankNow(selecting row: PaletteRow? = nil) {
+        cancelPendingRank()
+        renderResults(model.results(for: input.typed), offeringCompletion: false, selecting: row)
+    }
+
+    /// Show `rows`. A fresh open sends the selection back to the top;
+    /// otherwise it stays with `row`, or where it was.
+    private func render(_ rows: [PaletteRow], resetSelection: Bool = false, selecting row: PaletteRow? = nil) {
+        self.rows = rows
+        selection.rowsChanged(count: rows.count, resetSelection: resetSelection, movedTo: row.flatMap { row in
+            rows.firstIndex { $0.kind == row.kind && $0.actionURL == row.actionURL }
+        })
+        content.show(rows, status: model.status(for: input.typed, rows: rows))
+        for view in content.list.rows where view.onPress == nil {
+            view.onPress = { [weak self] in self?.clickRow($0) }
+            view.onSecondaryPress = { [weak self] in self?.openActions(forRow: $0) }
+        }
+        refreshHighlights()
+        refreshFooter()
+    }
+
+    /// Give the panel the height its content needs. The top edge stays.
+    private func fitPanel() {
+        let height = content.height
+        let frame = NSRect(x: topLeft.x, y: topLeft.y - height, width: PaletteContentView.width, height: height)
+        if panel.frame != frame {
+            panel.setFrame(frame, display: true)
+            actions.paletteMoved()
+        }
         // Rows (and the panel) moved under a possibly parked pointer, which
         // fires no tracking event; hit-test it directly.
         syncHoverToPointer()
     }
 
-    /// Show `Search ⇥` only while Tab has an action (a non-empty query).
-    private func refreshTabHint() {
-        let hint = model.tabAction(for: input.typed)?.hint
-        tabHintLabel?.stringValue = hint ?? ""
-        tabHintLabel?.isHidden = hint == nil
-    }
-
-    private func rebuildRowViews() {
-        guard let stack = resultsStack else { return }
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
-        for (i, row) in currentRows.enumerated() {
-            let rowView = PaletteRowView()
-            rowView.configure(row, index: i)
-            rowView.heightAnchor.constraint(equalToConstant: resultRowHeight).isActive = true
-            rowView.onClick = { [weak self] idx in self?.clickRow(idx) }
-            stack.addArrangedSubview(rowView)
-            // Pin each row to the stack width at REQUIRED priority: rows never
-            // dictate width, they inherit the fixed 620 (via stack == root width).
-            // The row's own labels have LOW compression resistance so their text
-            // truncates within this width instead of pushing it wider.
-            let w = rowView.widthAnchor.constraint(equalTo: stack.widthAnchor)
-            w.priority = .required
-            w.isActive = true
-        }
-        refreshHighlights()
-    }
-
-    private func clickRow(_ idx: Int) {
-        // A stale index must open nothing, not the previously selected row.
-        guard currentRows.indices.contains(idx) else { return }
-        selection.click(idx)
-        refreshHighlights()
+    private func clickRow(_ index: Int) {
+        guard select(index) else { return }
         activateSelection()
     }
 
+    /// Select the row on screen at `index`. A stale index selects nothing.
+    private func select(_ index: Int) -> Bool {
+        guard rows.indices.contains(index) else { return false }
+        selection.click(index)
+        refreshHighlights()
+        refreshFooter()
+        return true
+    }
+
     /// Hover follows the row actually under the pointer, read from the window
-    /// rather than inferred from enter/exit events, so rebuilt rows, a resized
+    /// rather than inferred from enter/exit events, so changed rows, a resized
     /// panel, and a reopened palette all land on the truth. Visual only.
     /// PalettePanel also calls this while a press's tracking loop runs.
-    func syncHoverToPointer() {
-        var hovered: Int?
-        if let panel, panel.isVisible, let stack = resultsStack {
-            hovered = stack.rowIndex(atWindowPoint: panel.mouseLocationOutsideOfEventStream)
-        }
+    private func syncHoverToPointer() {
+        let hovered = isOpen ? content.list.rowIndex(atWindowPoint: panel.mouseLocationOutsideOfEventStream) : nil
         guard hovered != selection.hovered else { return }
         selection.hover(hovered)
         refreshHighlights()
@@ -482,29 +298,47 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
 
     // MARK: - Selection & activation
 
+    private var selectedRow: PaletteRow? {
+        rows.indices.contains(selection.selected) ? rows[selection.selected] : nil
+    }
+
     private func moveSelection(_ direction: PaletteSelection.Direction) {
         selection.move(direction)
         refreshHighlights()
+        refreshFooter()
         showSelection()
+        announceSelection(urgently: true)
     }
 
     private func refreshHighlights() {
-        guard let stack = resultsStack else { return }
-        for (i, view) in stack.arrangedSubviews.enumerated() {
-            guard let rowView = view as? PaletteRowView, i < currentRows.count else { continue }
-            let highlight = selection.highlight(for: i)
-            rowView.setHighlight(highlight, hint: highlight == .selected ? selectedHint : nil)
-        }
+        content.list.highlight(selection)
+        // The field keeps the keyboard, and VoiceOver learns here which row
+        // goes with it.
+        field.setAccessibilitySharedFocusElements(content.list.rows.filter { $0.isAccessibilitySelected() })
     }
 
-    /// The hint names exactly what Return would do with the held modifiers.
-    private var selectedHint: String? {
-        returnAction(chord: currentReturnChord)?.hint
+    private func announceSelection(urgently: Bool) {
+        let text = selectedRow.map { "\(PaletteRowView.spokenText(for: $0)), \(selection.selected + 1) of \(rows.count)" }
+            ?? model.status(for: input.typed, rows: rows)?.text
+        guard let text, text != announced else { return }
+        announced = text
+        panel.announce(text, urgently: urgently)
+    }
+
+    /// The footer names exactly what Return would do with the held modifiers,
+    /// and says what just happened to the history. With neither, it is gone.
+    private func refreshFooter() {
+        let undoable = model.undoableRemoval
+        let message = copied != nil ? "URL copied" : undoable.map { "Removed \($0.name)" } ?? history.failure
+        content.footer.show(message: message, undo: undoable != nil && copied == nil)
+        content.footer.returnHint.show(returnAction(chord: currentReturnChord)?.hint)
+        content.footer.actionsHint.isHidden = rows.isEmpty
+        content.footer.isHidden = rows.isEmpty && message == nil
+        fitPanel()
     }
 
     private func returnAction(chord: PaletteReturnChord) -> PaletteAction? {
-        model.returnAction(for: input.typed, rows: currentRows,
-                           selection: selection, chord: chord)
+        model.returnAction(for: input.typed, rows: rows, selection: selection, chord: chord)
     }
 
     /// Resolve and open the current Return action. Mouse clicks use the plain
@@ -514,15 +348,27 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         perform(action)
     }
 
+    private func searchFromTab() {
+        if let action = model.tabAction(for: input.typed) { perform(action) }
+    }
+
+    private func resolveStatus() {
+        if model.status(for: input.typed, rows: rows)?.actionTitle != nil { history.resolveOutage() }
+    }
+
     /// Run a resolved palette action: Settings, or open a lil and close.
     private func perform(_ action: PaletteAction) {
         if action.kind == .settings {
             requestSettings()
             return
         }
-        let (left, top) = paletteAnchorCoords()
+        let origin = PalettePlacement.lilOrigin(
+            palette: panel.frame,
+            visibleFrame: panel.screen?.visibleFrame ?? panel.frame,
+            primaryHeight: OpenRouter.primaryScreen?.frame.height ?? panel.frame.maxY
+        )
         close()
-        OpenRouter.open(action.url, left: left, top: top, incognito: action.incognito)
+        OpenRouter.open(action.url, left: origin.left, top: origin.top, incognito: action.incognito)
     }
 
     /// Return variants share the `insertNewline:` selector. AppKit flags are
@@ -530,49 +376,123 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// verified: see research (SO 61806458) — distinguish ⌘-Return from Return
     /// via NSApp.currentEvent.modifierFlags in doCommandBySelector.
     private func returnChordOnCurrentEvent() -> PaletteReturnChord {
-        guard let flags = NSApp.currentEvent?.modifierFlags else {
-            return currentReturnChord
-        }
-        return Self.returnChord(from: flags)
+        (NSApp.currentEvent?.modifierFlags).map(PaletteReturnChord.init) ?? currentReturnChord
     }
 
-    /// Lock state and key-origin metadata are intentionally not chord keys.
-    static func returnChord(from flags: NSEvent.ModifierFlags) -> PaletteReturnChord {
-        var chord: PaletteReturnChord = .plain
-        if flags.contains(.shift) { chord.insert(.shift) }
-        if flags.contains(.command) { chord.insert(.command) }
-        if flags.contains(.option) { chord.insert(.option) }
-        if flags.contains(.control) { chord.insert(.control) }
-        return chord
-    }
-
-    /// Called by PalettePanel for each flagsChanged event while it is key.
-    /// Reconfiguring the selected row makes its hint follow held modifiers.
-    func modifierFlagsDidChange(_ flags: NSEvent.ModifierFlags) {
-        let chord = Self.returnChord(from: flags)
+    /// The footer's hint follows the held modifiers.
+    private func modifierFlagsDidChange(_ flags: NSEvent.ModifierFlags) {
+        let chord = PaletteReturnChord(flags)
         guard chord != currentReturnChord else { return }
         currentReturnChord = chord
-        refreshHighlights()
+        refreshFooter()
     }
 
-    /// Chrome-space coordinates anchored to the palette's current position.
-    private func paletteAnchorCoords() -> (left: Int, top: Int) {
-        guard let panel = panel, let screen = OpenRouter.primaryScreen ?? NSScreen.main else {
-            return (120, 120)
+    // MARK: - Commands (⌘K and their own keys)
+
+    private func commands(for row: PaletteRow) -> [[PaletteCommand]] {
+        model.commands(for: row, query: input.typed, browsers: browsers)
+    }
+
+    /// The palette's command keys. Every one is used up here, even where the
+    /// selected row has no such command, except where it belongs to the text.
+    private func handle(_ keys: PaletteKeys) -> Bool {
+        switch keys {
+        case .actions:
+            openActions()
+        case .undo:
+            guard model.undoableRemoval != nil else { return false }
+            undoRemoval()
+        case .copyURL where hasTextSelection:
+            return false
+        case .copyURL, .openInPrimary, .remove:
+            settleRows()
+            if let row = selectedRow, let command = commands(for: row).joined().first(where: { $0.keys == keys }) {
+                run(command, for: row)
+            }
+        default:
+            return false
         }
-        let frame = panel.frame
-        let primaryHeight = screen.frame.height
-        let chromeTop = primaryHeight - frame.maxY
-        let left = max(0, Int(frame.minX) - 300)
-        return (left, Int(chromeTop.rounded()))
+        return true
     }
 
-    @objc private func closeButtonPressed() {
+    /// Whether the user selected text in the field. A completion's remainder
+    /// is selected too, but not by the user.
+    private var hasTextSelection: Bool {
+        guard let range = field.fieldText?.selectedRange, range.length > 0 else { return false }
+        return range != input.completionRange
+    }
+
+    /// Open ⌘K for the selected row, or for the one a right-click selects.
+    private func openActions(forRow index: Int? = nil) {
+        if let index {
+            guard select(index) else { return }
+        } else {
+            settleRows()
+        }
+        guard let row = selectedRow else { return }
+        actions.open(commands(for: row), over: panel) { [weak self] in self?.run($0, for: row) }
+    }
+
+    /// Run a command of `row`, which a refresh may have moved since ⌘K opened.
+    private func run(_ command: PaletteCommand, for row: PaletteRow) {
+        switch command.action {
+        case .perform(let action): perform(action)
+        case .openIn(let browser): open(row.actionURL, in: browser)
+        case .copyURL: copy(row.actionURL)
+        case .remove(let removal): remove(removal)
+        case .choose: break     // the ⌘K panel shows it
+        }
+    }
+
+    /// Open `address` in a normal tab of `browser`. Never a bare
+    /// `NSWorkspace.open`, which would come straight back to this app.
+    private func open(_ address: String, in browser: PaletteBrowser) {
         close()
+        let workspace = NSWorkspace.shared
+        guard let url = URL(string: address),
+              let app = workspace.urlForApplication(withBundleIdentifier: browser.bundleId) else {
+            return OpenRouter.fallbackOpenInBrowser(address)
+        }
+        workspace.open([url], withApplicationAt: app, configuration: .init()) { _, error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { OpenRouter.fallbackOpenInBrowser(address) }
+        }
     }
 
-    @objc private func settingsButtonPressed() {
-        requestSettings()
+    private func copy(_ address: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(address, forType: .string)
+        copied?.cancel()
+        copied = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.endCopiedNote()
+            self.refreshFooter()
+        }
+        refreshFooter()
+        panel.announce("URL copied")
+    }
+
+    private func endCopiedNote() {
+        copied?.cancel()
+        copied = nil
+    }
+
+    // MARK: - Remove from History (issue #57)
+
+    /// The row leaves at once and the selection moves to the one after it.
+    private func remove(_ removal: PaletteRemoval) {
+        let next = rows.firstIndex(of: removal.row).map { $0 + 1 } ?? rows.count
+        history.remove(removal)
+        endCopiedNote()
+        rankNow(selecting: selection.selected > 0 && rows.indices.contains(next) ? rows[next] : nil)
+        panel.announce("Removed \(removal.name)")
+    }
+
+    private func undoRemoval() {
+        guard let removal = history.undo() else { return }
+        rankNow(selecting: removal.row)
+        panel.announce("Restored \(removal.name)")
     }
 
     // MARK: - NSTextFieldDelegate
@@ -591,7 +511,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             settleRows()
-            activateSelection(chord: returnChordOnCurrentEvent())
+            if rows.isEmpty { resolveStatus() } else { activateSelection(chord: returnChordOnCurrentEvent()) }
             return true
         case #selector(NSResponder.insertTab(_:)):
             // Tab searches the TYPED text (input.typed, never the inline
@@ -601,7 +521,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
             // verified: macOS 27.0.1, 2026-11-19 probe — plain Tab arrives here as
             // `insertTab:`; returning true leaves the field editor first
             // responder with its text unchanged.
-            if let action = model.tabAction(for: input.typed) { perform(action) }
+            searchFromTab()
             return true
         case #selector(NSResponder.moveUp(_:)):
             settleRows()
@@ -620,7 +540,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        guard let field = inputField, let editor = field.fieldText else { return }
+        guard let editor = field.fieldText else { return }
         // The editor has already moved the caret (see fieldSelectionDidChange).
         let pasted = (editor as? PaletteFieldEditor)?.isPasting ?? false
         queryDidChange(offeringCompletion: input.edit(to: field.stringValue, selection: editor.selectedRange,
@@ -633,8 +553,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// it resets now, while the new rows still rank: Return settles them
     /// first, and a history refresh landing meanwhile only clamps.
     private func queryDidChange(offeringCompletion: Bool = false) {
-        refreshTabHint()
-        selection.rowsChanged(count: currentRows.count, resetSelection: true)
+        content.tabHint.show(model.tabAction(for: input.typed)?.hint)
+        selection.rowsChanged(count: rows.count, resetSelection: true)
         reload(autocomplete: offeringCompletion)
     }
 
@@ -643,9 +563,9 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// ("git" → "git[hub.com]"); on any other row, that row's preview. Writes
     /// only when the text differs, so an edit keeps the caret where it is.
     private func showSelection() {
-        guard let field = inputField, let editor = field.fieldText else { return }
-        // `selection` always counts `currentRows`, so a nonzero row exists.
-        let row = selection.selected == 0 ? nil : currentRows[selection.selected]
+        guard let editor = field.fieldText else { return }
+        // `selection` always counts `rows`, so a nonzero row exists.
+        let row = selection.selected == 0 ? nil : rows[selection.selected]
         let display = input.display(previewing: row)
         guard editor.string != display.text else { return }
         isWritingField = true
@@ -663,7 +583,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// moveRight: and moveToEndOfLine: post it with the text unchanged.
     @objc private func fieldSelectionDidChange(_ note: Notification) {
         guard !isWritingField,
-              let editor = inputField?.fieldText,
+              let editor = field.fieldText,
               (note.object as AnyObject?) === editor,
               input.selectionDidChange(to: editor.selectedRange, in: editor.string)
         else { return }
