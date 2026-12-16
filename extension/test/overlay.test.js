@@ -106,6 +106,13 @@ test("a suggestion with no title shows its address, so two of one site differ", 
   ]);
 });
 
+test("⌘W while the address field has the keyboard still closes through the worker (#31)", async () => {
+  const page = await mountOverlay();
+  page.key(page.window, "l", { metaKey: true });
+  assert.equal(page.key(page.addr, "w", { metaKey: true }).defaultPrevented, true);
+  assert.equal(page.chrome.messages.at(-1).action, "closeWindow");
+});
+
 test("clicking the Search row searches for the typed text, even when it names a destination (#39)", async () => {
   const page = await mountOverlay();
   page.key(page.window, "l", { metaKey: true });

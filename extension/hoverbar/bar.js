@@ -148,7 +148,13 @@ function createHoverbar({ signal, send, context, back }) {
   for (const type of ["keydown", "keyup", "keypress"]) {
     wrap.addEventListener(type, (e) => {
       e.stopPropagation();
-      if (type !== "keydown" || e.key !== "Escape" || e.defaultPrevented) return;
+      if (type !== "keydown") return;
+      // ⌘W, which close-key.js cannot hear from in here, goes through the worker.
+      if (e.key.toLowerCase() === "w" && e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        return void send({ action: "closeWindow" });
+      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (root.activeElement) root.activeElement.blur();
       hide();
     });
