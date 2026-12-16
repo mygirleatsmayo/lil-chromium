@@ -134,9 +134,12 @@ public enum BrowserTable {
         return ranked.first { lower.contains($0.needle) }?.slug ?? "unknown"
     }
 
-    /// Build an installation whose primary detection needle is `<app>/`
-    /// (lowercased), which is the outer bundle folder native-messaging helpers
-    /// live inside.
+    /// Build an installation detected by its outer bundle folder: `<app>/`, or
+    /// `<app>.bundle/`, the hard-linked copy of itself Chromium keeps in a temp
+    /// folder while it runs. macOS may name a running browser by either path.
+    // verified: Helium and Chrome 159 on macOS 27, 2026-12-15 — the copies sit
+    // in `X/<bundle id>.code_sign_clone/` next to `$TMPDIR`; 5 of 118 host
+    // starts matched no browser before this needle.
     private static func install(
         slug: String,
         name: String,
@@ -147,7 +150,7 @@ public enum BrowserTable {
         extraNeedles: [String] = []
     ) -> Entry {
         let folder = app.lowercased()
-        let needles = ["\(folder)/"] + extraNeedles.map { $0.lowercased() }
+        let needles = ["\(folder)/", "\(folder).bundle/"] + extraNeedles.map { $0.lowercased() }
         return Entry(
             slug: slug,
             name: name,

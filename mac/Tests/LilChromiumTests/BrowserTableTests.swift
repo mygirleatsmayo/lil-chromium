@@ -96,6 +96,12 @@ struct BrowserTableTests {
         #expect(BrowserTable.slug(matchingExecutablePath: path) == "chrome")
     }
 
+    /// The path macOS reports once Chromium has hard-linked its own app.
+    @Test func browserNamedByItsCodeSignCloneIsRecognized() {
+        let path = "/private/var/folders/g0/abc/X/net.imput.helium.code_sign_clone/code_sign_clone.YdWLYp/Helium.app.bundle/Contents/MacOS/Helium"
+        #expect(BrowserTable.slug(matchingExecutablePath: path) == "helium")
+    }
+
     @Test func unmatchedParentIsUnknown() {
         #expect(BrowserTable.slug(matchingExecutablePath: "/usr/bin/swift") == "unknown")
         #expect(BrowserTable.slug(matchingExecutablePath: "") == "unknown")
