@@ -22,6 +22,8 @@
 importScripts("focus-trace.js");
 // Ranks the hoverbar's address suggestions.
 importScripts("ranking.js");
+// Keeps each lil's back history for the hoverbar's Back menu.
+importScripts("back-ledger.js");
 
 // A channel build (scripts/channel.sh) runs beside the stable one, with its own host.
 const CHANNEL = /^Lil Chromium (\w+)$/.exec(chrome.runtime.getManifest().name);
@@ -698,7 +700,10 @@ async function applyConfigUpdate(msg) {
 // in-memory incognito ones). Fire-and-forget per lil: a tab mid-navigation
 // misses the push but reads fresh context when its overlay mounts.
 async function broadcastContextToLils() {
-  const ctx = await getContext();
+  await broadcastToLils({ action: "contextUpdate", context: await getContext() });
+}
+
+async function broadcastToLils(message) {
   const reg = await getRegistry();
   const windowIds = new Set(
     Object.keys(reg)
@@ -707,7 +712,7 @@ async function broadcastContextToLils() {
   );
   for (const id of incognitoLils) windowIds.add(id);
   for (const windowId of windowIds) {
-    await broadcastToWindow(windowId, { action: "contextUpdate", context: ctx });
+    await broadcastToWindow(windowId, message);
   }
 }
 
@@ -2079,6 +2084,7 @@ async function wakeLil(windowId) {
     return true;
   }
 
+  void carryBackHistory(napTab.id, freshTab.id);
   await waitForWakeSwap(freshTab.id, startedAt);
 
   // Wake completes only when a fresh active document has actually replaced
@@ -2411,6 +2417,179 @@ async function openLinkInIncognitoLil(tab, url) {
 }
 
 // ===========================================================================
+// BACK HISTORY (issue #28) — one ledger per lil tab; see back-ledger.js.
+//
+// chrome.storage.session keeps the ledgers across a worker restart. It lives in
+// memory, so no incognito entry reaches the disk. Tabs outside a lil have none:
+// one that moves into a lil starts from what its page reports.
+// ===========================================================================
+
+const ledgerKey = (tabId) => "backLedger:" + tabId;
+
+// Change one tab's ledger. `change(ledger)` returns the next ledger, null to
+// drop it, or undefined to leave it. Changes to one tab run in event order.
+function updateLedger(tabId, change) {
+  return inLilOrder(ledgerKey(tabId), async () => {
+    const key = ledgerKey(tabId);
+    const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
+    const next = await change(ledger);
+    if (next === undefined) return ledger;
+    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
+    return next;
+  });
+}
+
+async function tabIsInLil(tabId) {
+  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
+  if (!tab) return false;
+  await lilCreationSettled(tab.windowId);
+  return isEphemeralWindow(tab.windowId);
+}
+
+// The nap page takes the place of the page it covers, and waking puts that
+// page back, so the extension's own pages leave the ledger as it is.
+const isOwnPage = (url) => typeof url === "string" && url.startsWith(chrome.runtime.getURL(""));
+
+chrome.webNavigation.onCommitted.addListener((details) => {
+  if (details.frameId !== 0 || isOwnPage(details.url)) return;
+  void updateLedger(details.tabId, async (ledger) =>
+    (await tabIsInLil(details.tabId)) ? ledgerCommit(ledger, details) : null
+  );
+});
+
+chrome.tabs.onUpdated.addListener((tabId, { title }, tab) => {
+  if (!title || !tab || isOwnPage(tab.url)) return;
+  void updateLedger(tabId, (ledger) =>
+    ledger?.entries[ledger.index]?.url === tab.url ? ledgerTitle(ledger, title) : undefined
+  );
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => void updateLedger(tabId, () => null));
+
+// A page's own account of its history; the reply is its Back menu.
+async function backHistoryFor(sender, report) {
+  const ledger = await updateLedger(sender.tab.id, (known) => {
+    // A report that a newer document overtook says nothing about this one.
+    if (known?.documentId && sender.documentId && known.documentId !== sender.documentId) return undefined;
+    return ledgerReport(known, report);
+  });
+  return ledgerBack(ledger);
+}
+
+// Waking opens the page in a new tab, whose own history starts empty. Hand it
+// the pages the napping tab could go back to.
+async function carryBackHistory(fromTabId, toTabId) {
+  const carried = ledgerBack(await updateLedger(fromTabId, () => undefined)).rows.map(({ url, title }) => ({ url, title }));
+  if (carried.length) await updateLedger(toTabId, (ledger) => ({ ...(ledger || EMPTY_LEDGER), carried }));
+}
+
+// Go back to a page from before a nap. It replaces the current entry, so Back
+// then leads to the page before it, as it would have without the nap.
+async function backToCarried(tabId, n) {
+  let url;
+  await updateLedger(tabId, (ledger) => {
+    url = ledger?.carried?.[n]?.url;
+    return url ? { ...ledger, carried: ledger.carried.slice(n + 1) } : undefined;
+  });
+  return !!url && replaceTabDocument(tabId, url);
+}
+
+// ===========================================================================
+// SITE ICONS for the Back menu and the address suggestions.
+//
+// They come from the browser's own icon cache, so no site or service learns
+// what is listed. The page gets them as data: the _favicon address must stay
+// closed to pages, which could read from it what the user has visited.
+// ===========================================================================
+
+async function siteIcon(pageUrl) {
+  const query = new URLSearchParams({ pageUrl, size: "32" });
+  const res = await safe(fetch(chrome.runtime.getURL("_favicon/") + "?" + query), "fetch site icon");
+  if (!res || !res.ok) return null;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return "data:image/png;base64," + btoa(String.fromCharCode(...bytes));
+}
+
+// ===========================================================================
+// BOOKMARKS (issue #48) — the hoverbar's star, for the page the lil shows.
+// ===========================================================================
+
+// The page's bookmark, or null. Of several, Chromium edits the newest.
+async function bookmarkOf(url) {
+  const found = (await safe(chrome.bookmarks.search({ url }), "bookmarks.search")) || [];
+  const own = found.filter((b) => !b.unmodifiable).sort((a, b) => (b.dateAdded || 0) - (a.dateAdded || 0));
+  return own[0] || null;
+}
+
+// Every folder a bookmark can go in, in tree order, with its depth.
+async function bookmarkFolders() {
+  const [root] = (await safe(chrome.bookmarks.getTree(), "bookmarks.getTree")) || [];
+  const folders = [];
+  const visit = (node, depth) => {
+    if (node.url !== undefined || node.unmodifiable) return;
+    if (depth >= 0) folders.push({ id: node.id, title: node.title, depth, changed: node.dateGroupModified || 0 });
+    for (const child of node.children || []) visit(child, depth + 1);
+  };
+  if (root) visit(root, -1); // the root itself holds only the top folders
+  return folders;
+}
+
+// Save where Chromium's own star would: the folder changed last, else Other
+// Bookmarks, which is where `create` puts a bookmark that names no parent.
+async function bookmarkTab(tab) {
+  const recent = (await bookmarkFolders()).reduce((best, f) => (f.changed > (best?.changed || 0) ? f : best), null);
+  const bookmark = await safe(
+    chrome.bookmarks.create({ ...(recent && { parentId: recent.id }), title: tab.title || tab.url, url: tab.url }),
+    "bookmarks.create"
+  );
+  if (!bookmark) return { ok: false };
+  const [folder] = (await safe(chrome.bookmarks.get(bookmark.parentId), "bookmarks.get folder")) || [];
+  return { ok: true, bookmark, folder: folder ? folder.title : "" };
+}
+
+// The bookmark a page may change: one of its own site. The id came from a page
+// process, which must not reach the rest of the user's bookmarks.
+async function bookmarkForSender(id, tab) {
+  const [bookmark] = (await safe(chrome.bookmarks.get(String(id)), "bookmarks.get")) || [];
+  const site = (url) => {
+    const parsed = parseUrl(url);
+    return parsed && parsed.protocol + parsed.host;
+  };
+  return bookmark && bookmark.url && site(bookmark.url) === site(tab.url) ? bookmark : null;
+}
+
+async function editBookmark(tab, { id, title, parentId }) {
+  const bookmark = await bookmarkForSender(id, tab);
+  if (!bookmark) return false;
+  const renamed =
+    title === bookmark.title || (await safe(chrome.bookmarks.update(bookmark.id, { title }), "bookmarks.update"));
+  const moved =
+    parentId === bookmark.parentId || (await safe(chrome.bookmarks.move(bookmark.id, { parentId }), "bookmarks.move"));
+  return !!(renamed && moved);
+}
+
+async function removeBookmark(tab, id) {
+  const bookmark = await bookmarkForSender(id, tab);
+  if (!bookmark) return false;
+  return (await safe(chrome.bookmarks.remove(bookmark.id), "bookmarks.remove")) !== null;
+}
+
+// Have open hoverbars look again when a bookmark changes anywhere. A sync or
+// an import raises thousands of events, so a burst sends one message.
+let bookmarkNews = null;
+function bookmarksChanged() {
+  if (bookmarkNews !== null) return;
+  bookmarkNews = setTimeout(() => {
+    bookmarkNews = null;
+    void broadcastToLils({ action: "bookmarksChanged" });
+  }, 100);
+}
+for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
+  chrome.bookmarks[event].addListener(bookmarksChanged);
+}
+
+// ===========================================================================
 // OMNIBOX HISTORY SUGGESTIONS (v3).
 //
 // The hover bar's address field asks for ranked history matches: every page in
@@ -2644,6 +2823,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ suggestions, searchEngine: ctx.searchEngine });
           return;
         }
+        case "historyReport": {
+          // The page the lil shows; a prerendered one is not in the history yet.
+          const known = senderTabId !== undefined && Array.isArray(msg.entries);
+          sendResponse(known ? { back: await backHistoryFor(sender, msg) } : { ok: false });
+          return;
+        }
+        case "backToCarried": {
+          sendResponse({ ok: senderTabId !== undefined && (await backToCarried(senderTabId, msg.carried)) });
+          return;
+        }
+        case "openInNewLil": {
+          // An incognito lil's pages stay incognito.
+          const open = incognitoLils.has(senderWindowId) ? openLinkInIncognitoLil : openLinkInNewLil;
+          sendResponse({ ok: !!(await open(sender.tab, msg.url)) });
+          return;
+        }
+        case "siteIcons": {
+          sendResponse({ icons: await Promise.all((msg.urls || []).slice(0, 12).map(siteIcon)) });
+          return;
+        }
+        case "getBookmark": {
+          sendResponse({ bookmark: await bookmarkOf(sender.tab.url) });
+          return;
+        }
+        case "addBookmark": {
+          sendResponse(await bookmarkTab(sender.tab));
+          return;
+        }
+        case "bookmarkFolders": {
+          sendResponse({ folders: await bookmarkFolders() });
+          return;
+        }
+        case "editBookmark": {
+          sendResponse({ ok: await editBookmark(sender.tab, msg) });
+          return;
+        }
+        case "removeBookmark": {
+          sendResponse({ ok: await removeBookmark(sender.tab, msg.id) });
+          return;
+        }
         case "reload": {
           if (senderTabId !== undefined) await safe(chrome.tabs.reload(senderTabId), "tabs.reload");
           sendResponse({ ok: true });
@@ -2705,8 +2924,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "openExtensionDetails": {
-          // From the file-access page's Allow Access button.
-          sendResponse({ ok: await openExtensionDetails(senderWindowId) });
+          // The file-access page's button, which closes its lil, or the
+          // incognito notice in a lil that stays.
+          sendResponse({ ok: await openExtensionDetails(msg.keepLil ? undefined : senderWindowId) });
           return;
         }
         case "closeWindow": {

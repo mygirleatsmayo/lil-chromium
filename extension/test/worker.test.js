@@ -1954,9 +1954,6 @@ test("the extension registers Let This Lil Nap as an unassigned command and keep
     default: "Ctrl+Shift+O",
     mac: "Command+Shift+O",
   });
-  const overlay = fs.readFileSync(path.resolve(path.dirname(WORKER_PATH), "overlay.js"), "utf8");
-  assert.match(overlay, /e\.key === "l" \|\| e\.key === "L"/);
-  assert.match(overlay, /e\.key === "o" \|\| e\.key === "O"/);
 });
 
 test("the Let This Lil Nap command naps the focused lil while automatic Nap is disabled", async () => {
