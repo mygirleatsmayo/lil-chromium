@@ -34,6 +34,7 @@ public enum ConfigMerge {
         "hoverBar",
         "history",
         "palette",
+        "paletteShortcut",
         "knownBrowsers",
     ]
 
@@ -69,7 +70,12 @@ public enum ConfigMerge {
 
         // Overlay only the keys this model owns; leave every other key intact.
         for key in ownedKeys {
-            guard let value = ownedDict[key] else { continue }
+            // An owned key the model leaves out is a setting the user reset
+            // (`paletteShortcut`), so the stored value goes too.
+            guard let value = ownedDict[key] else {
+                base[key] = nil
+                continue
+            }
             if fieldMergedKeys.contains(key),
                let onDisk = base[key] as? [String: Any],
                let owned = value as? [String: Any] {

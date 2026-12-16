@@ -327,6 +327,10 @@ public struct LilConfig: Codable, Sendable {
     public var hoverBar: HoverBarConfig
     public var history: HistoryConfig
     public var palette: PaletteConfig
+    /// The palette's global shortcut; nil means the channel's default
+    /// (`LilChannel.defaultPaletteShortcut`), so a changed default reaches
+    /// everyone who never recorded their own.
+    public var paletteShortcut: KeyShortcut?
     public var knownBrowsers: [KnownBrowser]
 
     public init(
@@ -340,6 +344,7 @@ public struct LilConfig: Codable, Sendable {
         hoverBar: HoverBarConfig,
         history: HistoryConfig = .defaults,
         palette: PaletteConfig = .defaults,
+        paletteShortcut: KeyShortcut? = nil,
         knownBrowsers: [KnownBrowser]
     ) {
         self.version = version
@@ -352,6 +357,7 @@ public struct LilConfig: Codable, Sendable {
         self.hoverBar = hoverBar
         self.history = history
         self.palette = palette
+        self.paletteShortcut = paletteShortcut
         self.knownBrowsers = knownBrowsers
     }
 
@@ -388,6 +394,7 @@ public struct LilConfig: Codable, Sendable {
         self.hoverBar = (try? c.decode(HoverBarConfig.self, forKey: .hoverBar)) ?? d.hoverBar
         self.history = (try? c.decode(HistoryConfig.self, forKey: .history)) ?? d.history
         self.palette = (try? c.decode(PaletteConfig.self, forKey: .palette)) ?? d.palette
+        self.paletteShortcut = try? c.decode(KeyShortcut.self, forKey: .paletteShortcut)
         self.knownBrowsers = (try? c.decode([KnownBrowser].self, forKey: .knownBrowsers)) ?? d.knownBrowsers
     }
 
@@ -403,6 +410,7 @@ public struct LilConfig: Codable, Sendable {
         case hoverBar
         case history
         case palette
+        case paletteShortcut
         case knownBrowsers
     }
 
@@ -418,6 +426,7 @@ public struct LilConfig: Codable, Sendable {
         try c.encode(hoverBar, forKey: .hoverBar)
         try c.encode(history, forKey: .history)
         try c.encode(palette, forKey: .palette)
+        try c.encodeIfPresent(paletteShortcut, forKey: .paletteShortcut)
         try c.encode(knownBrowsers, forKey: .knownBrowsers)
     }
 

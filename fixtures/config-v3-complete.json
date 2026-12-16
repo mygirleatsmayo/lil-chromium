@@ -32,6 +32,10 @@
     "opening": "recent",
     "searchRow": "last"
   },
+  "paletteShortcut": {
+    "keyCode": 40,
+    "modifiers": ["control", "command"]
+  },
   "knownBrowsers": [
     {"slug": "helium", "name": "Helium", "bundleId": "net.imput.helium", "installed": true},
     {"slug": "chrome", "name": "Google Chrome", "bundleId": "com.google.Chrome", "installed": true},
