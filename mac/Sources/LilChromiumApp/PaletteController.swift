@@ -91,6 +91,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// Show (or re-focus) the palette on the display the user works on.
     func show() {
         connectPanel()
+        actions.close(returningTo: nil)
         // Read config fresh at each show() (always current), cached until the
         // next so no keystroke reads the file.
         let cfg = LilConfig.load()
@@ -161,7 +162,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     private func historyChanged() {
         guard isOpen else { return }
         reload()
-        // The status line and the footer don't wait for the ranking.
+        // The undo strip and a failure don't wait for the ranking.
         refreshFooter()
     }
 

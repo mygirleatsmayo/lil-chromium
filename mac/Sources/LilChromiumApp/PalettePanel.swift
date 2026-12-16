@@ -130,12 +130,13 @@ final class PalettePanel: NSPanel {
     /// Show the panel and take the keyboard, without activating the app. The
     /// panel is key before its first frame, so typing lands while it fades in.
     func appear() {
+        let isUp = isVisible && !ignoresMouseEvents     // neither hidden nor fading out
         transition += 1
         ignoresMouseEvents = false
         if !isVisible { alphaValue = reducesMotion ? 1 : 0 }
         orderFrontRegardless()
         makeKey()
-        guard !reducesMotion else { return alphaValue = 1 }
+        guard !reducesMotion, !isUp else { return alphaValue = 1 }
         fade(to: 1, in: Self.openDuration)
         guard let layer = contentView?.layer else { return }
         let grow = CABasicAnimation(keyPath: "transform")
