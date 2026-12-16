@@ -35,6 +35,7 @@ const NATIVE_HOST = "com.lilchromium.relay" + (CHANNEL ? "." + CHANNEL[1].toLowe
 //     priorContext?: {kind,...},
 //     slept?: bool, sleepCaptureKey?: string, originalUrl?: string, originalTitle?: string }
 const REGISTRY_KEY = "ephemeralWindows";
+const INCOGNITO_LILS_KEY = "incognitoLils"; // in storage.session, never storage.local
 const LAST_SIZE_KEY = "lastSize"; // {width, height} — last user-resized lil size
 const CONTEXT_KEY = "hostContext"; // cached `context` reply (stale-but-usable)
 const CONTEXT_TS_KEY = "hostContextTs"; // when the cache was last refreshed
@@ -415,13 +416,15 @@ async function restoreAtTeardown(windowId) {
 // A lil's prior context as this worker holds it in memory: an incognito
 // lil's, or the mirror of a registered lil's; undefined for anything else.
 function knownPriorContext(windowId) {
-  if (incognitoLils.has(windowId)) return incognitoPriorContexts.get(windowId);
+  if (incognitoLils.has(windowId)) return incognitoLils.get(windowId);
   return priorContexts.get(windowId);
 }
 
-// A registered lil's prior context from the registry; undefined for anything
-// else. The fallback for a lil this worker has not written since it woke.
+// A lil's prior context from storage; undefined for anything else. The
+// fallback for a lil this worker has not written since it woke.
 async function storedPriorContext(windowId) {
+  await incognitoLilsLoaded;
+  if (incognitoLils.has(windowId)) return incognitoLils.get(windowId);
   const reg = await getRegistry();
   const entry = reg[String(windowId)];
   return entry ? entry.priorContext : undefined;
@@ -606,9 +609,11 @@ async function revertHandoffFrom(closingWindowId) {
 // Write a lil's prior context; returns the value it replaced, or undefined
 // when `windowId` is not a lil.
 async function setPriorContext(windowId, prior) {
+  await incognitoLilsLoaded;
   if (incognitoLils.has(windowId)) {
-    const overwrote = incognitoPriorContexts.get(windowId) || null;
-    incognitoPriorContexts.set(windowId, prior);
+    const overwrote = incognitoLils.get(windowId);
+    incognitoLils.set(windowId, prior);
+    void saveIncognitoLils();
     return overwrote;
   }
   return updateRegistry((reg) => {
@@ -744,7 +749,7 @@ async function applyConfigUpdate(msg) {
 }
 
 // Push the current context to every live lil's overlay (registered lils plus
-// in-memory incognito ones). Fire-and-forget per lil: a tab mid-navigation
+// incognito ones). Fire-and-forget per lil: a tab mid-navigation
 // misses the push but reads fresh context when its overlay mounts.
 async function broadcastContextToLils() {
   await broadcastToLils({ action: "contextUpdate", context: await getContext() });
@@ -757,7 +762,8 @@ async function broadcastToLils(message) {
       .map((key) => parseInt(key, 10))
       .filter((id) => Number.isInteger(id))
   );
-  for (const id of incognitoLils) windowIds.add(id);
+  await incognitoLilsLoaded;
+  for (const id of incognitoLils.keys()) windowIds.add(id);
   for (const windowId of windowIds) {
     await broadcastToWindow(windowId, message);
   }
@@ -888,10 +894,11 @@ async function deregisterWindow(windowId) {
   });
 }
 
-// A window is a "lil" if it's in the persistent registry OR the in-memory
-// incognito set (incognito lils are never persisted).
+// A window is a "lil" if it's in the persistent registry or is a live
+// incognito lil (those never reach the registry).
 async function isEphemeralWindow(windowId) {
   if (windowId === undefined || windowId === null) return false;
+  await incognitoLilsLoaded;
   if (incognitoLils.has(windowId)) return true;
   return isRegisteredLil(windowId);
 }
@@ -974,8 +981,18 @@ async function clampBounds(left, top, width, height) {
 // cannot leave a registry entry for a window that does not exist.
 // ===========================================================================
 
-const incognitoLils = new Set(); // window ids of live incognito lils
-const incognitoPriorContexts = new Map(); // window id -> prior context
+// Live incognito lils: window id -> prior context, or null. Kept across a worker
+// restart in chrome.storage.session, which lives in memory, so none of it
+// reaches the disk. Await `incognitoLilsLoaded` before reading it.
+const incognitoLils = new Map();
+const incognitoLilsLoaded = safe(chrome.storage.session.get(INCOGNITO_LILS_KEY), "get incognito lils").then((stored) => {
+  for (const [key, prior] of Object.entries(stored?.[INCOGNITO_LILS_KEY] || {})) incognitoLils.set(Number(key), prior);
+});
+
+function saveIncognitoLils() {
+  const lils = Object.fromEntries(incognitoLils);
+  return safe(chrome.storage.session.set({ [INCOGNITO_LILS_KEY]: lils }), "set incognito lils");
+}
 // window id -> prior context, mirroring the registry entry of every lil this
 // worker registered, remapped, or rewrote, so a teardown reads it without a
 // storage round trip. A woken worker's registry is the fallback (knownPriorContext).
@@ -1199,9 +1216,9 @@ async function createLil(spec, creation) {
 
   // Incognito lils live in memory only: never persisted, never restored.
   if (spec.incognito) {
-    incognitoLils.add(win.id);
+    incognitoLils.set(win.id, priorContext);
+    void saveIncognitoLils();
     signalCreationChange();
-    if (priorContext) incognitoPriorContexts.set(win.id, priorContext);
     if (focus) await refreshMenusForWindow(win);
     return win;
   }
@@ -1318,8 +1335,10 @@ function windowClosed(windowId, ms) {
 // window itself was opened over.
 async function inheritPriorContext(closedWindowId, closedPrior) {
   const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
-  for (const [windowId, prior] of incognitoPriorContexts) {
-    if (cameFromClosed(prior)) incognitoPriorContexts.set(windowId, closedPrior);
+  for (const [windowId, prior] of incognitoLils) {
+    if (!cameFromClosed(prior)) continue;
+    incognitoLils.set(windowId, closedPrior);
+    void saveIncognitoLils();
   }
   await updateRegistry((reg) => {
     for (const [key, entry] of Object.entries(reg)) {
@@ -1611,9 +1630,10 @@ chrome.windows.onBoundsChanged.addListener(async (win) => {
 });
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
-  const incognitoPriorContext = incognitoPriorContexts.get(windowId);
-  incognitoPriorContexts.delete(windowId);
+  await incognitoLilsLoaded;
+  const incognitoPriorContext = incognitoLils.get(windowId);
   const wasIncognito = incognitoLils.delete(windowId);
+  if (wasIncognito) void saveIncognitoLils();
   const reg = await getRegistry();
   const entry = reg[String(windowId)];
   const wasLil = !!entry || wasIncognito;
@@ -2571,7 +2591,7 @@ async function openLinkInIncognitoLil(tab, url) {
   const allowed = await safe(chrome.extension.isAllowedIncognitoAccess(), "isAllowedIncognitoAccess");
   if (!allowed) return explain();
   const { left, top } = await cascadeOrigin(tab.windowId);
-  const fromLil = (await isRegisteredLil(tab.windowId)) || incognitoLils.has(tab.windowId);
+  const fromLil = await isEphemeralWindow(tab.windowId);
   const win =
     (await openLil({
       url,
@@ -2917,6 +2937,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false });
         return;
       }
+      await incognitoLilsLoaded;
       const senderWindowId = sender && sender.tab ? sender.tab.windowId : undefined;
       const senderTabId = sender && sender.tab ? sender.tab.id : undefined;
 
@@ -3185,7 +3206,8 @@ const CTX_SEND_TAB_TO_LIL = "send-tab-to-lil";
 // One snapshot of the invoking tab. Visibility and click authorization both
 // read this so a label cannot appear where its action would no-op, or run
 // where its label would be a lie.
-function contextActionSnapshot(tab, registeredLil) {
+async function contextActionSnapshot(tab, registeredLil) {
+  await incognitoLilsLoaded;
   const incognitoLil = !!(tab && incognitoLils.has(tab.windowId));
   const incognito = !!(tab && tab.incognito) || incognitoLil;
   return {
@@ -3284,7 +3306,7 @@ function createTabStripSend() {
 async function updateContextMenusForTab(tab) {
   if (!tab || tab.windowId === undefined) return;
   const registeredLil = await isRegisteredLil(tab.windowId);
-  const snap = contextActionSnapshot(tab, registeredLil);
+  const snap = await contextActionSnapshot(tab, registeredLil);
   const host = snap.host;
   const ctx = await getContext();
   const whitelisted = hostWhitelisted(host, ctx.sleep && ctx.sleep.whitelist);
@@ -3336,7 +3358,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
     if (!tab || tab.windowId === undefined) return;
     const registeredLil = await isRegisteredLil(tab.windowId);
-    const snap = contextActionSnapshot(tab, registeredLil);
+    const snap = await contextActionSnapshot(tab, registeredLil);
     if (!contextActionAllowed(info.menuItemId, snap)) return;
 
     switch (info.menuItemId) {

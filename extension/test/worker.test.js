@@ -3601,6 +3601,25 @@ test("an incognito lil is focused, in-memory only, and never restored", async ()
   );
 });
 
+test("an incognito lil is still one after the worker restarts, and nothing of it is on disk", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.clickMenu("open-link-incognito-lil", normal.tabs[0], { linkUrl: "https://private.example/" });
+  const secret = env.windows().find((w) => w.incognito);
+
+  await env.restartWorker();
+
+  assert.deepEqual(await env.message({ action: "isEphemeral" }, sender(secret)), { ephemeral: true, incognito: true });
+  assert.doesNotMatch(JSON.stringify(await env.chrome.storage.local.get(null)), /private\.example|incognito/i);
+
+  const before = env.journal().length;
+  await env.closeTab(secret.tabs[0].id);
+  const focused = env.journal().slice(before).filter((e) => e.op === "windows.update" && e.update.focused);
+  assert.deepEqual(focused.map((e) => e.windowId), [normal.id], "closing it still goes back to where it came from");
+  assert.deepEqual(env.session().incognitoLils, {}, "a closed one is forgotten");
+});
+
 test("an incognito lil keeps its external predecessor in memory and restores it on close", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
