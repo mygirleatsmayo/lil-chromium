@@ -72,6 +72,20 @@ test("a host that never answers delays the lil's focus, never drops it", async (
   assert.equal(lilAt(env, lil.tabs[0].url).focused, true);
 });
 
+test("a lil that is reported focused but is not active is raised by the host", async () => {
+  const env = await bootInBackground({ clock: true });
+  const { get } = env.chrome.windows;
+  env.chrome.windows.get = async (id) => ({ ...(await get(id)), focused: false });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  assert.equal(requests(env, "front-lil").length, 1);
+
+  await env.clock.advance(100);
+  assert.equal(requests(env, "front-lil").length, 2);
+  assert.deepEqual(requests(env, "front-lil")[1], { ...fixture("message-front-lil"), id: `lil-${lil.id}`, raise: true });
+  assert.equal(focusCalls(env, lil.id), 2);
+});
+
 test("a lil opened from a focused browser window asks the host for nothing", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));

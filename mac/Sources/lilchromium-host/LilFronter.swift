@@ -37,6 +37,13 @@ final class LilFronter {
     }
 
     func front(_ request: FrontLilMessage) async -> FocusLilMessage {
+        if request.raise == true {
+            if let lil = Self.window(at: CGRect(request.bounds), among: Self.onScreenWindows(of: browser)),
+               FrontProcess.bringForward(browser, window: lil.id) {
+                await waitUntilFront(browser)
+            }
+            return FocusLilMessage(id: request.id, again: false)
+        }
         if let app = wasInFront.removeValue(forKey: request.id) {
             if FrontProcess.bringForward(app) {
                 await waitUntilFront(app)
@@ -107,10 +114,14 @@ final class LilFronter {
 
     /// Where a lil is relative to its browser's other windows, given front to back.
     nonisolated static func placement(of bounds: CGRect, among windows: [Window], displays: [CGRect]) -> Placement {
-        // Of windows with the same frame, the newest is the lil just opened.
-        guard let lil = windows.filter({ $0.bounds == bounds }).max(by: { $0.id < $1.id }) else { return .missing }
+        guard let lil = window(at: bounds, among: windows) else { return .missing }
         guard let top = windows.first(where: { $0.id != lil.id }) else { return .sameDisplay }
         return display(of: top, in: displays) == display(of: lil, in: displays) ? .sameDisplay : .anotherDisplay(lil: lil.id)
+    }
+
+    /// Of windows with the same frame, the newest is the lil just opened.
+    nonisolated private static func window(at bounds: CGRect, among windows: [Window]) -> Window? {
+        windows.filter { $0.bounds == bounds }.max { $0.id < $1.id }
     }
 
     /// macOS counts a window to the display that shows most of it.

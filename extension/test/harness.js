@@ -39,9 +39,9 @@ function createClock() {
   const timers = new Map();
   const clock = {
     now: () => now,
-    setTimeout(fn, ms = 0) {
+    setTimeout(fn, ms = 0, ...args) {
       const id = ++seq;
-      timers.set(id, { at: now + Math.max(0, ms), fn });
+      timers.set(id, { at: now + Math.max(0, ms), fn: () => fn(...args) });
       return id;
     },
     clearTimeout(id) {

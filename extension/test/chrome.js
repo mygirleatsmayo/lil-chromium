@@ -251,6 +251,7 @@ export function createChrome(options = {}) {
     if (options.silentHost) return;
     if (msg.type === "restore-focus" || msg.type === "open-external") return state.blurBrowser();
     if (msg.type !== "front-lil") return;
+    if (msg.raise) return native.deliver({ type: "focus-lil", id: msg.id, again: false });
     const secondTurn = turnsTaken.has(msg.id);
     turnsTaken.add(msg.id);
     if (secondTurn) await state.blurBrowser();

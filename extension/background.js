@@ -483,41 +483,50 @@ const FRONT_REPLY_MS = 400;
 const frontReplies = new Map(); // front-lil id -> resolve
 let lilsComingForward = 0; // focus changes during one are not the user's
 
+// Ask the host to ready macOS for focusing this lil. Resolves to its answer,
+// or to null without one.
+function askToFront(win, extra) {
+  const id = "lil-" + win.id;
+  const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+  return new Promise((resolve) => {
+    frontReplies.set(id, resolve);
+    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
+    setTimeout(resolve, FRONT_REPLY_MS, null);
+  }).finally(() => frontReplies.delete(id));
+}
+
 async function bringLilForward(win) {
-  const request = {
-    type: "front-lil",
-    id: "lil-" + win.id,
-    bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
-  };
-  const ask = () =>
-    new Promise((resolve) => {
-      frontReplies.set(request.id, resolve);
-      if (!postToHost(request)) resolve(null);
-      setTimeout(resolve, FRONT_REPLY_MS, null);
-    });
   lilsComingForward += 1;
   try {
-    const first = await ask();
+    const first = await askToFront(win);
     await focusWindow(win.id);
     if (first?.again) {
-      await ask();
+      await askToFront(win);
       await focusWindow(win.id);
     }
   } finally {
-    frontReplies.delete(request.id);
     lilsComingForward -= 1;
   }
   setTimeout(confirmKey, KEY_CHECK_MS, win.id);
 }
 
-// On a busy Mac the lil can end up in front without the keyboard. Chromium has
-// then reported it focused, and nothing since, yet its window is not active.
+// Chromium can report a lil focused, and nothing since, while its window is not
+// active: on a busy Mac, and always while another window asks about unsaved
+// changes, which blocks every focus request. The host can still raise the lil,
+// and Chromium then shows the question.
 // verified: Chrome 159 on macOS 27, 2026-12-16 — windows.get told the two apart
-// in 12/12 such opens.
+// in 12/12 busy opens, and in 4/4 with a question open.
 const KEY_CHECK_MS = 100;
 async function confirmKey(windowId) {
   const win = await safe(chrome.windows.get(windowId), "windows.get key");
-  if (win && !win.focused && focusedWindowId === windowId) await focusWindow(windowId);
+  if (!win || win.focused || focusedWindowId !== windowId) return;
+  lilsComingForward += 1;
+  try {
+    await askToFront(win, { raise: true });
+    await focusWindow(windowId);
+  } finally {
+    lilsComingForward -= 1;
+  }
 }
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {

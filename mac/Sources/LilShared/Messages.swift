@@ -196,11 +196,14 @@ public struct FrontLilMessage: Codable, Sendable {
     public let type: String
     public let id: String
     public let bounds: WindowBounds
+    /// The lil was focused and did not become active: raise it now.
+    public let raise: Bool?
 
-    public init(id: String, bounds: WindowBounds) {
+    public init(id: String, bounds: WindowBounds, raise: Bool? = nil) {
         self.type = MessageType.frontLil.rawValue
         self.id = id
         self.bounds = bounds
+        self.raise = raise
     }
 }
 

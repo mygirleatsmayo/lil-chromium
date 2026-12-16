@@ -65,6 +65,7 @@ struct MessageTests {
 
         #expect(msg.id == "lil-1")
         #expect(msg.bounds == .init(left: 120, top: 80, width: 1100, height: 800))
+        #expect(msg.raise == nil)
     }
 
     @Test func closeButtonMatchesTheSharedFixture() throws {

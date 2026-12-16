@@ -20,3 +20,5 @@ The calls are looked up at run time. If a macOS release drops them, lils still o
 The app hears of every mouse click while it runs. It looks at the position only when a browser is in front, only to see whether it is on a close button, and keeps nothing.
 
 Some closes still come without warning: a red-button click shorter than about 50 ms, a page that closes its own window, ⌘W on a page the browser lets no extension into. One sibling window can then come up just under the app the user returns to.
+
+Two full-screen cases stay macOS's and Chromium's. Leaving a lil that was opened from a full-screen window goes back to that Space, unless the same app also has a window on the desktop in view; only the Accessibility permission could name the full-screen one. And while the browser's own front window is full screen, Chromium makes a new lil full screen too.
