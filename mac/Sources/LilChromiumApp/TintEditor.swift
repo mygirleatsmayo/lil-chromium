@@ -31,17 +31,13 @@ struct TintEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(label)
-                .accessibilityHidden(true)
-            chipRow
+        Group {
+            LabeledContent(label) { chipRow }
             if model.isCustom {
                 TextField("Hex color", text: draftBinding, prompt: Text(verbatim: "#RRGGBB"))
-                    .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
             }
         }
-        .accessibilityElement(children: .contain)
         .onChange(of: reloadToken) { _ in
             let value = offersNoTint ? committed : (committed ?? TintPreset.graphite.hex)
             model.seed(from: value)
@@ -54,6 +50,8 @@ struct TintEditor: View {
                 tintControl(for: choice)
             }
         }
+        // Chips have no text baseline; center them on the label's capitals.
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
         .focusSection()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -97,10 +95,12 @@ struct TintEditor: View {
                 writeCommitted()
             }
         )
-        .frame(width: chipSize + 4, height: chipSize + 4)
+        .controlSize(.mini)
+        .frame(width: chipSize * 2, height: chipSize)
+        // Before macOS 26 a minimal well draws a rectangle of at least 38x17.
+        .clipShape(Capsule())
         .overlay {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(selected ? Color.primary : Color.clear, lineWidth: 2)
+            Capsule().strokeBorder(selected ? Color.primary : Color.clear, lineWidth: 2)
         }
         .help(TintChoice.custom.accessibilityLabel)
         .accessibilityLabel(TintChoice.custom.accessibilityLabel)
@@ -165,7 +165,6 @@ private struct TintColorWell: NSViewRepresentable {
     func makeNSView(context: Context) -> ActivateAwareColorWell {
         let well = ActivateAwareColorWell()
         well.colorWellStyle = .minimal
-        well.isBordered = false
         well.color = color
         well.target = context.coordinator
         well.action = #selector(Coordinator.changed(_:))
