@@ -497,16 +497,25 @@ async function bringLilForward(win) {
   try {
     const first = await ask();
     await focusWindow(win.id);
-    if (!first || !first.again) return;
-    await ask();
-    // The focus below is marked as the worker's own only once Chromium has
-    // reported the one above gone.
-    await focusReported((id) => id === chrome.windows.WINDOW_ID_NONE, 50);
-    await focusWindow(win.id);
+    if (first?.again) {
+      await ask();
+      await focusWindow(win.id);
+    }
   } finally {
     frontReplies.delete(request.id);
     lilsComingForward -= 1;
   }
+  setTimeout(confirmKey, KEY_CHECK_MS, win.id);
+}
+
+// On a busy Mac the lil can end up in front without the keyboard. Chromium has
+// then reported it focused, and nothing since, yet its window is not active.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — windows.get told the two apart
+// in 12/12 such opens.
+const KEY_CHECK_MS = 100;
+async function confirmKey(windowId) {
+  const win = await safe(chrome.windows.get(windowId), "windows.get key");
+  if (win && !win.focused && focusedWindowId === windowId) await focusWindow(windowId);
 }
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
