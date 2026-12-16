@@ -226,7 +226,7 @@ button, input, select { font: inherit; color: inherit; border: 0; background: no
 
 @media (max-width: 620px) {
   .promote { width: 30px; padding: 0; }
-  .promote .label, .promote .key { display: none; }
+  .promote .label { display: none; }
   .promote .ico { display: block; }
 }
 @media (max-width: 420px) {

@@ -42,7 +42,7 @@ function createHoverbar({ signal, send, context, back }) {
         </div>
         <div class="trail">
           <button class="btn icon reload" aria-label="Reload" data-tip="Reload" data-keys="⌘R"></button>
-          <button class="btn promote" data-keys="⌘O"><span class="label"></span><span class="key" aria-hidden="true">⌘O</span></button>
+          <button class="btn promote" data-keys="⌘O"><span class="label"></span></button>
           <button class="btn icon caret" aria-label="More options" data-tip="More options"></button>
         </div>
       </div>
