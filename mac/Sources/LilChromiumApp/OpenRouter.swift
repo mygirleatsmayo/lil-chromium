@@ -88,9 +88,10 @@ enum OpenRouter {
                     incognito: incognito,
                     priorContext: priorContext
                 )
-                // Success: the host is up. (If the extension port were down the
-                // host queues the open per PROTOCOL.md, so a successful socket
-                // write is sufficient — no separate ping needed on the hot path.)
+                // Success: the host is up. (When its extension cannot take the
+                // link, the host opens it in its own browser — an incognito one
+                // it drops — so a successful socket write is sufficient: no
+                // separate ping needed on the hot path.)
                 return
             } catch {
                 // Relay down: fall back to launching a browser directly.

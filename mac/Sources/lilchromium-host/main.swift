@@ -15,8 +15,9 @@ import Darwin
 // removes the socket. See docs/MESSAGES.md for the wire contract.
 //
 // Routing:
-//   socket "open"          -> forward to extension (stdout); queue if the write
-//                             fails during the startup grace, else exit.
+//   socket "open"          -> forward to extension (stdout); if it cannot take
+//                             the link, open it in this browser (incognito:
+//                             drop it).
 //   socket "history-query", "history-delete"
 //                          -> forward to extension; remember the requesting
 //                             connection by id so the matching reply can be
@@ -55,13 +56,6 @@ final class Relay {
     // awaiting its reply.
     private var pendingHistory: [String: SocketConnection] = [:]
     private let pendingLock = NSLock()
-
-    // Queue of open messages awaiting a healthy stdout (max 20, FIFO, drop
-    // oldest). In practice the extension port is up whenever this process is
-    // alive, so this only buffers across the brief startup grace window.
-    private var openQueue: [OpenMessage] = []
-    private let queueLock = NSLock()
-    private let maxQueue = 20
 
     // The extension port (stdout) is considered up for the life of the process.
     // Accessed from both the socket thread and native-messaging threads, so it
@@ -140,19 +134,17 @@ final class Relay {
 
         case MessageType.open.rawValue:
             FocusTrace.logOpen(line)
-            if extensionUp {
-                if !forwardToExtension(line, kind: "open") {
-                    enqueueOpen(line)
-                }
-            } else {
-                enqueueOpen(line)
+            // The app counts a written line as delivered, so a link the
+            // extension cannot take is this host's to open.
+            if !(extensionUp && forwardToExtension(line, kind: "open")) {
+                openInBrowser(line)
             }
 
         case MessageType.configUpdate.rawValue:
             // Hot-apply (issue #12): the app published the normalized full
-            // config; forward it to the extension verbatim. Never queued —
-            // if the port is down this host is exiting anyway, and the
-            // extension's reconnect get-context re-reads config.json fresh.
+            // config; forward it to the extension verbatim. If the port is
+            // down this host is exiting anyway, and the extension's reconnect
+            // get-context re-reads config.json fresh.
             forwardToExtension(line, kind: "config-update")
 
         case MessageType.lilFocusTrace.rawValue:
@@ -181,16 +173,22 @@ final class Relay {
         if !forwardToExtension(line, kind: kind), takePendingHistory(id) != nil { replyDisconnected() }
     }
 
-    /// Enqueue an open message (decoded from a raw line) for later flush.
-    private func enqueueOpen(_ line: Data) {
-        guard let msg = try? LilCodec.decodeLine(OpenMessage.self, from: line) else { return }
-        queueLock.lock()
-        openQueue.append(msg)
-        if openQueue.count > maxQueue {
-            openQueue.removeFirst(openQueue.count - maxQueue) // drop oldest
+    /// Open a link the extension could not take in this host's browser.
+    private func openInBrowser(_ line: Data) {
+        guard let open = try? LilCodec.decodeLine(OpenMessage.self, from: line) else { return }
+        guard let external = Self.fallback(for: open, browser: browserSlug) else {
+            hlog("host: incognito open dropped with no extension to open it")
+            return
         }
-        queueLock.unlock()
-        hlog("host: queued open (\(msg.url)); depth \(openQueue.count)")
+        openExternal(external)
+    }
+
+    /// Where an `open` goes when the extension cannot take it: a normal tab of
+    /// `browser`. Nil for an incognito link, which a normal window would keep
+    /// in its history, and the host cannot open a private window it can vouch
+    /// for in every browser.
+    static func fallback(for open: OpenMessage, browser: String) -> OpenExternalMessage? {
+        open.incognito == true ? nil : OpenExternalMessage(browser: browser, url: open.url)
     }
 
     /// Forward a raw newline-delimited line to the extension as a native message
@@ -315,15 +313,18 @@ final class Relay {
         hlog("host: whitelist-op \(msg.op) \(host)")
     }
 
-    /// Launch a URL in another browser via `/usr/bin/open -b <bundleId> <url>`.
-    /// Validates the URL scheme (http/https/file only) and resolves the bundle id
-    /// from the slug table. Fire-and-forget; failures are logged.
     private func handleOpenExternal(_ data: Data) {
         guard let msg = try? LilCodec.decode(OpenExternalMessage.self, from: data) else {
             hlog("host: undecodable open-external dropped")
             return
         }
+        openExternal(msg)
+    }
 
+    /// Launch a URL in a browser via `/usr/bin/open -b <bundleId> <url>`.
+    /// Validates the URL scheme (http/https/file only) and resolves the bundle id
+    /// from the slug table. Fire-and-forget; failures are logged.
+    private func openExternal(_ msg: OpenExternalMessage) {
         guard msg.isLaunchable else {
             hlog("host: open-external refused non-http(s)/file url")
             return
@@ -407,6 +408,10 @@ final class Relay {
 
 // Entry point. Route logging to host-<slug>.log before anything else runs.
 let browserSlug = BrowserDetect.detectParentBrowser()
+// A write to a closed pipe or socket must fail with EPIPE rather than end the
+// process: a failed forward is how the host learns the extension is gone, and
+// the link it carried still has to open.
+signal(SIGPIPE, SIG_IGN)
 HostLog.shared.configure(slug: browserSlug)
 // The activation history is AppKit-backed and main-actor isolated, so it is
 // born here on the main thread and handed to the relay. The process is
