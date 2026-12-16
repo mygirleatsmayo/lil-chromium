@@ -2839,6 +2839,26 @@ test("a relay that missed the broadcast catches up from the file on reconnect", 
   assert.equal(pushes[0].message.context.hoverBar.tint, "#4455ff");
 });
 
+test("without the app the worker retries ever more slowly, and a host that answers resets the wait", async () => {
+  const env = await boot({ clock: true, hostMissing: true });
+  const connects = () => env.journal().filter((e) => e.op === "runtime.connectNative").length;
+  const nextConnectAfter = async (ms) => {
+    const before = connects();
+    await env.clock.advance(ms - 1);
+    assert.equal(connects(), before, `no retry before ${ms} ms`);
+    await env.clock.advance(1);
+    assert.equal(connects(), before + 1, `a retry at ${ms} ms`);
+  };
+
+  for (const ms of [250, 500, 1000, 2000, 4000, 5000, 5000]) await nextConnectAfter(ms);
+
+  env.installHost();
+  await nextConnectAfter(5000);
+  await env.deliver(fixture("message-context"));
+  await env.disconnect();
+  await nextConnectAfter(250);
+});
+
 test("new-window target from a lil is re-parented into a cascaded lil", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));

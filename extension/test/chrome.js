@@ -226,6 +226,8 @@ export function createChrome(options = {}) {
 
   const native = {
     name: null,
+    // `hostMissing: true`: the app is not installed, so every port disconnects.
+    installed: options.hostMissing !== true,
     outgoing: [],
     incoming: [],
     disconnect: [],
@@ -463,6 +465,14 @@ export function createChrome(options = {}) {
     events,
     setFileAccess(allowed) {
       fileAccess = allowed;
+    },
+    // A stopped worker takes its listeners and its native port with it.
+    dropWorker() {
+      for (const group of [...Object.values(events), bookmarks]) {
+        for (const event of Object.values(group)) if (event?._listeners) event._listeners.length = 0;
+      }
+      native.incoming = [];
+      native.disconnect = [];
     },
     listWindows() {
       return [...windows.values()].map((w) => snapshotWindow(w, tabs));
@@ -718,6 +728,13 @@ export function createChrome(options = {}) {
       connectNative(name) {
         native.name = name;
         record("runtime.connectNative", { name });
+        // Chromium returns a port even with no host to launch; it then disconnects.
+        if (!native.installed) {
+          queueMicrotask(() => {
+            lastError = { message: "Specified native messaging host not found." };
+            native.disconnectPort();
+          });
+        }
         return {
           postMessage(msg) {
             native.outgoing.push(structuredClone(msg));

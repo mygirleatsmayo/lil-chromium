@@ -627,8 +627,9 @@ async function setPriorContext(windowId, prior) {
 
 let port = null;
 let browserPid; // this browser's process, as the connected host sees it
-let reconnectDelay = 250;
+const RECONNECT_MIN = 250;
 const RECONNECT_MAX = 5000;
+let reconnectDelay = RECONNECT_MIN;
 let reconnectTimer = null;
 
 function connectNative() {
@@ -650,7 +651,8 @@ function connectNative() {
     scheduleReconnect();
   });
 
-  reconnectDelay = 250;
+  // connectNative returns a port even when no host is installed; that port
+  // just disconnects. Only a reply proves a host (handlePortMessage).
   log("native port connected");
   requestContext();
 }
@@ -681,6 +683,7 @@ function postToHost(msg) {
 
 // docs/MESSAGES.md says who sends each message, what answers it, and its time limits.
 async function handlePortMessage(msg) {
+  reconnectDelay = RECONNECT_MIN; // the host is alive
   if (!msg || typeof msg !== "object") return;
   try {
     if (msg.type === "open") {
