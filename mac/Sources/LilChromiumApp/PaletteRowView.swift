@@ -61,12 +61,10 @@ final class PaletteRowView: PaletteListRow {
         row.subtitle.isEmpty ? row.title : "\(row.title), \(row.subtitle)"
     }
 
-    /// The dimmed grey is too faint on the selected row's tint.
-    private static let domainOnTint = NSColor(name: nil) { _ in .labelColor.withAlphaComponent(0.7) }
-
+    /// The dimmed gray is too faint on the selected row's tint.
     override func setHighlight(_ highlight: PaletteSelection.Highlight) {
         super.setHighlight(highlight)
-        domainLabel.textColor = highlight == .selected ? Self.domainOnTint : .secondaryLabelColor
+        domainLabel.textColor = highlight == .selected ? .labelColor : .secondaryLabelColor
     }
 
     /// Show `row`. The highlight is set separately so a pointer move never
