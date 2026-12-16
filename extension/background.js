@@ -12,6 +12,8 @@
 //   - Ephemerality (v3): per-lil expiry + 1-min sweep alarm.
 //   - Sleep (v3): captureVisibleTab → IndexedDB → sleep.html; auto + manual.
 //   - Incognito lils (v3): gated on isAllowedIncognitoAccess.
+//   - File access: with "Allow access to file URLs" off, a file:// open shows
+//     file-access.html instead of failing silently.
 //   - Omnibox history suggestions (v3) for the hover bar.
 //   - Promote a lil into normal browsing or hand it to another browser.
 
@@ -996,6 +998,7 @@ async function createLil(spec, creation) {
     spec.priorContext !== undefined
       ? normalizePriorContext(spec.priorContext)
       : await capturePriorContext(spec.appSuppliedPriorContext);
+  if (!adopting && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
@@ -1078,6 +1081,77 @@ async function cascadeOrigin(windowId, unpositionedCoord) {
   const src = await safe(chrome.windows.get(windowId), "windows.get cascade origin");
   const offset = (v) => (typeof v === "number" ? v + CASCADE_OFFSET : unpositionedCoord);
   return { left: offset(src && src.left), top: offset(src && src.top) };
+}
+
+// ===========================================================================
+// FILE ACCESS (issue #50).
+//
+// With "Allow access to file URLs" off, Chromium rejects every file:// URL an
+// extension passes to windows.create or tabs.update. The lil then opens on
+// file-access.html, which explains the toggle and links to it.
+// ===========================================================================
+
+async function fileAccessDenied(url) {
+  const parsed = parseUrl(url);
+  if (!parsed || parsed.protocol !== "file:") return false;
+  // Only an explicit "no" counts: if the check fails, let Chromium decide.
+  return (await safe(chrome.extension.isAllowedFileSchemeAccess(), "isAllowedFileSchemeAccess")) === false;
+}
+
+function isFileAccessPageUrl(url) {
+  return typeof url === "string" && url.startsWith(chrome.runtime.getURL("file-access.html"));
+}
+
+// The same lil, opened on the file-access page. The registry keeps the file
+// itself, so a restart after the toggle is on opens the file. Extension pages
+// cannot load in incognito windows ("spanning" mode), so an incognito lil's
+// page opens in a normal one: it never names the file and is not restored.
+function fileAccessSpec(spec) {
+  const page = chrome.runtime.getURL("file-access.html");
+  if (spec.incognito) {
+    return { ...spec, url: page, incognito: false, registration: { ...spec.registration, expiry: "quit" } };
+  }
+  return {
+    ...spec,
+    url: page + "?" + new URLSearchParams({ u: spec.url }),
+    recordUrl: spec.recordUrl || spec.url,
+  };
+}
+
+// Navigate a lil's tab. A denied file opens the file-access page in a lil of
+// its own, so the page the user is on stays. Resolves to null on failure.
+async function navigateLil(tabId, windowId, url, label) {
+  if (!(await fileAccessDenied(url))) return safe(chrome.tabs.update(tabId, { url }), label);
+  const { left, top } = await cascadeOrigin(windowId);
+  return openLil({
+    url,
+    left,
+    top,
+    incognito: incognitoLils.has(windowId),
+    priorContext: { kind: "lil", windowId },
+  });
+}
+
+// Open this extension's settings page, where the toggle lives, in a normal
+// window, then close the file-access lil that asked. The lil must not outlive
+// its button: flipping the toggle reloads the extension, and Chromium replaces
+// an extension page that is its window's only tab with the New Tab page.
+async function openExtensionDetails(lilWindowId) {
+  const url = "chrome://extensions/?id=" + chrome.runtime.id;
+  // tabs.create defaults to the current window, which may be the lil.
+  const target = await findNormalWindow();
+  // Created inactive, so new-tab conversion does not take it for the user's ⌘T.
+  const tab =
+    target && (await safe(chrome.tabs.create({ windowId: target.id, url, active: false }), "tabs.create details"));
+  if (tab) {
+    await safe(chrome.tabs.update(tab.id, { active: true }), "tabs.update details");
+    await focusWindow(target.id);
+  } else if (!(await safe(chrome.windows.create({ url, focused: true }), "windows.create details"))) {
+    return false;
+  }
+  // Closed last: no longer focused, the lil does not restore its prior context.
+  if (lilWindowId !== undefined) await safe(chrome.windows.remove(lilWindowId), "windows.remove file-access");
+  return true;
 }
 
 // ===========================================================================
@@ -1238,7 +1312,8 @@ async function handleNavigation(changeInfo, tab) {
   // yet (see stagedNaps): any other navigation records like an awake lil's.
   // Returns the capture key of a nap whose active, user-visible document has
   // left the nap URL.
-  if (isSleepPageUrl(changeInfo.url)) return null;
+  // The file-access page is not either: its entry already records the file.
+  if (isSleepPageUrl(changeInfo.url) || isFileAccessPageUrl(changeInfo.url)) return null;
   const leftover = await updateRegistry((reg) => {
     const entry = reg[String(windowId)];
     if (!entry) return null;
@@ -1419,6 +1494,8 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
     let behavior = ctx.linkBehavior === "same-lil" ? "same-lil" : "new-lil";
     const hint = consumeClickHint(details.url);
     if (hint && hint.meta) behavior = behavior === "same-lil" ? "new-lil" : "same-lil";
+    // tabs.update cannot reach a denied file, but the spawned tab already holds it.
+    if (behavior === "same-lil" && (await fileAccessDenied(details.url))) behavior = "new-lil";
 
     if (behavior === "same-lil") {
       const updated = await safe(chrome.tabs.update(srcTab.id, { url: details.url }), "tabs.update same-lil");
@@ -2171,7 +2248,7 @@ async function openLinkInThisLil(windowId, url) {
   const tabs = await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query lil");
   const tab = tabs && tabs[0];
   if (tab && tab.id !== undefined) {
-    await safe(chrome.tabs.update(tab.id, { url }), "tabs.update ctxmenu this-lil");
+    await navigateLil(tab.id, windowId, url, "tabs.update ctxmenu this-lil");
   }
 }
 
@@ -2521,7 +2598,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false });
             return;
           }
-          const res = await safe(chrome.tabs.update(senderTabId, { url }), "tabs.update navigate");
+          const res = await navigateLil(senderTabId, senderWindowId, url, "tabs.update navigate");
           await refreshLastInteraction(senderWindowId);
           sendResponse({ ok: res !== null, url });
           return;
@@ -2590,6 +2667,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           // fallback navigation instead of staying stranded.
           const woke = senderWindowId !== undefined ? await wakeLil(senderWindowId) : false;
           sendResponse({ ok: woke });
+          return;
+        }
+        case "openExtensionDetails": {
+          // From the file-access page's Allow Access button.
+          sendResponse({ ok: await openExtensionDetails(senderWindowId) });
           return;
         }
         case "closeWindow": {

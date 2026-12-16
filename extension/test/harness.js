@@ -175,6 +175,9 @@ export async function boot(options = {}) {
     windows() {
       return state.listWindows();
     },
+    setFileAccess(allowed) {
+      state.setFileAccess(allowed);
+    },
     async blurBrowser() {
       await state.blurBrowser();
       await flush();
