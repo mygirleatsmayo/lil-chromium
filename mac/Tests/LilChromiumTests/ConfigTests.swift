@@ -29,7 +29,6 @@ struct ConfigDecodingTests {
 
         // Absent from the legacy file: documented defaults. searchEngine is
         // Startpage (issue #10); every other missing field follows PROTOCOL.md.
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.ephemeralDefault == "never")
         #expect(cfg.sleep.enabled == false)
         #expect(cfg.sleep.afterMinutes == 30)
@@ -53,7 +52,6 @@ struct ConfigDecodingTests {
 
         #expect(cfg.version == 2)
         #expect(cfg.primaryBrowser == "helium")
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.ephemeralDefault == "6h")
         #expect(cfg.sleep.enabled)
         #expect(cfg.sleep.afterMinutes == 45)
@@ -74,7 +72,6 @@ struct ConfigDecodingTests {
 
         #expect(cfg.version == 3)
         #expect(cfg.primaryBrowser == "helium")
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.searchEngine.provider == "kagi")
         #expect(cfg.sleep.localGuard == false)
         #expect(cfg.hoverBar.revealHeight == 24)

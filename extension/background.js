@@ -84,7 +84,6 @@ const DEFAULT_CONTEXT = {
   browserName: "Chrome",
   primaryBrowser: "helium",
   primaryBrowserName: "Helium",
-  fallbackBrowser: "chrome",
   linkBehavior: "new-lil",
   ephemeralDefault: "never",
   sleep: DEFAULT_SLEEP,
@@ -139,7 +138,6 @@ function normalizeContext(msg) {
     primaryBrowser: src.primaryBrowser || src.defaultBrowser || DEFAULT_CONTEXT.primaryBrowser,
     primaryBrowserName:
       src.primaryBrowserName || src.defaultBrowserName || DEFAULT_CONTEXT.primaryBrowserName,
-    fallbackBrowser: src.fallbackBrowser || DEFAULT_CONTEXT.fallbackBrowser,
     linkBehavior: src.linkBehavior === "same-lil" ? "same-lil" : "new-lil",
     ephemeralDefault: normalizeExpiry(src.ephemeralDefault, "never"),
     sleep: {

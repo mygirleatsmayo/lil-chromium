@@ -121,19 +121,19 @@ enum OpenRouter {
     }
 
     /// Fallback when no relay answered: launch the URL in a real browser by
-    /// bundle id, in order — configured Primary, then Fallback, then
-    /// the first installed known browser. NEVER `NSWorkspace.shared.open(url)`
-    /// bare: this app IS the system default HTTP handler, so a bare open would
-    /// route straight back to us (infinite loop). If nothing can be launched
-    /// the link is dropped (logged) rather than looping.
+    /// bundle id, in order — configured Primary, then the first installed known
+    /// browser. NEVER `NSWorkspace.shared.open(url)` bare: this app IS the
+    /// system default HTTP handler, so a bare open would route straight back to
+    /// us (infinite loop). If nothing can be launched the link is dropped
+    /// (logged) rather than looping.
     static func fallbackOpenInBrowser(_ urlString: String) {
         guard let url = URL(string: urlString) else { return }
         openFirstAvailable(url, bundleIds: launchBundleIds(config: .load()), ws: NSWorkspace.shared)
     }
 
     /// The ordered launch candidates for a config snapshot (PROTOCOL.md routing
-    /// steps 4–5): primary browser, fallback browser, then every installed known
-    /// browser. Deduped; slugs with no known bundle id drop out.
+    /// steps 3–4): primary browser, then every installed known browser.
+    /// Deduped; slugs with no known bundle id drop out.
     static func launchBundleIds(config cfg: LilConfig) -> [String] {
         var candidates: [String] = []
         func append(_ bundleId: String?) {
@@ -145,7 +145,6 @@ enum OpenRouter {
             append(BrowserTable.bundleId(forSlug: slug))
         }
         appendBundleId(forSlug: cfg.primaryBrowser)
-        appendBundleId(forSlug: cfg.fallbackBrowser)
         // Then any installed known browser from the config scan.
         for kb in cfg.knownBrowsers where kb.installed {
             append(BrowserTable.bundleId(forSlug: kb.slug))

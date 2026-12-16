@@ -96,7 +96,7 @@ struct MessageTests {
         let ctx = try Fixture.decode(ContextMessage.self, from: "message-context")
 
         #expect(wire.keys.sorted() == [
-            "browser", "browserName", "ephemeralDefault", "fallbackBrowser",
+            "browser", "browserName", "ephemeralDefault",
             "history", "hoverBar", "id", "knownBrowsers", "linkBehavior", "palette",
             "primaryBrowser", "primaryBrowserName", "searchEngine", "sleep", "type",
         ])
@@ -108,7 +108,6 @@ struct MessageTests {
         // Routing targets come from the config.
         #expect(ctx.primaryBrowser == "helium")
         #expect(ctx.primaryBrowserName == "Helium")
-        #expect(ctx.fallbackBrowser == "chrome")
         #expect(ctx.linkBehavior == "new-lil")
         // Config sections arrive whole.
         #expect(ctx.ephemeralDefault == "6h")
@@ -160,7 +159,6 @@ struct MessageTests {
         #expect(ctx.primaryBrowserName == "Helium")
         #expect(ctx.primaryBrowser == update.primaryBrowser)
         #expect(ctx.primaryBrowserName == update.primaryBrowserName)
-        #expect(ctx.fallbackBrowser == update.fallbackBrowser)
         #expect(ctx.linkBehavior == update.linkBehavior)
         #expect(ctx.ephemeralDefault == update.ephemeralDefault)
         #expect(ctx.sleep.whitelist == update.sleep.whitelist)
@@ -195,14 +193,13 @@ struct MessageTests {
         let msg = try Fixture.decode(ConfigUpdateMessage.self, from: "message-config-update")
 
         #expect(wire.keys.sorted() == [
-            "ephemeralDefault", "fallbackBrowser", "history", "hoverBar", "knownBrowsers",
+            "ephemeralDefault", "history", "hoverBar", "knownBrowsers",
             "linkBehavior", "palette", "primaryBrowser", "primaryBrowserName", "searchEngine",
             "sleep", "type",
         ])
         #expect(msg.type == "config-update")
         #expect(msg.primaryBrowser == "vivaldi")
         #expect(msg.primaryBrowserName == "Vivaldi")
-        #expect(msg.fallbackBrowser == "chrome")
         #expect(msg.linkBehavior == "same-lil")
         #expect(msg.ephemeralDefault == "12h")
         #expect(msg.sleep.afterMinutes == 60)
@@ -234,7 +231,6 @@ struct MessageTests {
         #expect(msg.type == "config-update")
         #expect(msg.primaryBrowser == "helium")
         #expect(msg.primaryBrowserName == "Helium")
-        #expect(msg.fallbackBrowser == "chrome")
         #expect(msg.linkBehavior == "new-lil")
         #expect(msg.ephemeralDefault == "6h")
         #expect(msg.sleep.afterMinutes == 45)

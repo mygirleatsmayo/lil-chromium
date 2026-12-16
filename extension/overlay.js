@@ -277,7 +277,6 @@
       browserName: "Chrome",
       primaryBrowser: "chrome",
       primaryBrowserName: "Chrome",
-      fallbackBrowser: "chrome",
       linkBehavior: "new-lil",
       ephemeralDefault: "never",
       sleep: { whitelist: [] },

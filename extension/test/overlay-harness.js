@@ -215,7 +215,6 @@ function defaultContext() {
     browserName: "Chrome",
     primaryBrowser: "helium",
     primaryBrowserName: "Helium",
-    fallbackBrowser: "chrome",
     linkBehavior: "new-lil",
     ephemeralDefault: "never",
     sleep: { whitelist: [] },
