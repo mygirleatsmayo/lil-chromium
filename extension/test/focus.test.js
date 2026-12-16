@@ -123,6 +123,22 @@ test("a lil opened from the palette over a browser window returns to that window
   assert.deepEqual(priorContext(env, lil), { kind: "normal-window", windowId: normal.id });
 });
 
+test("a link from another app returns there from a browser that has not been used yet", async () => {
+  const env = await boot();
+  await env.deliver({ ...fixture("message-context"), browserPid: BROWSER_PID });
+  // Started in the background, Chromium calls its window focused.
+  const startup = await env.chrome.windows.create({ url: "chrome://newtab/", type: "normal" });
+  await env.deliver(fixture("message-open-prior-context"));
+
+  const lil = lilAt(env, "https://example.com/from-mail");
+  assert.deepEqual(priorContext(env, lil), fixture("message-open-prior-context").priorContext);
+  assert.equal(requests(env, "front-lil").length, 1);
+  await env.message({ action: "closeWindow" }, sender(lil));
+  assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+  const raised = env.journal().filter((e) => e.op === "windows.update" && e.windowId === startup.id);
+  assert.deepEqual(raised, []);
+});
+
 test("a lil whose source lil is gone returns where the source lil came from", async () => {
   const env = await bootInBackground();
   await env.deliver(fixture("message-open-prior-context"));

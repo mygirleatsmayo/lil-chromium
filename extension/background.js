@@ -994,6 +994,7 @@ async function capturePriorContext(appSuppliedPriorContext) {
     })),
   });
   const supplied = normalizePriorContext(appSuppliedPriorContext);
+  if (userIsInAnotherApp(supplied)) return supplied;
   // The palette takes key from the window it opens over, so that window reads
   // unfocused while the app names this browser as where the user was.
   const overThisBrowser = supplied && supplied.pid !== undefined && supplied.pid === browserPid;
@@ -1005,6 +1006,16 @@ async function capturePriorContext(appSuppliedPriorContext) {
     return focused.type === "normal" ? { kind: "normal-window", windowId: focused.id } : null;
   }
   return supplied && supplied.kind === "external-app" && !overThisBrowser ? supplied : null;
+}
+
+// Whether the app that asked for a lil saw the user in another app than this
+// browser. Chromium cannot be asked: a browser started in the background calls
+// its window focused until the user first leaves it.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — windows.getAll and
+// windows.getLastFocused both, with another app in front and key.
+function userIsInAnotherApp(appSuppliedPriorContext) {
+  const pid = appSuppliedPriorContext?.pid;
+  return Number.isInteger(pid) && browserPid !== undefined && pid !== browserPid;
 }
 
 // Resolves to whether something was asked to take focus. `at` names the event
@@ -1116,7 +1127,8 @@ async function createLil(spec, creation) {
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
-  const fromBackground = focus && focusedWindowId === chrome.windows.WINDOW_ID_NONE;
+  const fromBackground =
+    focus && (focusedWindowId === chrome.windows.WINDOW_ID_NONE || userIsInAnotherApp(spec.appSuppliedPriorContext));
 
   focusTrace("lil-create-begin", {
     url: spec.url,
