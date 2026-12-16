@@ -61,6 +61,28 @@ struct RelayHistoryTests {
         }
     }
 
+    /// A delete succeeds only when the browser says so (issue #57): the palette
+    /// puts the row back on anything else.
+    @Test(.bug(id: 57), arguments: [nil, HistoryDeleteError.historyDeleteFailed])
+    func aRefusedDeleteIsAFailure(error: HistoryDeleteError?) throws {
+        let path = "/tmp/lil-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
+        let server = SocketServer(path: path)
+        try #require(server.bindAndListen().ok)
+        defer { server.stop() }
+        server.onLine = { line, conn in
+            guard let request = try? LilCodec.decodeLine(HistoryDeleteMessage.self, from: line),
+                  request.urls == ["https://a.example/"],
+                  let reply = try? LilCodec.encodeLine(HistoryDeletedMessage(id: request.id, error: error))
+            else { return }
+            conn.writeLine(reply)
+        }
+        server.start()
+
+        let succeeds = (try? RelayClient.deleteHistory(
+            HistoryDeleteMessage(id: "d-1", urls: ["https://a.example/"]), socketPath: path)) != nil
+        #expect(succeeds == (error == nil))
+    }
+
     /// The reply cap bounds the line itself: a line exactly at the cap is
     /// read, one byte over is rejected, never accepted.
     @Test(.bug(id: 41), arguments: [(length: 16, accepted: true), (length: 17, accepted: false)])

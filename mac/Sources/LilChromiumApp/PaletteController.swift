@@ -338,8 +338,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         let ticket = model.beginRefresh()
         Task { @concurrent [weak self] in
             // A failed or timed-out refresh keeps the snapshot the palette has.
-            guard let items = try? await RelayClient.historyWindow() else { return }
-            let index = Ranking.buildIndex(items: items)
+            guard let window = try? await RelayClient.historyWindow() else { return }
+            let index = Ranking.buildIndex(items: window.items)
             await self?.install(index, from: ticket)
         }
     }

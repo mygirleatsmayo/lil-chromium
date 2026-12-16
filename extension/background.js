@@ -656,6 +656,8 @@ async function handlePortMessage(msg) {
       }
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
+    } else if (msg.type === "history-delete") {
+      await answerHistoryDelete(msg);
     } else if (msg.type === "focus-lil") {
       const reply = frontReplies.get(msg.id);
       if (reply) reply(msg);
@@ -746,6 +748,19 @@ async function answerHistoryQuery(msg) {
     typedCount: h.typedCount || 0,
   }));
   postToHost({ type: "history-result", id: msg.id, items });
+}
+
+// The palette's Remove from History (issue #57): delete every visit to each
+// URL. One refused URL does not keep the others, but it fails the reply.
+async function answerHistoryDelete(msg) {
+  const urls = Array.isArray(msg.urls) ? msg.urls : [];
+  // `deleteUrl` throws on a malformed argument; inside an async callback that
+  // is a rejection like any other.
+  const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
+  suggestionBurst = null; // its index still holds the deleted pages
+  const failed = outcomes.some((outcome) => outcome.status === "rejected");
+  if (failed) log("history-delete failed");
+  postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
 }
 
 // ===========================================================================
