@@ -42,10 +42,6 @@ function buildHistoryIndex(items, nowMs) {
 }
 
 function historyPage({ url: href, title, lastVisitTime, visitCount, typedCount }, url, nowMs) {
-  const host = url.host.replace(/^www\./, "");
-  const scheme = url.protocol === "http:" ? "https:" : url.protocol;
-  const withoutFragment = url.href.split("#", 1)[0];
-  const path = withoutFragment.slice(withoutFragment.indexOf("/", url.protocol.length + 2));
   // `Ranking.frecency`: every visit is dated at the last one, and a typed visit
   // counts double.
   const visits = Math.max(visitCount, typedCount, 1);
@@ -53,8 +49,10 @@ function historyPage({ url: href, title, lastVisitTime, visitCount, typedCount }
   return {
     url: href,
     title,
-    host,
-    key: `${scheme}//${host}${path}`, // `URLParts.pageKey`
+    host: url.host.replace(/^www\./, ""),
+    // `URLParts.pageKey`. `URL` has already done the host's case, the default
+    // port and the empty path.
+    key: url.href.replace(/#.*/, "").replace(/^https?:\/\/(?:www\.)?/, "https://"),
     visitCount,
     lastVisitTime,
     frecency: (100 * typedCount + 50 * (visits - typedCount)) * 0.5 ** (ageDays / 30),
@@ -135,7 +133,7 @@ function withoutEscapesOrScheme(url) {
 }
 
 function withoutDiacritics(text) {
-  return text.normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 /** `toLowerCase`, but Σ is always σ, wherever in a word it is, as in Swift. */
