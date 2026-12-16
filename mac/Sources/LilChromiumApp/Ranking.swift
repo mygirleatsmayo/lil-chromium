@@ -76,13 +76,67 @@ enum Ranking {
         fileprivate let text: SearchText
         /// The origins alone, most frecent first.
         let origins: [Entry]
+        /// The same origins by last visit, then by visit count (issue #45).
+        let originsByLastVisit: [Entry]
+        let originsByVisits: [Entry]
+        /// Every URL history holds for a page, by `pageKey`, and every page of
+        /// an origin: what removing a row deletes (issue #57).
+        fileprivate let urlsByPage: [String: [String]]
+        fileprivate let pagesByOrigin: [Origin: [String]]
 
-        static let empty = HistoryIndex(entries: [])
+        static let empty = HistoryIndex(entries: [], visits: [:], urlsByPage: [:], pagesByOrigin: [:])
 
-        fileprivate init(entries: [Entry]) {
+        fileprivate init(entries: [Entry], visits: [Origin: (last: Double, count: Int)],
+                         urlsByPage: [String: [String]], pagesByOrigin: [Origin: [String]]) {
             self.entries = entries.sorted(by: Entry.isBefore)
             self.text = SearchText(self.entries)
-            self.origins = self.entries.filter(\.isOrigin)
+            let origins = self.entries.filter(\.isOrigin)
+            self.origins = origins
+            self.urlsByPage = urlsByPage
+            self.pagesByOrigin = pagesByOrigin
+
+            // `sorted` is stable, so equal origins stay most frecent first.
+            func sorted(by value: ((last: Double, count: Int)) -> Double) -> [Entry] {
+                origins.map { ($0, visits[$0.origin].map(value) ?? 0) }
+                    .sorted { $0.1 > $1.1 }
+                    .map(\.0)
+            }
+            self.originsByLastVisit = sorted { $0.last }
+            self.originsByVisits = sorted { Double($0.count) }
+        }
+
+        /// The pages `entry` stands for, as page keys: every page of an
+        /// origin, or the page itself.
+        func pages(of entry: Entry) -> [String] {
+            entry.isOrigin ? pagesByOrigin[entry.origin] ?? [] : [entry.pageKey]
+        }
+
+        /// Every URL history holds for `pages`.
+        func urls(of pages: [String]) -> [String] {
+            pages.flatMap { urlsByPage[$0] ?? [] }
+        }
+
+        /// The entry whose row opens `url`.
+        func entry(opening url: String, isOrigin: Bool) -> Entry? {
+            (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
+        }
+    }
+
+    /// What the user removed from a snapshot that still lists it (issue #57).
+    struct Removed {
+        private(set) var pages: Set<String> = []
+        /// Origins with no page left.
+        private(set) var origins: Set<Origin> = []
+
+        init() {}
+
+        init(pages: Set<String>, from removedOrigins: Set<Origin>, in index: HistoryIndex) {
+            self.pages = pages
+            origins = removedOrigins.filter { index.pagesByOrigin[$0]?.allSatisfy(pages.contains) ?? true }
+        }
+
+        func contains(_ entry: Entry) -> Bool {
+            entry.isOrigin ? origins.contains(entry.origin) : pages.contains(entry.pageKey)
         }
     }
 
@@ -108,7 +162,17 @@ enum Ranking {
 
         var pages: [String: Visited] = [:]
         var origins: [Origin: (best: Visited, title: String, frecency: Double)] = [:]
+        var visits: [Origin: (last: Double, count: Int)] = [:]
+        var urlsByPage: [String: [String]] = [:]
+        var pagesByOrigin: [Origin: [String]] = [:]
         for visit in visited {
+            if urlsByPage[visit.parts.pageKey] == nil {
+                pagesByOrigin[visit.parts.origin, default: []].append(visit.parts.pageKey)
+            }
+            urlsByPage[visit.parts.pageKey, default: []].append(visit.item.url)
+            let before = visits[visit.parts.origin] ?? (last: 0, count: 0)
+            visits[visit.parts.origin] = (last: max(before.last, visit.item.lastVisitTime),
+                                          count: before.count + visit.item.visitCount)
             // One row per page: its most visited entry (issue #51).
             if visit.item.visitCount > pages[visit.parts.pageKey]?.item.visitCount ?? -1 {
                 pages[visit.parts.pageKey] = visit
@@ -142,7 +206,8 @@ enum Ranking {
             return Entry(title: title, ownTitle: rootTitle, url: url, origin: key, isOrigin: true,
                          pageKey: rootKey, frecency: origin.frecency)
         }
-        return HistoryIndex(entries: originEntries + pageEntries)
+        return HistoryIndex(entries: originEntries + pageEntries, visits: visits,
+                            urlsByPage: urlsByPage, pagesByOrigin: pagesByOrigin)
     }
 
     // MARK: - Frecency
@@ -164,14 +229,15 @@ enum Ranking {
 
     // MARK: - Ranking
 
-    /// Up to `limit` rows for a non-empty `query`, best first.
+    /// Up to `limit` rows for a non-empty `query`, best first, without
+    /// `removed`.
     ///
     /// Firefox runs a query per pass (word starts, then anywhere). One walk
     /// does both: the entries are in frecency order, so it takes word-start
     /// matches as it meets them, stops once they fill the list, and otherwise
     /// falls back to the rest it passed.
     static func rank(query: String, index: HistoryIndex, limit: Int,
-                     wordMatch: PaletteWordMatch = .anyOrder) -> [Entry] {
+                     wordMatch: PaletteWordMatch = .anyOrder, without removed: Removed = Removed()) -> [Entry] {
         let terms = SearchText.terms(of: query, wordMatch: wordMatch)
         guard !terms.isEmpty else { return [] }
 
@@ -181,7 +247,8 @@ enum Ranking {
         /// Adds a row unless its page has one (an origin row is its root page)
         /// or its origin has three, so one chatty origin can't flood the list.
         func add(_ entry: Entry) {
-            guard perOrigin[entry.origin, default: 0] < 3, seen.insert(entry.pageKey).inserted else { return }
+            guard perOrigin[entry.origin, default: 0] < 3, !removed.contains(entry),
+                  seen.insert(entry.pageKey).inserted else { return }
             perOrigin[entry.origin, default: 0] += 1
             rows.append(entry)
         }
