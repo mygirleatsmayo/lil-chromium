@@ -57,8 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             // SF Symbol; falls back gracefully if unavailable.
-            button.image = NSImage(systemSymbolName: "sparkle",
-                                   accessibilityDescription: "lil-chromium")
+            // A channel build shows two sparkles, so both icons can be told apart.
+            button.image = NSImage(systemSymbolName: LilChannel.current.name == nil ? "sparkle" : "sparkles",
+                                   accessibilityDescription: LilChannel.current.displayName)
             button.image?.isTemplate = true
         }
 
@@ -67,9 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let newWindow = NSMenuItem(
             title: "New Lil",
             action: #selector(showPalette),
-            keyEquivalent: "n"
+            keyEquivalent: PaletteShortcut.menuKey
         )
-        newWindow.keyEquivalentModifierMask = [.command, .option]
+        newWindow.keyEquivalentModifierMask = PaletteShortcut.modifiers
         newWindow.target = self
         menu.addItem(newWindow)
 

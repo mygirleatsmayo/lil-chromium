@@ -4,9 +4,11 @@
  * Event listeners are awaited so tests observe the worker's async handlers.
  */
 
+import fs from "node:fs";
 import vm from "node:vm";
 
 const EXTENSION_ID = "oofeehjoocddelicpmnpbafmbalaakge";
+const MANIFEST = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 const WINDOW_ID_NONE = -1;
 const DEFAULT_DISPLAY = {
   id: "primary",
@@ -633,6 +635,9 @@ export function createChrome(options = {}) {
             },
           },
         };
+      },
+      getManifest() {
+        return { ...structuredClone(MANIFEST), ...options.manifest };
       },
       getURL(p) {
         const rel = String(p).replace(/^\//, "");

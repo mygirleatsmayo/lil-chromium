@@ -7,9 +7,9 @@ import Foundation
 /// browser. The app recognizes the same URL before ordinary HTTP/HTTPS routing
 /// and presents the singleton Settings window.
 public enum SettingsAction {
-    public static let urlString = "lilchromium://settings"
-    public static let bundleId = "com.lilchromium.app"
-    public static let scheme = "lilchromium"
+    public static var urlString: String { "\(scheme)://\(host)" }
+    public static var bundleId: String { LilChannel.current.bundleId }
+    public static var scheme: String { LilChannel.current.settingsScheme }
     public static let host = "settings"
 
     /// `/usr/bin/open` arguments that target Lil Chromium specifically.

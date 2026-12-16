@@ -1,10 +1,24 @@
 import AppKit
 import Carbon.HIToolbox
+import LilShared
+
+/// The shortcut that shows the palette: ⌘⌥N. A channel build adds ⌃, so it and
+/// the stable app each answer their own.
+enum PaletteShortcut {
+    static let keyCode = UInt32(kVK_ANSI_N)
+    static let menuKey = "n"
+    static let modifiers: NSEvent.ModifierFlags =
+        LilChannel.current.name == nil ? [.command, .option] : [.command, .option, .control]
+
+    static var carbonModifiers: UInt32 {
+        UInt32(cmdKey | optionKey) | (modifiers.contains(.control) ? UInt32(controlKey) : 0)
+    }
+}
 
 /// A single global hotkey via Carbon RegisterEventHotKey (no accessibility
 /// permission required). Pattern verified against soffes/HotKey (MIT).
 ///
-/// We register one hotkey (⌘⌥N) and route kEventHotKeyPressed to a stored
+/// We register one hotkey (`PaletteShortcut`) and route kEventHotKeyPressed to a stored
 /// closure. The C event handler is a free function that trampolines through the
 /// shared instance.
 final class GlobalHotKey {
@@ -25,7 +39,7 @@ final class GlobalHotKey {
 
     private init() {}
 
-    /// Register ⌘⌥N. `onPressed` is invoked on the main queue.
+    /// Register `PaletteShortcut`. `onPressed` is invoked on the main queue.
     func register(onPressed: @escaping () -> Void) {
         self.handler = onPressed
 
@@ -46,15 +60,12 @@ final class GlobalHotKey {
             )
         }
 
-        // kVK_ANSI_N == 45; modifiers cmd + option.
-        let keyCode = UInt32(kVK_ANSI_N)
-        let modifiers = UInt32(cmdKey | optionKey)
         let hkID = EventHotKeyID(signature: signature, id: hotKeyID)
 
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            keyCode,
-            modifiers,
+            PaletteShortcut.keyCode,
+            PaletteShortcut.carbonModifiers,
             hkID,
             GetEventDispatcherTarget(),
             0,

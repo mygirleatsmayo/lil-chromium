@@ -66,6 +66,11 @@ test("connects to the native host and asks for context", async () => {
   assert.equal(typeof first.id, "string");
 });
 
+test("a channel build connects to its own native host", async () => {
+  const env = await boot({ manifest: { name: "Lil Chromium Next" } });
+  assert.equal(env.nativeName(), "com.lilchromium.relay.next");
+});
+
 test("context fixture lands as host identity plus config objects, with no bundle ids", async () => {
   const wire = fixture("message-context");
   const env = await boot();

@@ -4,7 +4,7 @@
 # Chromium-family browser can launch lilchromium-host when the extension calls
 # connectNative().
 #
-# Manifest name: com.lilchromium.relay
+# Manifest name: com.lilchromium.relay (a channel build has its own; see channel.sh)
 # Default host path: /Applications/LilChromium.app/Contents/MacOS/lilchromium-host
 #
 # Usage:
@@ -20,10 +20,10 @@
 
 set -euo pipefail
 
-HOST_NAME="com.lilchromium.relay"
-EXTENSION_ID="oofeehjoocddelicpmnpbafmbalaakge"
+# shellcheck source=scripts/channel.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/channel.sh"
 
-APP_PATH="${1:-/Applications/LilChromium.app}"
+APP_PATH="${1:-${APP_PATH}}"
 HOST_BIN="${APP_PATH}/Contents/MacOS/lilchromium-host"
 
 if [[ ! -e "${HOST_BIN}" ]]; then

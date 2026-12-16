@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LilShared
 
 /// Async favicon loader with a two-tier cache (in-memory NSCache + on-disk PNG).
 ///
@@ -29,14 +30,13 @@ final class FaviconCache {
     typealias Fetch = (URL, @escaping @Sendable (Data?, URLResponse?) -> Void) -> Void
 
     static let shared: FaviconCache = {
-        let home = FileManager.default.homeDirectoryForCurrentUser
         // URLSession with default config (respects system proxy/TLS).
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 8
         config.requestCachePolicy = .returnCacheDataElseLoad
         let session = URLSession(configuration: config)
         return FaviconCache(
-            diskDir: home.appendingPathComponent(".lilchromium/favicons", isDirectory: true),
+            diskDir: LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true),
             fetch: { url, done in
                 session.dataTask(with: url) { data, response, _ in done(data, response) }.resume()
             }

@@ -431,7 +431,7 @@ final class PaletteModel {
         PaletteRow(
             kind: .settings,
             title: "Settings",
-            subtitle: "Lil Chromium",
+            subtitle: LilChannel.current.displayName,
             actionURL: SettingsAction.urlString,
             host: nil,
             origin: nil

@@ -23,7 +23,10 @@ importScripts("focus-trace.js");
 // Ranks the hoverbar's address suggestions.
 importScripts("ranking.js");
 
-const NATIVE_HOST = "com.lilchromium.relay";
+// A channel build (scripts/channel.sh) runs beside the stable one, with its own host.
+const CHANNEL = /^Lil Chromium (\w+)$/.exec(chrome.runtime.getManifest().name);
+const NATIVE_HOST = "com.lilchromium.relay" + (CHANNEL ? "." + CHANNEL[1].toLowerCase() : "");
+
 // Registry entry shape (v3):
 //   { url, bounds:{left,top,width,height},
 //     expiry: "never"|"quit"|<hoursNumber>, lastInteraction: ts,

@@ -215,7 +215,7 @@ struct SettingsRoot: View {
     /// Bundled `CFBundleShortVersionString` from Info.plist (`make app`).
     private var versionLine: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return version.isEmpty ? "Lil Chromium" : "Lil Chromium \(version)"
+        return [LilChannel.current.displayName, version].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     // MARK: General

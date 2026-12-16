@@ -1,4 +1,5 @@
 import AppKit
+import LilShared
 
 /// The application's one conventional menu bar.
 ///
@@ -18,7 +19,7 @@ import AppKit
 enum MainMenu {
 
     /// The product name as the domain glossary spells it.
-    private static let appName = "Lil Chromium"
+    private static let appName = LilChannel.current.displayName
 
     /// Build the menu bar. `target` receives the application-level actions;
     /// every editing command is nil-targeted so it resolves against whatever
