@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // How long one keystroke takes to rank 20,000 history items, in the palette
-// (Swift, release build). Run: `node scripts/ranking-timing.mjs`.
+// (Swift, release build) and in the hoverbar (Node, which has Chromium's
+// JavaScript engine). Run: `node scripts/ranking-timing.mjs`.
 //
 // The items and queries are generated from a fixed seed, so two runs, or two
 // versions of the ranking, time the same work.
@@ -9,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -70,6 +72,25 @@ function timeSwift(work) {
   }
 }
 
+/** The service worker's own code, on the same work. */
+function timeNode({ items, queries, nowMs }) {
+  const file = path.join(ROOT, "extension", "ranking.js");
+  vm.runInThisContext(fs.readFileSync(file, "utf8"), { filename: file });
+  let index;
+  const buildMs = medianMs(5, () => (index = buildHistoryIndex(items, nowMs)));
+  const time = (query) => medianMs(21, () => rankHistory(index, query, { rows: 7, perHost: 3 }));
+  return { buildMs, queryMs: Object.fromEntries(queries.map((query) => [query, time(query)])) };
+}
+
+function medianMs(runs, body) {
+  const times = Array.from({ length: runs }, () => {
+    const start = performance.now();
+    body();
+    return performance.now() - start;
+  });
+  return times.sort((a, b) => a - b)[Math.floor(runs / 2)];
+}
+
 function report(name, { buildMs, queryMs }) {
   console.log(`\n${name}: index ${buildMs.toFixed(0)} ms, once per history load. Per keystroke, median ms:`);
   for (const [kind, queries] of Object.entries(QUERIES)) {
@@ -83,3 +104,4 @@ function report(name, { buildMs, queryMs }) {
 const work = { items: generateItems(), queries: Object.values(QUERIES).flat(), nowMs: NOW_MS };
 console.log(`${ITEMS} generated history items`);
 report("Palette (Swift, release)", timeSwift(work));
+report("Hoverbar (Node)", timeNode(work));

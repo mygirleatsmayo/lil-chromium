@@ -18,6 +18,8 @@
 // LILFOCUS diagnostic seam (issue #30). Inert until armed over the relay; see
 // focus-trace.js. Loaded first so its helpers exist for the call sites below.
 importScripts("focus-trace.js");
+// Ranks the hoverbar's address suggestions.
+importScripts("ranking.js");
 
 const NATIVE_HOST = "com.lilchromium.relay";
 // Registry entry shape (v3):
@@ -1985,6 +1987,7 @@ async function ensureSweepAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm || alarm.name !== SWEEP_ALARM) return;
+  dropIdleSuggestionBurst();
   runSweep();
 });
 
@@ -2221,127 +2224,45 @@ async function openLinkInIncognitoLil(tab, url) {
 // ===========================================================================
 // OMNIBOX HISTORY SUGGESTIONS (v3).
 //
-// The hover bar's address field asks for ranked history matches. We fetch a
-// broad history.search then rank origin-first, port of the v0.2 palette ranking:
-//   host-prefix match (tier 1000) > title word-boundary (300) > contains (150)
-//   > dense fuzzy (low), multiplied by log-frecency; dedupe by host+path,
-//   aggregate origins, ≤3 rows per host, max 7 rows.
+// The hover bar's address field asks for ranked history matches: every page in
+// the history window, ranked by ranking.js as the palette ranks (issue #61).
 // ===========================================================================
 
-function normalizeHost(host) {
-  return (host || "").replace(/^www\./, "").toLowerCase();
-}
+// Reading and indexing the whole window costs far more than ranking it, so the
+// keystrokes of one burst share an index. The next burst reads history afresh.
+const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
+let suggestionBurst = null; // { windowDays, lastUsed, index: Promise<index | null> }
 
-// Dense subsequence fuzzy: every char of needle appears in order in haystack;
-// score rewards contiguity + earliness. Returns 0 if no match.
-function fuzzyScore(needle, haystack) {
-  if (!needle) return 0;
-  const n = needle.toLowerCase();
-  const h = haystack.toLowerCase();
-  let hi = 0;
-  let score = 0;
-  let streak = 0;
-  let firstIdx = -1;
-  for (let i = 0; i < n.length; i++) {
-    const c = n[i];
-    let found = -1;
-    for (let j = hi; j < h.length; j++) {
-      if (h[j] === c) {
-        found = j;
-        break;
-      }
-    }
-    if (found < 0) return 0; // not a subsequence
-    if (firstIdx < 0) firstIdx = found;
-    if (found === hi) {
-      streak += 1;
-      score += 2 + streak; // contiguous run bonus
-    } else {
-      streak = 0;
-      score += 1;
-    }
-    hi = found + 1;
-  }
-  // Earliness bonus.
-  score += Math.max(0, 6 - firstIdx);
-  return score;
-}
-
-function logFrecency(item) {
-  const visits = (item.visitCount || 0) + (item.typedCount || 0) * 2;
-  const recencyDays = item.lastVisitTime ? (Date.now() - item.lastVisitTime) / (24 * 3600 * 1000) : 90;
-  const recencyBoost = Math.max(0.4, 1.6 - recencyDays / 60); // ~1.6 fresh → 0.4 old
-  return Math.log2(2 + visits) * recencyBoost;
-}
-
-function wordBoundaryMatch(text, q) {
-  if (!text || !q) return false;
-  const re = new RegExp("(^|\\b)" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  return re.test(text);
-}
-
-async function omniboxSuggest(rawQuery) {
-  const q = (rawQuery || "").trim().toLowerCase();
-  if (!q) return [];
-
-  const results = await safe(
-    chrome.history.search({ text: q, maxResults: 200, startTime: await historyStartTime() }),
+async function loadHistoryIndex() {
+  const items = await safe(
+    chrome.history.search({ text: "", maxResults: 0, startTime: await historyStartTime() }),
     "omnibox history.search"
   );
-  const items = results || [];
+  return items && buildHistoryIndex(items, Date.now());
+}
 
-  const scored = [];
-  for (const it of items) {
-    let host = "";
-    let path = "";
-    try {
-      const u = new URL(it.url);
-      host = normalizeHost(u.host);
-      path = u.pathname + u.search;
-    } catch (_) {
-      continue;
-    }
-    const title = it.title || "";
-
-    let base = 0;
-    if (host.startsWith(q) || normalizeHost(it.url).includes("//" + q)) {
-      base = Math.max(base, 1000);
-    }
-    if (wordBoundaryMatch(title, q) || wordBoundaryMatch(host, q)) base = Math.max(base, 300);
-    if (title.toLowerCase().includes(q) || it.url.toLowerCase().includes(q)) base = Math.max(base, 150);
-    const fz = fuzzyScore(q, host + " " + title + " " + path);
-    if (fz > 0) base = Math.max(base, fz);
-    if (base === 0) continue;
-
-    const score = base * logFrecency(it);
-    scored.push({ url: it.url, title, host, path, score });
+async function omniboxSuggest(query) {
+  if (typeof query !== "string" || !query) return [];
+  const { windowDays } = (await getContext()).history;
+  dropIdleSuggestionBurst();
+  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  const burst = suggestionBurst;
+  burst.lastUsed = Date.now();
+  const index = await burst.index;
+  if (!index) {
+    if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
+    return [];
   }
+  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({
+    url,
+    title: title || host,
+    host,
+  }));
+}
 
-  // Dedupe by host+path (keep highest score).
-  const byKey = new Map();
-  for (const s of scored) {
-    const key = s.host + s.path;
-    const prev = byKey.get(key);
-    if (!prev || s.score > prev.score) byKey.set(key, s);
-  }
-  let deduped = Array.from(byKey.values());
-  deduped.sort((a, b) => b.score - a.score);
-
-  // ≤3 rows per host, max 7 rows.
-  const perHost = new Map();
-  const out = [];
-  for (const s of deduped) {
-    const c = perHost.get(s.host) || 0;
-    if (c >= 3) continue;
-    perHost.set(s.host, c + 1);
-    out.push({
-      url: s.url,
-      title: s.title || s.host,
-      host: s.host,
-    });
-    if (out.length >= 7) break;
-  }
-  return out;
+// The sweep calls this too, so an idle worker doesn't hold the history.
+function dropIdleSuggestionBurst() {
+  if (suggestionBurst && Date.now() - suggestionBurst.lastUsed > SUGGESTION_BURST_MS) suggestionBurst = null;
 }
 
 // ===========================================================================

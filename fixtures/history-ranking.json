@@ -67,13 +67,15 @@
       "name": "case and diacritics make no difference",
       "history": [
         {"url": "https://a.example/1", "title": "Crème brûlée à la Zoë", "visits": 5, "typed": 0, "daysAgo": 1},
-        {"url": "https://b.example/2", "title": "Creme Brulee", "visits": 3, "typed": 0, "daysAgo": 1}
+        {"url": "https://b.example/2", "title": "Creme Brulee", "visits": 3, "typed": 0, "daysAgo": 1},
+        {"url": "https://c.example/3", "title": "Οδοσήμανση", "visits": 5, "typed": 0, "daysAgo": 1}
       ],
       "queries": [
         {"query": "creme brulee", "pages": ["https://a.example/1", "https://b.example/2"]},
         {"query": "BRÛLÉE", "pages": ["https://a.example/1", "https://b.example/2"]},
         {"query": "zoe", "pages": ["https://a.example/1"]},
-        {"query": "\u0301", "pages": []}
+        {"query": "\u0301", "pages": []},
+        {"query": "ΟΔΟΣ", "pages": ["https://c.example/3"]}
       ]
     },
     {
