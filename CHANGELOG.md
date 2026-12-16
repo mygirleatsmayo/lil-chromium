@@ -6,13 +6,13 @@
 
 ### Focus
 - **Only the lil comes forward.** Open a link from any app: your other browser windows stay where they are, on every display.
-- **Close a lil, and you are back where you were.** ⌘W, **Close Lil**, and the red close button all return you to the app or window you came from. No browser window jumps in between.
+- **Close a lil, and you're back where you were.** ⌘W, **Close Lil**, and the red close button all return you to the app or window you came from. No browser window jumps in between.
 - **A lil always takes keyboard focus**, even on another display or when you open several in a row.
 - Closing Settings or Welcome returns focus to the app you were in.
 - A full-screen or zoomed lil no longer sets the size of the next one.
 
 ### Palette (⌘⌥N)
-- **Ranking by Firefox's Places model**: how often and how lately you visit decides the order. The hoverbar uses the same model.
+- **Firefox Places ranking**: how often and how recently you visit sets the order, in both the palette and the hoverbar.
 - **One row per page.** Pages that differ in query string or port get separate rows.
 - **⌘K** lists actions for the selected row. **⌘O** opens it in your primary browser, **⌘C** copies its URL, and **⌃X** removes it from history (**⌘Z** undoes a removal for 7 seconds).
 - A footer shows the active keys for the selected row.
@@ -21,23 +21,23 @@
 
 ### Hoverbar
 - **Hold ← for back history.** Drag to an entry and release, or right-click **←**.
-- **Bookmark star**: one click saves with Undo; clicking a saved star lets you edit the name, change folders, or remove it.
+- **Bookmark star**: one click saves with Undo; click a saved star to rename it, move folders, or remove it.
 - The hoverbar follows a tab moved into or out of a lil without reloading.
 - Pages outside lils load far less script: 14 KB instead of 48 KB.
 
 ### App
 - **New icons** for the app, the extension, and the menu bar, drawn from the napping lil.
-- **Welcome window** on first run, showing each setup step and its live status.
-- **Settings reorganized into five panes** (General, Palette, Lils, Lil Nap, About). The menu-bar menu shows whether your browser is connected and offers a one-click fix when it isn't.
+- **Welcome window** on first run walks through each setup step and shows its live status.
+- **Five Settings panes** (General, Palette, Lils, Lil Nap, and About). The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
 - **The Fallback browser setting is gone.** When no browser relay is available, links open as normal tabs in your primary browser.
-- Opening a local file while the browser blocks file access for the extension shows a page with an **Allow Access** button.
+- Local files blocked by the browser's extension settings now open a page with an **Allow Access** button.
 
 ### Extension permissions
-- New: `bookmarks` for the bookmark star, `favicon` for site icons in menus, and `scripting` for injecting the hoverbar and close shortcut only inside lils.
+- New: `bookmarks` for the bookmark star, `favicon` for site icons in menus, and `scripting` to load the hoverbar and close shortcut only inside lils.
 
 ### Known limits
-- **Full screen**: if you open a lil from a full-screen window of an app that also has a window on the desktop, closing the lil leaves you on the desktop. Also, Chromium opens a new lil in full screen while the browser's front window is full screen.
-- **Two displays, keyboard only**: when you open lils back-to-back on a display other than your browser's without clicking anywhere, the new lil flashes briefly on the browser's display before moving into place.
+- **Full screen**: open a lil from a full-screen window of an app that also has a desktop window, and closing the lil drops you on the desktop. While your browser's front window is full screen, Chromium opens new lils in full screen too.
+- **Two displays, keyboard only**: open lils back-to-back on a display other than your browser's without clicking, and the new lil flashes on the browser's display before landing in place.
 
 ---
 

@@ -37,7 +37,7 @@ flowchart TB
 - Lils are real browser tabs: video, audio, Slack, and dev tools all work.
 - Lils parked for days **survive browser restarts**, and they reopen at the same size and position.
 
-Lil Chromium catches links that other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly—such as PopClip—stay in that browser because Lil Chromium never receives an event. PopClip does not currently recognize Chrome Beta as a browser, so its actions there fall back to the system default browser instead.
+Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly—like PopClip—stay in that browser because Lil Chromium never sees the event. PopClip doesn't currently recognize Chrome Beta, so its actions there fall back to the system default browser.
 
 ## Install (~3 minutes)
 
@@ -62,7 +62,7 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Action | How |
 |---|---|
 | Open link from any app | Click it; a lil opens at your cursor |
-| Summon palette | **⌘⌥N** (configurable) to search history ranked by how often and how lately you visit (type-ahead completes origins), open a URL, or search with your chosen engine; ↵ opens a lil, **⌘K** lists row actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove from history) |
+| Summon palette | **⌘⌥N** (configurable) to search history ranked by how often and how recently you visit (type-ahead completes origins), open a URL, or search with your chosen engine; ↵ opens a lil, **⌘K** lists row actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove from history) |
 | Hoverbar in a lil | Move the cursor to the top edge and the bar unfolds; **⌘L** focuses the address field. Edit the URL, ↵ navigates. Typing offers history suggestions |
 | Promote to your browser | **Open in {Browser}** button or **⌘O**; moves the live tab, no reload |
 | Promote into a tab group / other browser | **▾** caret next to the button |
@@ -72,14 +72,14 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Let a lil nap to free its memory | ▾ menu or right-click → **Let This Lil Nap**; you get a screenshot and the napping mascot, and a click wakes it. Auto-nap is configurable in Settings → **Lil Nap** |
 | Keep or expire a lil | ▾ menu → **Keep**: forever, 6h, 12h, 24h, or until quit (default in Settings) |
 | Bookmark, reload, or copy the URL | Buttons in the hoverbar |
-| Close a lil | **⌘W**; gone, no trace, and focus returns to where you came from |
+| Close a lil | **⌘W**; gone, no trace, and you're back where you came from |
 | Go back | Two-finger swipe, **⌘[**, or **←** in the hoverbar (hold or right-click **←** for back history) |
 
 The palette closes only on **Esc**, your palette shortcut (**⌘⌥N**), **X**, opening a result, or opening Settings, so you can hop to Raycast or your clipboard manager and find it still open.
 
 ## Settings
 
-Menu bar → **Settings…** (or the gear in the palette, or **Settings…** in a lil's ▾ menu), organized into five panes:
+Menu bar → **Settings…** (or the palette gear, or a lil's ▾ menu), across five panes:
 
 - **General**: primary browser (button label, promote target, palette history source, and live connection status), search engine (Startpage, Google, DuckDuckGo, Bing, Kagi, or a custom template), default browser, and open at login.
 - **Palette**: shortcut recorder, position (centered near top / top right), rows shown (4–12), what shows before you type, Search row placement, word matching, and history window.
