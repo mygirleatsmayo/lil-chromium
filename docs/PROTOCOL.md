@@ -185,6 +185,10 @@ One contract for typed text in the palette and the hoverbar address field: does 
 - Out of scope: IPv6 literals; schemes without `//` other than `about:` (`mailto:`, `javascript:`, `data:`, `view-source:`) fall through to rules 6–9; file paths are not checked for existence.
 - Shared fixture: `fixtures/url-intent.json`. Both suites run `cases` and `search.cases`; `home.cases` open under `home.directory` in the app suite and search in the extension suite.
 
+## History rows (issue #51)
+
+**Same page.** Two history entries are one page, so one row, by Chrome's rule (`AutocompleteMatch::GURLToStrippedGURL`). These make no difference: `http` or `https`; one leading `www.` or none; the scheme's default port written out or not; the host's letter case; an empty path or `/`; the `#…` fragment. These do: the query string, the path's letter case, the path's trailing `/`, any other port. The most visited entry is the row and the URL it opens. The palette uses the same rule to drop the row that repeats an inline completion.
+
 ## Extension behavior contract (v2 changes)
 
 - **Naming**: user-facing copy says "lil"/"lils" (e.g. "Open in a new lil").

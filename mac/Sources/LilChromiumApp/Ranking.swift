@@ -9,9 +9,8 @@ import LilShared
 ///      an ORIGIN INDEX: history is aggregated per host, and a host whose name
 ///      (sans "www.") prefixes the query becomes the top hit, beating any
 ///      page-level match.
-///   2. Near-duplicate junk (…/posts?q=sys, …?q=syst, …?q=syste as three rows).
-///      Fixed by collapsing pages on (host + path) — query strings that differ
-///      only by trailing text merge into one row — and capping results per host.
+///   2. One page as several rows (`http`/`https`, with/without `www.`). Fixed by
+///      Chrome's same-page rule (`URLParts.pageKey`), and capping rows per host.
 ///   3. "Feels inaccurate" scattered fuzzy matches. Fixed by strict match TIERS:
 ///      exact host-prefix ≫ host-contains ≫ title word-boundary prefix ≫
 ///      contains ≫ dense fuzzy subsequence. Scattered subsequences score low and
@@ -70,10 +69,18 @@ enum Ranking {
         let item: HistoryItem
         let origin: Origin
         let registrableDomain: String  // public suffix + one label of the origin's host
-        let path: String        // lowercased path (no query/fragment)
         let lowerTitle: String
         let lowerURL: String
         let frecency: Double     // frecency × recencyDecay, precomputed
+
+        /// Which of two entries for one page is its row: the more visited. Ties
+        /// go to frecency, then the URL, so history order never decides.
+        /// Lowercased URLs can tie, so the raw URL settles it.
+        func beats(_ other: IndexedPage) -> Bool {
+            if item.visitCount != other.item.visitCount { return item.visitCount > other.item.visitCount }
+            if frecency != other.frecency { return frecency > other.frecency }
+            return (lowerURL, item.url) < (other.lowerURL, other.item.url)
+        }
     }
 
     /// One origin's history, aggregated: its pages' signal summed.
@@ -90,7 +97,7 @@ enum Ranking {
 
     /// Precomputed snapshot the model rebuilds only when history changes.
     struct HistoryIndex {
-        let pages: [IndexedPage]          // deduped by (origin + path), best kept
+        let pages: [IndexedPage]          // one per page, its most visited entry
         let origins: [IndexedOrigin]      // one per origin
         let nowMs: Double
 
@@ -166,19 +173,12 @@ enum Ranking {
         }
     }
 
-    /// A page's dedupe key: pages on one origin with one path are one row.
-    private struct PageKey: Hashable {
-        let origin: Origin
-        let path: String
-    }
-
     /// Build the per-snapshot index: parse hosts/paths once, dedupe pages, and
     /// aggregate origins. Called once when the history snapshot changes, NOT per
     /// keystroke.
     static func buildIndex(items: [HistoryItem], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> HistoryIndex {
-        // 1. Dedupe pages by (origin + path): keep the single highest-frecency page
-        //    so "…/posts?q=sys" / "?q=syst" / "?q=syste" collapse to one row.
-        var bestByKey: [PageKey: IndexedPage] = [:]
+        // 1. Keep one entry per page: the most visited (issue #51).
+        var bestByKey: [String: IndexedPage] = [:]
         // 2. Aggregate origins at the same time.
         var originAcc: [Origin: OriginAccumulator] = [:]
 
@@ -192,24 +192,12 @@ enum Ranking {
                 item: item,
                 origin: origin,
                 registrableDomain: registrableDomain(origin.host),
-                path: path,
                 lowerTitle: item.title.lowercased(),
                 lowerURL: item.url.lowercased(),
                 frecency: fr
             )
 
-            let key = PageKey(origin: origin, path: path)
-            if let existing = bestByKey[key] {
-                // Ties break on the URL so the surviving page never depends on
-                // the order the browser reported history in.
-                // Lowercased URLs can tie (`/A` vs `/a`), so the raw URL settles it.
-                let wins = page.frecency > existing.frecency
-                    || (page.frecency == existing.frecency
-                        && (page.lowerURL, page.item.url) < (existing.lowerURL, existing.item.url))
-                if wins { bestByKey[key] = page }
-            } else {
-                bestByKey[key] = page
-            }
+            if bestByKey[parts.pageKey].map(page.beats) ?? true { bestByKey[parts.pageKey] = page }
 
             // Origin aggregation. The origin row opens the most frecent page
             // with its path removed, so its scheme, host and port come from
@@ -499,8 +487,7 @@ enum Ranking {
         var out: [RankedResult] = []
         out.reserveCapacity(results.count)
         for r in results {
-            let key = normalizeURLKey(r.url)
-            if seen.insert(key).inserted { out.append(r) }
+            if seen.insert(pageKey(r.url)).inserted { out.append(r) }
         }
         return out
     }
@@ -526,7 +513,16 @@ enum Ranking {
     struct URLParts {
         let scheme: String   // lowercased
         let origin: Origin
-        let path: String     // lowercased, no query/fragment or trailing "/"
+        let path: String     // percent-decoded, no query/fragment
+
+        /// Equal for two URLs that are one page (issue #51), by Chrome's rule:
+        /// `http` and `https`, one leading `www.` or none, the host's letter
+        /// case, an explicit default port, an empty path and `/`, and the
+        /// fragment make no difference; the query, the path's letter case, its
+        /// trailing `/` and any other port do
+        /// (`AutocompleteMatch::GURLToStrippedGURL`, `autocomplete_match.cc`;
+        /// case, default port and empty path are `GURL`'s own canonicalization).
+        let pageKey: String
 
         /// What an origin row opens when this page is its origin's most frecent:
         /// the page with its path, query and fragment removed. Its host keeps
@@ -540,11 +536,12 @@ enum Ranking {
             let fullHost = rawHost.lowercased()
             let host = fullHost.hasPrefix("www.") ? String(fullHost.dropFirst(4)) : fullHost
             let port = significantPort(comps)
-            var path = comps.path.lowercased()
-            if path.count > 1 && path.hasSuffix("/") { path = String(path.dropLast()) }
+            let path = comps.percentEncodedPath
             self.scheme = scheme
             self.origin = Origin(host: host, port: port)
-            self.path = path
+            self.path = comps.path
+            self.pageKey = (scheme == "http" ? "https" : scheme) + "://" + origin.text
+                + (path.isEmpty ? "/" : path) + (comps.percentEncodedQuery.map { "?\($0)" } ?? "")
             // verified: `URLComponents.host` keeps an IPv6 literal's brackets
             // (`http://[::1]:3000/` → `[::1]`), so this stays a parseable URL.
             self.originURL = "\(scheme)://\(fullHost)" + (port.map { ":\($0)" } ?? "")
@@ -593,19 +590,15 @@ enum Ranking {
         return labels.suffix(isCountrySuffix ? 3 : 2).joined(separator: ".")
     }
 
-    /// Collapse trivial URL differences for dedupe (scheme, www, trailing
-    /// slash). The origin keeps a port, so pages on two ports never merge.
-    static func normalizeURLKey(_ urlString: String) -> String {
-        guard let parts = URLParts(urlString) else { return urlString.lowercased() }
-        return parts.origin.text + (parts.path.isEmpty ? "/" : parts.path)
+    /// `URLParts.pageKey`; a URL that doesn't parse is its own page.
+    private static func pageKey(_ url: String) -> String {
+        URLParts(url)?.pageKey ?? url
     }
 
-    /// Whether two URLs open the same page: `normalizeURLKey` equivalence
-    /// (case, scheme, `www.`, trailing slash) with the query kept, since it
-    /// names a different page.
-    static func isSameDestination(_ a: String, _ b: String) -> Bool {
-        normalizeURLKey(a) == normalizeURLKey(b)
-            && URLComponents(string: a)?.query == URLComponents(string: b)?.query
+    /// Whether two URLs are one page (issue #51), the rule the index keeps one
+    /// entry per page by.
+    static func isSamePage(_ a: String, _ b: String) -> Bool {
+        pageKey(a) == pageKey(b)
     }
 
     /// The port that names a different origin: nil for none, or for the

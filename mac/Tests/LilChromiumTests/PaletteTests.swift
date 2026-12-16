@@ -77,17 +77,6 @@ struct PaletteRowsTests {
         #expect(rows.first?.actionURL == "https://example.com")
     }
 
-    /// The same page revisited with drifting query strings is one destination,
-    /// not three near-identical rows.
-    @Test func nearDuplicatePagesShowOnce() throws {
-        let rows = try makeModel().rows(for: "posts")
-
-        let pages = rows.filter { $0.kind == .history }
-        #expect(pages.count == 1, "?q=sys / ?q=syst / ?q=syste are one page")
-        let page = try #require(pages.first)
-        #expect(page.actionURL.contains("example.com/posts"))
-    }
-
     /// An empty palette lists frequent sites and offers no search row.
     @Test func emptyQueryListsFrequentSitesWithoutASearchRow() throws {
         let rows = try makeModel().rows(for: "")
@@ -538,22 +527,6 @@ struct PaletteAnyOrderTests: PaletteHistoryFixture {
         #expect(forward == ["https://example.com/a", "https://example.com/b", "https://example.com/c"])
     }
 
-    /// `/A` and `/a` collapse to one page; with equal signal, the survivor
-    /// is the same whichever the browser reported first.
-    @Test("Case-only duplicates collapse independently of history order", .bug(id: 42))
-    func caseOnlyDuplicatesCollapseDeterministically() {
-        let history = [
-            visit("https://example.com/Gizmo", title: "Gizmo fix"),
-            visit("https://example.com/gizmo", title: "Gizmo fix"),
-        ]
-
-        let forward = historyURLs(model(history).rows(for: "fix gizmo"))
-        let reversed = historyURLs(model(history.reversed()).rows(for: "fix gizmo"))
-
-        #expect(forward == ["https://example.com/Gizmo"])
-        #expect(reversed == forward)
-    }
-
     /// Both terms hit github.com's registrable label and title, yet the whole
     /// query is not a literal domain match, so Search still leads.
     @Test("A multi-term query never puts history above Search", .bug(id: 42))
@@ -581,6 +554,75 @@ struct PaletteAnyOrderTests: PaletteHistoryFixture {
     }
 }
 
+/// Which history entries are one page, so one row (issue #51): Chrome's rule.
+struct PaletteSamePageTests: PaletteHistoryFixture {
+
+    static let onePage = [
+        ("http://example.com/a", "https://example.com/a"),
+        ("https://www.example.com/a", "https://example.com/a"),
+        ("https://example.com:443/a", "https://example.com/a"),
+        ("http://example.com:80/a", "https://example.com/a"),
+        ("https://EXAMPLE.com/a", "https://example.com/a"),
+        ("https://example.com", "https://example.com/"),
+        ("https://example.com/a#top", "https://example.com/a"),
+    ]
+
+    static let twoPages = [
+        ("https://example.com/watch?v=a", "https://example.com/watch?v=b"),
+        ("https://example.com/a?b=1", "https://example.com/a"),
+        ("https://example.com/A", "https://example.com/a"),
+        ("https://example.com/a/", "https://example.com/a"),
+        ("https://example.com:8080/a", "https://example.com:9090/a"),
+        // One host and port is one origin, but only http's 80 and https's 443
+        // are default ports.
+        ("https://example.com:80/a", "http://example.com/a"),
+    ]
+
+    /// Which of `urls` have a row, when all are in history with one title.
+    private func rows(showing urls: [String]) -> [String] {
+        model(urls.map { visit($0, title: "Gizmo") }).rows(for: "gizmo").map(\.actionURL).filter(urls.contains)
+    }
+
+    @Test(.bug(id: 51), arguments: onePage)
+    func oneRowPerPage(_ a: String, _ b: String) {
+        #expect(rows(showing: [a, b]).count == 1)
+        #expect(rows(showing: [a, b]) == rows(showing: [b, a]), "history order never picks the row")
+        #expect(Ranking.isSamePage(a, b))
+    }
+
+    @Test(.bug(id: 51), arguments: twoPages)
+    func differentPagesKeepTheirRows(_ a: String, _ b: String) {
+        #expect(Set(rows(showing: [a, b])) == [a, b])
+        #expect(Ranking.isSamePage(a, b) == false)
+    }
+
+    /// The most visited entry is the page's row, even when another was visited
+    /// more recently; recency only breaks a tie.
+    @Test(.bug(id: 51), arguments: [
+        (visits: 9, daysAgo: 40.0, shows: "https://www.example.com/a"),
+        (visits: 3, daysAgo: 40.0, shows: "https://example.com/a"),
+        (visits: 3, daysAgo: 0.0, shows: "https://www.example.com/a"),
+    ])
+    func theMostVisitedEntryIsTheRow(visits: Int, daysAgo: Double, shows: String) {
+        let rows = model(
+            visit("https://example.com/a", title: "Gizmo", visits: 3),
+            visit("https://www.example.com/a", title: "Gizmo", visits: visits, daysAgo: daysAgo)
+        ).rows(for: "gizmo")
+
+        #expect(rows.map(\.actionURL).filter { $0.hasSuffix("/a") } == [shows])
+    }
+
+    @Test(.bug(id: 51), arguments: ["Sourdough", "Kayak", "Telescope"])
+    func everyVideoIsFoundByItsTitle(_ title: String) {
+        let palette = model(
+            visit("https://www.youtube.com/watch?v=a1", title: "Sourdough - YouTube"),
+            visit("https://www.youtube.com/watch?v=b2", title: "Kayak - YouTube"),
+            visit("https://www.youtube.com/watch?v=c3", title: "Telescope - YouTube")
+        )
+
+        #expect(palette.rows(for: title).map(\.title).contains("\(title) - YouTube"))
+    }
+}
 
 /// The palette settings (issue #43): `maxResults` is the whole row budget,
 /// and `wordMatch` picks any-order (#42) or whole-phrase matching.
@@ -1240,21 +1282,19 @@ struct PaletteCompletionTests {
         #expect(field.pressReturn()?.url == "https://github.com/acme/app/pulls")
     }
 
-    /// Only the dedupe key's trivial differences make two URLs one page; a
-    /// different port or query is a different destination. An explicit
-    /// default port for its own scheme is no port at all.
-    @Test(.bug(id: 38), arguments: [
-        ("https://example.com", "https://www.Example.com/", true),
-        ("https://example.com", "http://example.com", true),
-        ("https://example.com", "https://example.com:8443/", false),
-        ("https://example.com", "https://example.com/?tab=1", false),
-        ("https://example.com", "https://example.com:443/", true),
-        ("http://example.com", "http://example.com:80/", true),
-        ("http://example.com:80/", "https://example.com:443/", true),
-        ("https://example.com", "http://example.com:443/", false),
-    ])
-    func sameDestinationIgnoresOnlyTrivialDifferences(_ a: String, _ b: String, _ same: Bool) {
-        #expect(Ranking.isSameDestination(a, b) == same)
+    /// The row under a completion that opens the same page goes; one that
+    /// names another page on that origin stays.
+    @Test(.bug(id: 38), .bug(id: 51)) func onlyTheSamePageIsRemovedBelowTheCompletion() {
+        let palette = palette([
+            Self.visit("http://www.github.com:80/#readme", "GitHub"),
+            Self.visit("https://github.com/?tab=1", "GitHub tab", visits: 8),
+        ])
+
+        #expect(field(typing: "git", in: palette).rows.map(\.actionURL) == [
+            "http://www.github.com",
+            "https://www.startpage.com/sp/search?query=git",
+            "https://github.com/?tab=1",
+        ])
     }
 
     /// Backspace or Delete on the selected remainder leaves the typed text as

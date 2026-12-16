@@ -340,12 +340,12 @@ final class PaletteModel {
 
     /// Rows for the field state, given `typedRows` ranked for `input.typed`.
     /// A displayed completion leads; below it sit the typed text's own rows,
-    /// minus the history row for the same destination. Open and Search rows
+    /// minus the history row for the same page. Open and Search rows
     /// always stay.
     func rows(for input: PaletteInput, typedRows: [PaletteRow]) -> [PaletteRow] {
         guard let top = input.completion else { return typedRows }
         let rest = typedRows.filter {
-            $0.kind != .history || !Ranking.isSameDestination($0.actionURL, top.actionURL)
+            $0.kind != .history || !Ranking.isSamePage($0.actionURL, top.actionURL)
         }
         return Array(([top] + rest).prefix(maxRows))
     }
