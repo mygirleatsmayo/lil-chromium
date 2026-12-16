@@ -1,48 +1,40 @@
 {
-  "version": 2,
   "skills": {
-    "SVG Logo Designer": {
-      "source": "rknall/claude-skills",
-      "ref": "main",
-      "sourceType": "github",
-      "skillPath": "svg-logo-designer/SKILL.md",
-      "computedHash": "e418b0b698948259a10a537a46e81b61ae385dd508889c267c2b3b7acd6680cc",
-      "commit": "ca7fbd0e07f824b119030f323da3409bc779f9bc"
-    },
     "chrome-extension": {
-      "source": "samber/cc-skills",
-      "sourceType": "github",
-      "skillPath": "skills/chrome-extension/SKILL.md",
+      "commit": "50a33836b20f690c668af557bd9ef9d07a8c7ef2",
       "computedHash": "106b2e01601e35f723241512635ce5c7af009e64ad37f1903d929d215700e955",
-      "commit": "50a33836b20f690c668af557bd9ef9d07a8c7ef2"
+      "skillPath": "skills/chrome-extension/SKILL.md",
+      "source": "samber/cc-skills",
+      "sourceType": "github"
     },
     "logo-designer": {
-      "source": "neonwatty/logo-designer-skill",
-      "sourceType": "github",
+      "commit": "589b4120815b15e3a0cb80a44024d8baae1831e0",
+      "computedHash": "b87d5c3df710966ab734da0c71ab4a35b201b7c6d53dac5dfadb9feda9d1f83b",
       "skillPath": "skills/logo-designer/SKILL.md",
-      "computedHash": "438daeab2b9f7936141a5ad0e38ac47133fd6f469dff6700ff2589d19abb1459",
-      "commit": "0feb0538b7520935c92e49d466e99cb75bfaad76"
+      "source": "neonwatty/logo-designer-skill",
+      "sourceType": "github"
     },
     "swift-testing-pro": {
-      "source": "twostraws/swift-testing-agent-skill",
-      "sourceType": "github",
-      "skillPath": "swift-testing-pro/SKILL.md",
+      "commit": "2d6bba14a3c8bf3694f218b92fffe617c41ae43e",
       "computedHash": "9b4907e1b8fe535b8626a2bf40e7b2857d76f61cec9b2e112e186f62d4a05e20",
-      "commit": "2d6bba14a3c8bf3694f218b92fffe617c41ae43e"
+      "skillPath": "swift-testing-pro/SKILL.md",
+      "source": "twostraws/swift-testing-agent-skill",
+      "sourceType": "github"
     },
     "swiftui-expert-skill": {
-      "source": "avdlee/swiftui-agent-skill",
-      "sourceType": "github",
+      "commit": "5d05fea14f6a570b347ff20326a874ed8e4e5c0b",
+      "computedHash": "fc63735fb1760ae4cff511bb19d5605e53c02aee0a25bd281d9ad2595087bbc4",
       "skillPath": "skills/swiftui-expert-skill/SKILL.md",
-      "computedHash": "187f7d0b9b9103f0935460c1b8060a77131c5ef24fa0d6757f5f5afdd23b7966",
-      "commit": "62bd760f005093d1e2e4de5db156e456a5f96400"
+      "source": "avdlee/swiftui-agent-skill",
+      "sourceType": "github"
     },
     "swiftui-pro": {
-      "source": "twostraws/swiftui-agent-skill",
-      "sourceType": "github",
-      "skillPath": "swiftui-pro/SKILL.md",
+      "commit": "f2920b63995263f57b3e198674e89a602efba6d2",
       "computedHash": "5ae476da16f2b0af60385b856cdcb121a4f4675ddc06c27e81259f12e987aeb1",
-      "commit": "f2920b63995263f57b3e198674e89a602efba6d2"
+      "skillPath": "swiftui-pro/SKILL.md",
+      "source": "twostraws/swiftui-agent-skill",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
