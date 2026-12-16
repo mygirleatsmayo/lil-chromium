@@ -25,6 +25,12 @@ final class LilFronter {
     /// Request id -> the app the user was in before turn one.
     private var wasInFront: [String: pid_t] = [:]
 
+    /// WindowServer switches apps at once; the two apps hear of it a moment
+    /// later, and a focus that overtakes them leaves the lil without key.
+    // verified: Chrome 159 on macOS 27, 2026-12-16 — opens that ended right:
+    // 8/12 with no wait, 12/12 with 20 ms, 12/12 with 50 ms.
+    private static let handover = Duration.milliseconds(50)
+
     init(browser: pid_t, activationHistory: ActivationHistory) {
         self.browser = browser
         self.activationHistory = activationHistory
@@ -32,7 +38,10 @@ final class LilFronter {
 
     func front(_ request: FrontLilMessage) async -> FocusLilMessage {
         if let app = wasInFront.removeValue(forKey: request.id) {
-            if FrontProcess.bringForward(app) { await waitUntilFront(app) }
+            if FrontProcess.bringForward(app) {
+                await waitUntilFront(app)
+                try? await Task.sleep(for: Self.handover)
+            }
             return FocusLilMessage(id: request.id, again: false)
         }
         // Without a Space per display there is only one active display.
