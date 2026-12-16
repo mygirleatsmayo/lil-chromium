@@ -24,27 +24,28 @@ struct AboutSettings: View {
         }
     }
 
-    /// Info.plist (`make app`); nil when run outside a bundle.
+    /// "0.4.2 (488, 0ddd6f1)", from Info.plist (`make app`); nil outside a bundle.
     private var version: String? {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let info = { Bundle.main.object(forInfoDictionaryKey: $0) as? String }
+        guard let version = info("CFBundleShortVersionString") else { return nil }
+        let build = [info("CFBundleVersion"), info("LilCommit")].compactMap { $0 }.joined(separator: ", ")
+        return build.isEmpty ? version : "\(version) (\(build))"
     }
 }
 
-/// The glyph from the menu bar, large, over a title. Shared by About and Welcome,
-/// so the app looks like one thing.
+/// The app icon over a title. Shared by About and Welcome.
 struct AppHeader: View {
     let title: String
     let subtitle: String?
 
-    @ScaledMetric(relativeTo: .title) private var iconSide = 56.0
+    @ScaledMetric(relativeTo: .title) private var iconSide = 72.0
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(nsImage: StatusIcon.image())
+            Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .scaledToFit()
                 .frame(width: iconSide, height: iconSide)
-                .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             Text(title)
                 .font(.title2.weight(.semibold))

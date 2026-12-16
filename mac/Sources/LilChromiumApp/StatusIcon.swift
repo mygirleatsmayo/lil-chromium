@@ -1,9 +1,10 @@
 import AppKit
 import LilShared
 
-/// The menu bar glyph: one small browser window. The stable app draws it as an
-/// outline with a solid title bar. A channel build draws the negative, a solid
-/// window with its address field cut out, so two running copies never look alike.
+/// The menu bar glyph: the app icon's lil, a small browser window with a face
+/// (brand/). The stable app draws it as an outline with a solid title bar. A
+/// channel build draws the negative, a solid window with the face cut out, so
+/// two running copies never look alike.
 enum StatusIcon {
 
     private static let size = NSSize(width: 18, height: 18)
@@ -13,8 +14,7 @@ enum StatusIcon {
         let image = NSImage(size: size, flipped: false) { _ in
             // Whole device pixels at 1x and 2x: a 1.5 pt line blurs on a 1x display.
             let scale = NSGraphicsContext.current?.cgContext.ctm.a ?? 1
-            let path = isChannelBuild ? solidWindow(line: scale >= 2 ? 1.5 : 1)
-                                      : outlinedWindow(line: scale >= 2 ? 1.5 : 1)
+            let path = isChannelBuild ? solidWindow() : outlinedWindow(line: scale >= 2 ? 1.5 : 1)
             NSColor.black.setFill()
             path.fill()
             return true
@@ -43,18 +43,22 @@ enum StatusIcon {
                        radius: r, startAngle: 270, endAngle: 360)
         hole.line(to: NSPoint(x: page.maxX, y: page.maxY))
         hole.close()
-        return windowShape(minus: hole)
+        return windowShape(cutting: [hole] + eyes)
     }
 
-    private static func solidWindow(line: CGFloat) -> NSBezierPath {
-        let field = NSRect(x: window.minX + 2, y: window.maxY - 3 - line,
-                           width: window.width - 4, height: line)
-        return windowShape(minus: NSBezierPath(roundedRect: field, xRadius: line / 2, yRadius: line / 2))
+    private static func solidWindow() -> NSBezierPath {
+        windowShape(cutting: eyes)
     }
 
-    private static func windowShape(minus hole: NSBezierPath) -> NSBezierPath {
+    private static var eyes: [NSBezierPath] {
+        [NSRect(x: 5, y: 6, width: 2, height: 3), NSRect(x: 11, y: 6, width: 2, height: 3)]
+            .map { NSBezierPath(roundedRect: $0, xRadius: 1, yRadius: 1) }
+    }
+
+    /// Even-odd: an eye inside the page's hole is solid, one in a solid window is cut out.
+    private static func windowShape(cutting holes: [NSBezierPath]) -> NSBezierPath {
         let path = NSBezierPath(roundedRect: window, xRadius: cornerRadius, yRadius: cornerRadius)
-        path.append(hole)
+        holes.forEach(path.append)
         path.windingRule = .evenOdd
         return path
     }
