@@ -146,6 +146,17 @@ test("a page that was missed drops rows rather than list wrong jumps", async () 
   assert.equal(tab.back.rows[0].steps, 1);
 });
 
+test("going back from a failed load keeps the rows, there and after jumping about", async () => {
+  const tab = await openTab();
+  await tab.visit("https://one.example/");
+  await tab.visit("https://two.example/");
+  tab.failedLoad("https://down.example/");
+  for (const delta of [-1, -2, 2]) {
+    await tab.go(delta);
+    tab.check();
+  }
+});
+
 test("a long history lists the nearest 12 and stays right past the browser's 50-entry limit", async () => {
   const tab = await openTab();
   for (let n = 0; n < 54; n++) await tab.visit(`https://p${n}.example/`);

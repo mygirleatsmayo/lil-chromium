@@ -80,9 +80,10 @@ function ledgerReport(ledger, { title, entries: run, index: at, length }) {
   });
   const head = known.slice(0, Math.max(0, start));
   const skipped = place ? Math.max(0, place.ledger.skipped + Math.min(0, start)) : Math.max(0, length - run.length);
-  // Forward entries survive a traversal, not a push. The length tells.
+  // Forward entries survive a traversal, not a push, after which the history
+  // is too short to hold them. It may be longer: a failed load is in it.
   const ahead = known.slice(Math.max(0, start + run.length));
-  const tail = skipped + head.length + run.length + ahead.length === length ? ahead : [];
+  const tail = skipped + head.length + run.length + ahead.length <= length ? ahead : [];
   return { entries: [...head, ...seen, ...tail], index: head.length + at, skipped, documentId, carried };
 }
 
