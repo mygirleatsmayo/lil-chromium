@@ -1,7 +1,8 @@
 import Foundation
 
-// Wire messages. These mirror docs/PROTOCOL.md exactly. All are JSON objects
-// with a `type` field; `id` is a caller-generated string for req/resp matching.
+// Wire messages. docs/MESSAGES.md says who sends each one, what answers it, and
+// its time limits. All are JSON objects with a `type` field; `id` is a
+// caller-generated string for req/resp matching.
 //
 // We model each message as its own Codable struct rather than one big enum so
 // that field presence matches the protocol precisely and encoding never emits
@@ -261,7 +262,7 @@ public struct HistoryQueryMessage: Codable, Sendable {
     }
 
     /// Every item in the extension's history window (issue #41): `maxResults`
-    /// 0 is the protocol's "no cap" (docs/PROTOCOL.md history-query).
+    /// 0 is "no cap".
     public static func historyWindow(id: String) -> HistoryQueryMessage {
         HistoryQueryMessage(id: id, text: "", maxResults: 0)
     }
@@ -416,7 +417,7 @@ public struct GetContextMessage: Codable, Sendable {
 }
 
 /// One browser entry as carried in a `context` reply (a trimmed KnownBrowser:
-/// no bundleId, per PROTOCOL.md context schema).
+/// no bundleId).
 public struct ContextBrowser: Codable, Sendable {
     public let slug: String
     public let name: String

@@ -1,0 +1,26 @@
+# Messages
+
+Only what the JSON cannot show: sender, receiver, reply, and what happens on silence. Shapes live in `mac/Sources/LilShared/Messages.swift` and `fixtures/message-*.json`, which both test suites read.
+
+- **Socket**: app ↔ host. One `relay-<slug>.sock` per running browser, one JSON object per line, one connection per request.
+- **Port**: host ↔ extension. Chrome native messaging; the extension keeps it open.
+- **Routed sockets**: the Primary browser's, then every other live one, newest first.
+- The host forwards unknown socket types to the extension and drops unknown extension types.
+
+| Type | From → to | Reply | Rule |
+|---|---|---|---|
+| `open` | app → extension | none | First routed socket that takes the write. With none, the app launches the URL by bundle ID (Primary, then the catalog), without `incognito`. A `priorContext.pid` other than `context.browserPid` means the user was in another app. |
+| `history-query` | app → extension | `history-result` | Routed sockets in order, never a launch. An `error` reply or 15 s without data tries the next; with none left the palette keeps its snapshot. Each hop carries up to 64 MiB. |
+| `history-delete` | app → extension | `history-deleted` | Only the browser whose snapshot listed the URLs. 15 s of silence is a failure. |
+| `close-button` | app → extension | none | Only the front browser's socket, 100 ms to connect, else dropped. A lil still open 300 ms after the release comes back. |
+| `config-update` | app → every extension | none | Every live socket, after every Settings write. Never queued: a missed one catches up at `get-context`. |
+| `ping` | app → host | `pong` | Routed sockets in order; the first answer wins. |
+| `get-context` | extension → host | `context` | On every port (re)connect, and before a sweep once the copy is 5 min old. The host reads `config.json` fresh and adds its browser and `browserPid`. |
+| `open-external` | extension → host | none | `http`, `https` and `file` URLs only. The lil closes only once the post succeeds. |
+| `restore-focus` | extension → host | none | The host's activation history beats the recorded `pid` (ADR-0004). |
+| `front-lil` | extension → host | `focus-lil` | The host looks for 150 ms; the extension focuses anyway after 400 ms. One `raise: true` retry, 100 ms after a focus that left the window inactive (ADR-0006). |
+| `whitelist-op` | extension → host | none | The host edits `config.json` and sends no `config-update`. |
+| `open-settings` | extension → host | none | The host opens the app's Settings URL by the app's bundle ID. |
+| `lil-focus-trace` | `scripts/focus-loop.mjs` → extension | none | Diagnostics only. The host forwards only lines `FocusTraceControl.swift` accepts. |
+
+With no port, the host answers `history-query` and `history-delete` itself with `error: "extension-disconnected"`.

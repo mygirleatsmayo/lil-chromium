@@ -679,6 +679,7 @@ function postToHost(msg) {
   }
 }
 
+// docs/MESSAGES.md says who sends each message, what answers it, and its time limits.
 async function handlePortMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   try {
