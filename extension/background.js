@@ -2675,11 +2675,7 @@ async function omniboxSuggest(query) {
     if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
     return [];
   }
-  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({
-    url,
-    title: title || host,
-    host,
-  }));
+  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
 }
 
 // The sweep calls this too, so an idle worker doesn't hold the history.
