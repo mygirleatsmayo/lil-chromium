@@ -70,6 +70,11 @@ export function createChrome(options = {}) {
   const tabGroups = [...(options.tabGroups || [])];
   const displays = options.displays ? [...options.displays] : [DEFAULT_DISPLAY];
   let incognitoAllowed = options.incognitoAllowed !== false;
+  // "Allow access to file URLs". While off, windows.create, tabs.create, and
+  // tabs.update reject file:// URLs, as Chromium's PrepareURLForNavigation does.
+  let fileAccess = options.fileAccess !== false;
+  const rejectsFile = (url) => !fileAccess && /^file:/i.test(url || "");
+  const fileRejection = () => Promise.reject(new Error("Cannot navigate to a file URL without local file access."));
   // Fault injection: predicate over windows.create options; true ⇒ the call rejects.
   const rejectWindowCreate = options.rejectWindowCreate || (() => false);
   // Fault injection: `rejectHistorySearch: true` ⇒ history.search rejects.
@@ -294,6 +299,7 @@ export function createChrome(options = {}) {
   }
 
   async function createWindow(opts = {}) {
+    if (rejectsFile(opts.url)) return fileRejection();
     if (rejectWindowCreate(opts)) return Promise.reject(new Error("windows.create failed"));
     if (typeof opts.tabId === "number" && !tabs.has(opts.tabId)) {
       return rejectMissing("tab", opts.tabId);
@@ -356,6 +362,9 @@ export function createChrome(options = {}) {
     tabGroups,
     native,
     events,
+    setFileAccess(allowed) {
+      fileAccess = allowed;
+    },
     listWindows() {
       return [...windows.values()].map((w) => snapshotWindow(w, tabs));
     },
@@ -488,6 +497,7 @@ export function createChrome(options = {}) {
       async update(id, opts = {}) {
         const tab = tabs.get(id);
         if (!tab) return rejectMissing("tab", id);
+        if (rejectsFile(opts.url)) return fileRejection();
         if (rejectTabUpdate(id, opts)) return Promise.reject(new Error("tabs.update failed"));
         const changeInfo = {};
         if (opts.url !== undefined) {
@@ -516,6 +526,7 @@ export function createChrome(options = {}) {
         await closeTab(tab);
       },
       async create(opts = {}) {
+        if (rejectsFile(opts.url)) return fileRejection();
         if (rejectTabCreate(opts)) return Promise.reject(new Error("tabs.create failed"));
         const relocated = relocateTabCreate(opts);
         const windowId =
@@ -589,6 +600,7 @@ export function createChrome(options = {}) {
       onRemoved: events.tabs.onRemoved,
     },
     runtime: {
+      id: EXTENSION_ID,
       get lastError() {
         const err = lastError;
         lastError = undefined;
@@ -664,6 +676,9 @@ export function createChrome(options = {}) {
     extension: {
       async isAllowedIncognitoAccess() {
         return incognitoAllowed;
+      },
+      async isAllowedFileSchemeAccess() {
+        return fileAccess;
       },
     },
     alarms: {
