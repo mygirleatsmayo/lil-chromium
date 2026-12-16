@@ -6,6 +6,11 @@
 # beside it and shares nothing with it: its own bundle, extension, native host,
 # settings folder, and shortcut. The app and host read the channel back from
 # Info.plist (mac/Sources/LilShared/Channel.swift).
+#
+# EXTENSION_ID is pinned by the `key` in extension/manifest.json (stable) or
+# EXTENSION_KEY (a channel). The host manifest's allowed_origins must name the
+# exact ID, and an unpacked extension without a key takes its ID from its
+# folder path, so every checkout would need its own manifest.
 
 LIL_CHANNEL="${LIL_CHANNEL:-}"
 
