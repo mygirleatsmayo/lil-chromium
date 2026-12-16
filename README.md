@@ -37,7 +37,7 @@ flowchart TB
 - Lils are real browser tabs: video, audio, Slack, and dev tools all work.
 - Lils parked for days **survive browser restarts**, and they reopen at the same size and position.
 
-Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly—like PopClip—stay in that browser because Lil Chromium never sees the event. PopClip doesn't currently recognize Chrome Beta, so its actions there fall back to the system default browser.
+Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly (PopClip, for example) stay in that browser, because Lil Chromium never sees the event. PopClip doesn't currently recognize Chrome Beta, so its actions there fall back to the system default browser.
 
 ## Install (~3 minutes)
 
@@ -62,7 +62,7 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Action | How |
 |---|---|
 | Open link from any app | Click it; a lil opens at your cursor |
-| Summon palette | **⌘⌥N** for history ranked by how often and how recently you visit (type-ahead completes origins), a URL, or a search with your chosen engine; ↵ opens a lil, **⌘K** lists actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove) |
+| Summon palette | **⌘⌥N** for history ranked by how often and how recently you visit (type-ahead completes domains), a URL, or a search with your chosen engine; ↵ opens a lil, **⌘K** lists actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove) |
 | Hoverbar in a lil | Move the cursor to the top edge and the bar unfolds; **⌘L** focuses the address field. Edit the URL, ↵ navigates. Typing offers history suggestions |
 | Promote to your browser | **Open in {Browser}** button or **⌘O**; moves the live tab, no reload |
 | Promote into a tab group / other browser | **▾** caret next to the button |
