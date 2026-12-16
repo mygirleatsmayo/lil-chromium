@@ -163,6 +163,8 @@ struct PaletteSettingsTests {
             #expect(cfg.history.windowDays == 90)
             #expect(cfg.palette.maxResults == 8)
             #expect(cfg.palette.wordMatch == .anyOrder)
+            #expect(cfg.palette.opening == .frecent)
+            #expect(cfg.palette.searchRow == .first)
         }
     }
 
@@ -172,6 +174,8 @@ struct PaletteSettingsTests {
         #expect(cfg.history.windowDays == 30)
         #expect(cfg.palette.maxResults == 10)
         #expect(cfg.palette.wordMatch == .phrase)
+        #expect(cfg.palette.opening == .recent)
+        #expect(cfg.palette.searchRow == .last)
     }
 
     /// Bytes on disk the model cannot honor fall back field by field: a
@@ -220,12 +224,16 @@ struct PaletteSettingsTests {
         cfg.history.windowDays = 0
         cfg.palette.maxResults = 12
         cfg.palette.wordMatch = .phrase
+        cfg.palette.opening = .mostVisited
+        cfg.palette.searchRow = .last
 
         let decoded = try LilCodec.decode(LilConfig.self, from: LilCodec.encode(cfg))
 
         #expect(decoded.history.windowDays == 0)
         #expect(decoded.palette.maxResults == 12)
         #expect(decoded.palette.wordMatch == .phrase)
+        #expect(decoded.palette.opening == .mostVisited)
+        #expect(decoded.palette.searchRow == .last)
     }
 
     /// The wire spelling is the contract all three components read.

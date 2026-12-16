@@ -28,7 +28,9 @@
   },
   "palette": {
     "maxResults": 6,
-    "wordMatch": "any-order"
+    "wordMatch": "any-order",
+    "opening": "empty",
+    "searchRow": "first"
   },
   "knownBrowsers": [
     {"slug": "vivaldi", "name": "Vivaldi", "installed": true},

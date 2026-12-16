@@ -28,7 +28,9 @@
   },
   "palette": {
     "maxResults": 10,
-    "wordMatch": "phrase"
+    "wordMatch": "phrase",
+    "opening": "recent",
+    "searchRow": "last"
   },
   "knownBrowsers": [
     {"slug": "helium", "name": "Helium", "bundleId": "net.imput.helium", "installed": true},

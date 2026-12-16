@@ -247,6 +247,26 @@ public enum PaletteWordMatch: String, Codable, CaseIterable, Sendable {
     case phrase
 }
 
+/// What the palette shows before the user types (issue #45).
+public enum PaletteOpening: String, Codable, CaseIterable, Sendable {
+    /// Sites by frecency, the order typed text also ranks by.
+    case frecent
+    /// Sites by last visit.
+    case recent
+    /// Sites by visit count.
+    case mostVisited = "most-visited"
+    /// The field alone.
+    case empty
+}
+
+/// Where the Search row sits among typed results (issue #45).
+public enum PaletteSearchRow: String, Codable, CaseIterable, Sendable {
+    /// Above history, so Return on plain text searches.
+    case first
+    /// Below history, so Return on plain text opens the best match.
+    case last
+}
+
 /// Palette appearance and matching. See PROTOCOL.md `palette`.
 public struct PaletteConfig: Codable, Equatable, Sendable {
     /// Rows the palette shows, counting every row (Open, Search, Settings,
@@ -256,6 +276,8 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
         didSet { maxResults = Self.clampMaxResults(maxResults) }
     }
     public var wordMatch: PaletteWordMatch
+    public var opening: PaletteOpening
+    public var searchRow: PaletteSearchRow
 
     public static let defaultMaxResults = 8
     public static let maxResultsRange = 4...12
@@ -265,12 +287,19 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case maxResults, wordMatch
+        case maxResults, wordMatch, opening, searchRow
     }
 
-    public init(maxResults: Int = PaletteConfig.defaultMaxResults, wordMatch: PaletteWordMatch = .anyOrder) {
+    public init(
+        maxResults: Int = PaletteConfig.defaultMaxResults,
+        wordMatch: PaletteWordMatch = .anyOrder,
+        opening: PaletteOpening = .frecent,
+        searchRow: PaletteSearchRow = .first
+    ) {
         self.maxResults = PaletteConfig.clampMaxResults(maxResults)
         self.wordMatch = wordMatch
+        self.opening = opening
+        self.searchRow = searchRow
     }
 
     public static let defaults = PaletteConfig()
@@ -281,6 +310,8 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
         let rawMax = (try? c.decode(Int.self, forKey: .maxResults)) ?? d.maxResults
         self.maxResults = PaletteConfig.clampMaxResults(rawMax)
         self.wordMatch = (try? c.decode(PaletteWordMatch.self, forKey: .wordMatch)) ?? d.wordMatch
+        self.opening = (try? c.decode(PaletteOpening.self, forKey: .opening)) ?? d.opening
+        self.searchRow = (try? c.decode(PaletteSearchRow.self, forKey: .searchRow)) ?? d.searchRow
     }
 }
 

@@ -30,7 +30,9 @@
   },
   "palette": {
     "maxResults": 10,
-    "wordMatch": "phrase"
+    "wordMatch": "phrase",
+    "opening": "most-visited",
+    "searchRow": "last"
   },
   "knownBrowsers": [
     {"slug": "helium", "name": "Helium", "installed": true},

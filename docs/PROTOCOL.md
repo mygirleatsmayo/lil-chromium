@@ -84,7 +84,9 @@ Written by the app (Settings window / menu). Read by the app and by each host (f
   },
   "palette": {
     "maxResults": 8,
-    "wordMatch": "any-order"
+    "wordMatch": "any-order",
+    "opening": "frecent",
+    "searchRow": "first"
   },
   "knownBrowsers": [
     {"slug": "helium", "name": "Helium", "bundleId": "net.imput.helium", "installed": true},
@@ -101,7 +103,7 @@ Written by the app (Settings window / menu). Read by the app and by each host (f
 - `searchEngine`: `provider` id + `name` + `template` with `%s` placeholder. `provider` is the explicit Settings selection (`google` | `ddg` | `bing` | `kagi` | `startpage` | `custom`) and is never inferred from `template`. Used by BOTH the palette and the lil hover-bar omnibox. Presets in Settings: Google, DuckDuckGo, Bing, Kagi, Startpage, Custom.
 - `hoverBar`: `style` `"glass"` (v0.2 look) | `"solid"` (adaptive title-bar-like background; glass kept only on the address input). `tint` optional `#rrggbb`, applies to either style. `revealHeight` (v4): hover-reveal zone height in px, inclusive 0–48, default 15. The config model is the single clamp site — out-of-range values are clamped on decode and on write, before any host read or broadcast can carry them. `0` disables mouse reveal; ⌘L still reveals and focuses the address field.
 - `history` (v4, issue #43): `windowDays` — how far back the extension searches history, in whole days, for both the palette's snapshot and the hoverbar's address suggestions. `0` means everything the browser retains. Default 90. A negative or non-integer value decodes to the default. Chromium itself deletes history older than 90 days, so a longer window only helps browsers that keep more; Settings offers 7, 30, 90, and All.
-- `palette` (v4, issue #43): read by the app only; the extension ignores it. `maxResults` — rows the palette shows, inclusive 4–12, default 8, counting every row (Open, Search, Settings, history); the panel height follows it. The config model is the single clamp site, as for `hoverBar.revealHeight`. `wordMatch` — `"any-order"` (default: every word of a multi-word query occurs in host, title, or URL, in any order) | `"phrase"` (the whole query matches as one string, the matching before issue #42). An unknown value decodes to `"any-order"`.
+- `palette` (v4, issue #43): read by the app only; the extension ignores it. `maxResults` — rows the palette shows, inclusive 4–12, default 8, counting every row (Open, Search, Settings, history); the panel height follows it. The config model is the single clamp site, as for `hoverBar.revealHeight`. `wordMatch` — `"any-order"` (default: every word of a multi-word query occurs in host, title, or URL, in any order) | `"phrase"` (the whole query matches as one string, the matching before issue #42). `opening` (issue #45) — what shows before any typing: `"frecent"` (default) | `"recent"` (last visit first) | `"most-visited"` | `"empty"` (the field alone). `searchRow` (issue #45) — `"first"` (default: Search above history, so Return on plain text searches) | `"last"` (Search below history, so Return on plain text opens the best match). An unknown enum value decodes to its default.
 - `knownBrowsers`: app scans /Applications + NSWorkspace on launch and on settings-open, writes results. Hosts/extension treat it as read-only truth.
 - Missing file/fields → built-in defaults above. A v0.3 `defaultBrowser` value is read as Primary when `primaryBrowser` is absent. A saved `fallbackBrowser` value (setting removed, issue #27) is ignored and preserved as an unknown field. Full v0.4 writes emit `primaryBrowser`, upgrade older schema versions to 3, and preserve the legacy key plus every unknown field; newer schema versions are never downgraded. First app launch with no config opens the Settings window (onboarding) and writes it. All writers (app AND host) preserve unknown fields via read-merge-write, including unknown keys nested in `sleep`, `history`, and `palette`.
 
