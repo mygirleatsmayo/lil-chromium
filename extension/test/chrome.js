@@ -42,6 +42,67 @@ function makeEvent() {
   };
 }
 
+// chrome.bookmarks over Chromium's own top folders. `create` without a parent
+// goes to Other Bookmarks, as in Chromium.
+function createBookmarks() {
+  const nodes = new Map();
+  let nextId = 1;
+  const events = { onCreated: makeEvent(), onRemoved: makeEvent(), onChanged: makeEvent(), onMoved: makeEvent() };
+  const add = (node) => {
+    nodes.set(node.id, node);
+    return node;
+  };
+  add({ id: "0", title: "" });
+  add({ id: "1", parentId: "0", title: "Bookmarks Bar" });
+  add({ id: "2", parentId: "0", title: "Other Bookmarks" });
+  const find = (id) => {
+    if (!nodes.has(String(id))) throw new Error("Can't find bookmark for id.");
+    return nodes.get(String(id));
+  };
+  const tree = (node) => {
+    if (node.url !== undefined) return { ...node };
+    return { ...node, children: [...nodes.values()].filter((n) => n.parentId === node.id).map(tree) };
+  };
+  // Chromium stamps a folder when something in it changes.
+  const touch = (id) => (find(id).dateGroupModified = ++nextId);
+  return {
+    ...events,
+    async search({ url }) {
+      return [...nodes.values()].filter((n) => n.url === url).map((n) => ({ ...n }));
+    },
+    async getTree() {
+      return [tree(nodes.get("0"))];
+    },
+    async get(id) {
+      return [{ ...find(id) }];
+    },
+    async create({ parentId = "2", title = "", url }) {
+      find(parentId);
+      const node = add({ id: String(100 + nextId++), parentId, title, ...(url ? { url, dateAdded: nextId } : {}) });
+      touch(parentId);
+      await events.onCreated.fire(node.id, { ...node });
+      return { ...node };
+    },
+    async update(id, { title }) {
+      const node = Object.assign(find(id), { title });
+      await events.onChanged.fire(node.id, { title, url: node.url });
+      return { ...node };
+    },
+    async move(id, { parentId }) {
+      find(parentId);
+      const node = Object.assign(find(id), { parentId });
+      touch(parentId);
+      await events.onMoved.fire(node.id, { parentId });
+      return { ...node };
+    },
+    async remove(id) {
+      const node = find(id);
+      nodes.delete(node.id);
+      await events.onRemoved.fire(node.id, { parentId: node.parentId, node: { ...node } });
+    },
+  };
+}
+
 function snapshotTab(tab) {
   const { sessionHistory, ...publicTab } = tab;
   return { ...publicTab };
@@ -64,6 +125,8 @@ function snapshotWindow(win, tabs) {
 export function createChrome(options = {}) {
   const journal = [];
   const storage = { ...(options.storage || {}) };
+  const session = {}; // chrome.storage.session: memory only
+  const bookmarks = createBookmarks();
   const windows = new Map();
   const tabs = new Map();
   const menus = new Map();
@@ -125,19 +188,19 @@ export function createChrome(options = {}) {
   // newly loaded document apart from a resumed one.
   let nextDocumentId = 1;
 
-  // Plain chrome.storage.local.get key selection over the live store.
-  function readStorage(keys) {
-    if (keys == null) return { ...storage };
+  // Plain storage-area get: key selection over a live store.
+  function readStorage(store, keys) {
+    if (keys == null) return { ...store };
     if (typeof keys === "string") {
-      return keys in storage ? { [keys]: storage[keys] } : {};
+      return keys in store ? { [keys]: store[keys] } : {};
     }
     if (Array.isArray(keys)) {
       const out = {};
-      for (const k of keys) if (k in storage) out[k] = storage[k];
+      for (const k of keys) if (k in store) out[k] = store[k];
       return out;
     }
     const out = { ...keys };
-    for (const k of Object.keys(keys)) if (k in storage) out[k] = storage[k];
+    for (const k of Object.keys(keys)) if (k in store) out[k] = store[k];
     return out;
   }
 
@@ -384,6 +447,7 @@ export function createChrome(options = {}) {
   const state = {
     journal,
     storage,
+    session,
     windows,
     tabs,
     menus,
@@ -683,7 +747,7 @@ export function createChrome(options = {}) {
         // A gated read takes its snapshot first, then waits: an answer in
         // flight that later writes can outrun.
         async get(keys) {
-          const snapshot = structuredClone(readStorage(keys));
+          const snapshot = structuredClone(readStorage(storage, keys));
           const gate = storageGate();
           if (gate) await gate;
           return snapshot;
@@ -692,7 +756,19 @@ export function createChrome(options = {}) {
           Object.assign(storage, structuredClone(obj));
         },
       },
+      session: {
+        async get(keys) {
+          return structuredClone(readStorage(session, keys));
+        },
+        async set(obj) {
+          Object.assign(session, structuredClone(obj));
+        },
+        async remove(keys) {
+          for (const key of [keys].flat()) delete session[key];
+        },
+      },
     },
+    bookmarks,
     history: {
       async search({ text = "", maxResults, startTime } = {}) {
         if (rejectHistorySearch) throw new Error("history.search rejected");

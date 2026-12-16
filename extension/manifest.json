@@ -14,6 +14,8 @@
   "permissions": [
     "nativeMessaging",
     "history",
+    "bookmarks",
+    "favicon",
     "storage",
     "unlimitedStorage",
     "tabs",

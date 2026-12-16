@@ -53,6 +53,12 @@ test("at most 3 suggestions per host and 7 in all (#61)", async () => {
   assert.deepEqual(hosts, ["one.example", "one.example", "one.example", "three.example", "three.example", "three.example", "two.example"]);
 });
 
+test("a page with no title is suggested without one, for the hoverbar to name by its address", async () => {
+  const env = await bootWith([visit({ url: "https://github.com/pulls", title: "" })]);
+  const { suggestions } = await env.message({ action: "omnibox", query: "git" });
+  assert.deepEqual({ ...suggestions[0] }, { url: "https://github.com/pulls", title: "", host: "github.com" });
+});
+
 test("one typing burst reads history once, and the next reads it afresh (#61)", async () => {
   const env = await bootWith([visit({ url: "https://old.example/a", title: "Gizmo" })]);
   const history = env.chrome.history;

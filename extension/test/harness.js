@@ -143,10 +143,13 @@ export async function boot(options = {}) {
     }
   };
 
-  // The only fetch the worker makes is the LILFOCUS diagnostic post, so the
-  // stub records requests instead of pretending to be a network.
+  // The worker fetches the browser's own icon cache, and posts LILFOCUS
+  // diagnostics, which the stub records instead of pretending to be a network.
   const posts = [];
   context.fetch = async (url, init = {}) => {
+    if (url.startsWith(chrome.runtime.getURL("_favicon/"))) {
+      return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("icon").buffer };
+    }
     posts.push({ url, init });
     if (options.fetchFails) throw new Error("collector unreachable");
     return { ok: true, status: 204 };
@@ -163,6 +166,7 @@ export async function boot(options = {}) {
     posts: () => posts,
     traced: () => posts.map((p) => JSON.parse(p.init.body)),
     journal: () => state.journal,
+    session: () => state.session,
     registry() {
       return state.storage.ephemeralWindows || {};
     },
@@ -213,7 +217,7 @@ export async function boot(options = {}) {
     async message(msg, sender = {}) {
       const reply = await state.sendRuntimeMessage(msg, sender);
       await flush();
-      return reply;
+      return structuredClone(reply); // a reply crosses processes, so it is a copy
     },
     // Send a runtime message without awaiting the reply, so a test can drive
     // the manual clock while the worker's handler is still pending.
