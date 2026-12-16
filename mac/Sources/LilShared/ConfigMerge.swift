@@ -26,7 +26,6 @@ public enum ConfigMerge {
     public static let ownedKeys: [String] = [
         "version",
         "primaryBrowser",
-        "fallbackBrowser",
         "paletteAnchor",
         "linkBehavior",
         "ephemeralDefault",

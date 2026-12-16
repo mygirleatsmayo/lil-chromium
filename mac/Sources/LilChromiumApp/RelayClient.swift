@@ -28,12 +28,12 @@ enum RelayClient {
     }
 
     /// The routing order for sockets, per PROTOCOL.md "App routing order":
-    /// 1. relay-<primaryBrowser>.sock  2. relay-<fallbackBrowser>.sock
-    /// 3. any other live relay-*.sock (`liveSlugs`, newest mtime first).
+    /// 1. relay-<primaryBrowser>.sock
+    /// 2. any other live relay-*.sock (`liveSlugs`, newest mtime first).
     /// Deduped, preserving order; empty slugs are dropped.
-    static func socketOrder(primaryBrowser: String, fallbackBrowser: String, liveSlugs: [String]) -> [String] {
+    static func socketOrder(primaryBrowser: String, liveSlugs: [String]) -> [String] {
         var seen = Set<String>()
-        return ([primaryBrowser, fallbackBrowser] + liveSlugs).filter { slug in
+        return ([primaryBrowser] + liveSlugs).filter { slug in
             !slug.isEmpty && seen.insert(slug).inserted
         }
     }
@@ -43,7 +43,6 @@ enum RelayClient {
         let cfg = LilConfig.load()
         let order = socketOrder(
             primaryBrowser: cfg.primaryBrowser,
-            fallbackBrowser: cfg.fallbackBrowser,
             liveSlugs: LilPaths.allSocketURLs().map(\.slug)
         )
         return order.map { (slug: $0, path: LilPaths.socketPath(forBrowser: $0)) }
@@ -194,7 +193,7 @@ enum RelayClient {
     }
 
     /// Fire-and-forget send of an `open` message. Tries each routed socket in
-    /// order (default, fallback, other live hosts newest-first); throws only if
+    /// order (primary, then other live hosts newest-first); throws only if
     /// every socket fails so the caller can fall back to launching a browser.
     /// `incognito` (palette ⌘-Enter) sets `open.incognito` on the wire; the
     /// extension decides how to honor it (gated on isAllowedIncognitoAccess).
@@ -257,7 +256,7 @@ enum RelayClient {
     }
 
     /// Ask for the palette's history snapshot (the whole history window).
-    /// Tries routed sockets in order (steps 1–3, no browser launch) and
+    /// Tries routed sockets in order (steps 1–2, no browser launch) and
     /// returns the first reply. Throws when no socket answers, so the caller
     /// can keep the snapshot it has. Blocks; callers use the async
     /// `historyWindow()`.

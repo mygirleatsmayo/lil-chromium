@@ -328,7 +328,6 @@ public struct ContextMessage: Codable, Sendable {
     public let browserName: String
     public let primaryBrowser: String
     public let primaryBrowserName: String
-    public let fallbackBrowser: String
     public let linkBehavior: String
     public let ephemeralDefault: String
     public let sleep: SleepConfig
@@ -344,7 +343,6 @@ public struct ContextMessage: Codable, Sendable {
         browserName: String,
         primaryBrowser: String,
         primaryBrowserName: String,
-        fallbackBrowser: String,
         linkBehavior: String,
         ephemeralDefault: String,
         sleep: SleepConfig,
@@ -360,7 +358,6 @@ public struct ContextMessage: Codable, Sendable {
         self.browserName = browserName
         self.primaryBrowser = primaryBrowser
         self.primaryBrowserName = primaryBrowserName
-        self.fallbackBrowser = fallbackBrowser
         self.linkBehavior = linkBehavior
         self.ephemeralDefault = ephemeralDefault
         self.sleep = sleep
@@ -380,7 +377,6 @@ public struct ContextMessage: Codable, Sendable {
             browserName: BrowserTable.name(forSlug: browser),
             primaryBrowser: config.primaryBrowser,
             primaryBrowserName: ContextPayload.displayName(forSlug: config.primaryBrowser, in: config),
-            fallbackBrowser: config.fallbackBrowser,
             linkBehavior: config.linkBehavior,
             ephemeralDefault: config.ephemeralDefault,
             sleep: config.sleep,
@@ -434,7 +430,6 @@ public struct ConfigUpdateMessage: Codable, Sendable {
     public let type: String
     public let primaryBrowser: String
     public let primaryBrowserName: String
-    public let fallbackBrowser: String
     public let linkBehavior: String
     public let ephemeralDefault: String
     public let sleep: SleepConfig
@@ -450,7 +445,6 @@ public struct ConfigUpdateMessage: Codable, Sendable {
         self.type = MessageType.configUpdate.rawValue
         self.primaryBrowser = config.primaryBrowser
         self.primaryBrowserName = ContextPayload.displayName(forSlug: config.primaryBrowser, in: config)
-        self.fallbackBrowser = config.fallbackBrowser
         self.linkBehavior = config.linkBehavior
         self.ephemeralDefault = config.ephemeralDefault
         self.sleep = config.sleep

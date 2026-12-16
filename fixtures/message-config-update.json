@@ -2,7 +2,6 @@
   "type": "config-update",
   "primaryBrowser": "vivaldi",
   "primaryBrowserName": "Vivaldi",
-  "fallbackBrowser": "chrome",
   "linkBehavior": "same-lil",
   "ephemeralDefault": "12h",
   "sleep": {

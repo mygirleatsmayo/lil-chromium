@@ -4,32 +4,30 @@ import Testing
 
 /// The app's routing order from docs/PROTOCOL.md, "App routing order":
 ///   1. relay-<primaryBrowser>.sock
-///   2. relay-<fallbackBrowser>.sock
-///   3. any other relay-*.sock present (newest mtime first)
-///   4./5. launch the primary browser, then the fallback, then any installed one.
+///   2. any other relay-*.sock present (newest mtime first)
+///   3./4. launch the primary browser, then any other installed one.
 ///
 /// Order is decided by pure functions over a config snapshot and a list of live
 /// sockets, so these tests never touch a real socket or the user's config.
 struct RoutingOrderTests {
 
-    // MARK: - Steps 1-3: relay sockets
+    // MARK: - Steps 1-2: relay sockets
 
-    @Test func primaryThenFallbackThenOtherLiveHosts() {
+    @Test func primaryThenOtherLiveHostsNewestFirst() {
         let order = RelayClient.socketOrder(
             primaryBrowser: "helium",
-            fallbackBrowser: "chrome",
-            liveSlugs: ["brave", "chrome", "vivaldi"]   // newest mtime first
+            liveSlugs: ["vivaldi", "chrome", "helium", "brave"]   // newest mtime first
         )
 
-        #expect(order == ["helium", "chrome", "brave", "vivaldi"])
+        #expect(order == ["helium", "vivaldi", "chrome", "brave"])
     }
 
     /// The primary browser leads even when its socket is not currently live —
     /// the connect attempt is what decides, not the directory listing.
     @Test func primaryLeadsEvenWithNoLiveSockets() {
         #expect(
-            RelayClient.socketOrder(primaryBrowser: "helium", fallbackBrowser: "chrome", liveSlugs: [])
-                == ["helium", "chrome"]
+            RelayClient.socketOrder(primaryBrowser: "helium", liveSlugs: [])
+                == ["helium"]
         )
     }
 
@@ -38,39 +36,25 @@ struct RoutingOrderTests {
         #expect(
             RelayClient.socketOrder(
                 primaryBrowser: "brave",
-                fallbackBrowser: "brave",
-                liveSlugs: ["brave", "chrome-beta"]
+                liveSlugs: ["brave", "chrome-beta", "brave"]
             ) == ["brave", "chrome-beta"]
         )
-    }
-
-    @Test func identicalLegacyLaunchTargetsStillReachAnotherInstallation() {
-        var cfg = LilConfig.defaults
-        cfg.primaryBrowser = "brave"
-        cfg.fallbackBrowser = "brave"
-        cfg.knownBrowsers = [
-            KnownBrowser(slug: "brave", name: "Brave", bundleId: "com.brave.Browser", installed: true),
-            KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome", installed: true),
-        ]
-
-        #expect(OpenRouter.launchBundleIds(config: cfg) == ["com.brave.Browser", "com.google.Chrome"])
     }
 
     @Test func siblingChannelsRemainDistinctRelayTargets() {
         #expect(
             RelayClient.socketOrder(
                 primaryBrowser: "chrome",
-                fallbackBrowser: "chrome-beta",
                 liveSlugs: ["chrome-beta", "chrome"]
             ) == ["chrome", "chrome-beta"]
         )
     }
 
-    /// An unset primary or fallback is skipped, not turned into "relay-.sock".
+    /// An unset primary is skipped, not turned into "relay-.sock".
     @Test func emptySlugsAreDropped() {
         #expect(
-            RelayClient.socketOrder(primaryBrowser: "", fallbackBrowser: "chrome", liveSlugs: ["", "arc"])
-                == ["chrome", "arc"]
+            RelayClient.socketOrder(primaryBrowser: "", liveSlugs: ["", "arc"])
+                == ["arc"]
         )
     }
 
@@ -92,14 +76,13 @@ struct RoutingOrderTests {
         #expect(RelayClient.broadcastTargets(liveSlugs: []) == [])
     }
 
-    // MARK: - Steps 4-5: direct browser launch
+    // MARK: - Steps 3-4: direct browser launch
 
     /// With no relay answering, the app launches browsers in the same preference
     /// order and never bare-opens the URL (it is the system default handler).
-    @Test func launchOrderIsPrimaryFallbackThenInstalled() {
+    @Test func launchOrderIsPrimaryThenInstalled() {
         var cfg = LilConfig.defaults
         cfg.primaryBrowser = "helium"
-        cfg.fallbackBrowser = "chrome"
         cfg.knownBrowsers = [
             KnownBrowser(slug: "vivaldi", name: "Vivaldi", bundleId: "com.vivaldi.Vivaldi", installed: false),
             KnownBrowser(slug: "brave", name: "Brave", bundleId: "com.brave.Browser", installed: true),
@@ -108,8 +91,8 @@ struct RoutingOrderTests {
 
         #expect(
             OpenRouter.launchBundleIds(config: cfg)
-                == ["net.imput.helium", "com.google.Chrome", "com.brave.Browser"],
-            "primary, fallback, then installed browsers; uninstalled ones are never launched"
+                == ["net.imput.helium", "com.brave.Browser", "com.google.Chrome"],
+            "primary, then installed browsers in scan order; uninstalled ones are never launched"
         )
     }
 
@@ -118,7 +101,6 @@ struct RoutingOrderTests {
     @Test func siblingChannelsKeepTheirCatalogBundleIdentity() {
         var cfg = LilConfig.defaults
         cfg.primaryBrowser = "chrome"
-        cfg.fallbackBrowser = "chrome-beta"
         cfg.knownBrowsers = [
             KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome.beta", installed: true),
             KnownBrowser(slug: "chrome-beta", name: "Google Chrome Beta", bundleId: "com.google.Chrome", installed: true),
@@ -127,13 +109,12 @@ struct RoutingOrderTests {
         #expect(OpenRouter.launchBundleIds(config: cfg) == ["com.google.Chrome", "com.google.Chrome.beta"])
     }
 
-    /// A supported but uninstalled Primary is attempted before Fallback and
-    /// another installed browser; the launcher advances when it cannot resolve
+    /// A supported but uninstalled Primary is attempted before the
+    /// installed browsers; the launcher advances when it cannot resolve
     /// that first bundle id, so the URL remains in the same ordered operation.
-    @Test func missingPrimaryStillKeepsFallbackAndInstalledCandidates() {
+    @Test func missingPrimaryStillKeepsInstalledCandidates() {
         var cfg = LilConfig.defaults
         cfg.primaryBrowser = "chrome-beta"
-        cfg.fallbackBrowser = "chrome"
         cfg.knownBrowsers = [
             KnownBrowser(slug: "chrome-beta", name: "Google Chrome Beta", bundleId: "com.google.Chrome.beta", installed: false),
             KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome", installed: true),

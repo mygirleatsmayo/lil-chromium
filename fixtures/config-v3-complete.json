@@ -1,7 +1,6 @@
 {
   "version": 3,
   "primaryBrowser": "helium",
-  "fallbackBrowser": "chrome",
   "paletteAnchor": "top-center",
   "linkBehavior": "new-lil",
   "ephemeralDefault": "6h",

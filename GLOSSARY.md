@@ -16,10 +16,6 @@ _Avoid_: Popup, mini-browser
 The user's preferred Chromium browser for new lils and promotions.
 _Avoid_: Default browser, main browser, connected browser
 
-**Fallback browser**:
-The Chromium browser used when the primary browser is unavailable.
-_Avoid_: Backup browser
-
 **Host browser**:
 The Chromium browser containing a particular lil.
 _Avoid_: Connected browser, primary browser

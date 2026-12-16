@@ -78,7 +78,6 @@ test("context fixture lands as host identity plus config objects, with no bundle
   assert.equal(context.primaryBrowserName, "Helium");
   assert.notEqual(context.browser, context.primaryBrowser);
   assert.equal(context.defaultBrowser, undefined);
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.linkBehavior, "new-lil");
   assert.equal(context.sleep.afterMinutes, 45);
   assert.equal(context.sleep.formGuard, false);
@@ -103,7 +102,6 @@ test("context fixture lands as host identity plus config objects, with no bundle
     "browser",
     "browserName",
     "ephemeralDefault",
-    "fallbackBrowser",
     "history",
     "hoverBar",
     "id",
@@ -131,7 +129,6 @@ test("v1 config fixture yields the same additive defaults as the native suite", 
   assert.equal(context.primaryBrowser, "brave");
   assert.equal(context.defaultBrowser, undefined);
   assert.equal(context.linkBehavior, "same-lil");
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.ephemeralDefault, "never");
   assert.equal(context.sleep.enabled, false);
   assert.equal(context.sleep.afterMinutes, 30);
@@ -2688,7 +2685,6 @@ test("config-update replaces the cached config but keeps the host identity", asy
   const { context } = await env.message({ action: "getContext" });
   assert.equal(context.primaryBrowser, "vivaldi");
   assert.equal(context.primaryBrowserName, "Vivaldi");
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.linkBehavior, "same-lil");
   assert.equal(context.ephemeralDefault, 12, "normalized from the wire's 12h");
   assert.equal(context.sleep.afterMinutes, 60);

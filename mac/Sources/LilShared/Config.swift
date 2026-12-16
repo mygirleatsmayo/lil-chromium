@@ -288,7 +288,6 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
 public struct LilConfig: Codable, Sendable {
     public var version: Int
     public var primaryBrowser: String   // browser-installation slug
-    public var fallbackBrowser: String  // slug
     public var paletteAnchor: String    // "top-center" | "top-right"
     public var linkBehavior: String     // "same-lil" | "new-lil"
     public var ephemeralDefault: String // "never" | "6h" | "12h" | "24h" | "quit"
@@ -302,7 +301,6 @@ public struct LilConfig: Codable, Sendable {
     public init(
         version: Int,
         primaryBrowser: String,
-        fallbackBrowser: String,
         paletteAnchor: String,
         linkBehavior: String,
         ephemeralDefault: String,
@@ -315,7 +313,6 @@ public struct LilConfig: Codable, Sendable {
     ) {
         self.version = version
         self.primaryBrowser = primaryBrowser
-        self.fallbackBrowser = fallbackBrowser
         self.paletteAnchor = paletteAnchor
         self.linkBehavior = linkBehavior
         self.ephemeralDefault = ephemeralDefault
@@ -327,13 +324,12 @@ public struct LilConfig: Codable, Sendable {
         self.knownBrowsers = knownBrowsers
     }
 
-    /// Built-in defaults (schema v3): helium / chrome / top-center / new-lil /
+    /// Built-in defaults (schema v3): helium / top-center / new-lil /
     /// never / sleep-off / Startpage / glass / 90-day history / 8 any-order
     /// palette rows / [].
     public static let defaults = LilConfig(
         version: 3,
         primaryBrowser: "helium",
-        fallbackBrowser: "chrome",
         paletteAnchor: "top-center",
         linkBehavior: "new-lil",
         ephemeralDefault: "never",
@@ -353,7 +349,6 @@ public struct LilConfig: Codable, Sendable {
         self.primaryBrowser = (try? c.decode(String.self, forKey: .primaryBrowser))
             ?? (try? c.decode(String.self, forKey: .defaultBrowser))
             ?? d.primaryBrowser
-        self.fallbackBrowser = (try? c.decode(String.self, forKey: .fallbackBrowser)) ?? d.fallbackBrowser
         self.paletteAnchor = (try? c.decode(String.self, forKey: .paletteAnchor)) ?? d.paletteAnchor
         self.linkBehavior = (try? c.decode(String.self, forKey: .linkBehavior)) ?? d.linkBehavior
         self.ephemeralDefault = (try? c.decode(String.self, forKey: .ephemeralDefault)) ?? d.ephemeralDefault
@@ -369,7 +364,6 @@ public struct LilConfig: Codable, Sendable {
         case version
         case primaryBrowser
         case defaultBrowser // v0.3 read compatibility; never encoded by v0.4
-        case fallbackBrowser
         case paletteAnchor
         case linkBehavior
         case ephemeralDefault
@@ -385,7 +379,6 @@ public struct LilConfig: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(version, forKey: .version)
         try c.encode(primaryBrowser, forKey: .primaryBrowser)
-        try c.encode(fallbackBrowser, forKey: .fallbackBrowser)
         try c.encode(paletteAnchor, forKey: .paletteAnchor)
         try c.encode(linkBehavior, forKey: .linkBehavior)
         try c.encode(ephemeralDefault, forKey: .ephemeralDefault)
