@@ -4,6 +4,8 @@ Opening a lil from another app also raised the browser window the user last used
 
 When the browser's top window is on another display than the new lil, this takes two turns: the first makes the lil the browser's top window, then the app that was in front comes back for a moment, and the second gives the lil key. A single turn fails there, and two turns fail when they share a display, so the host checks which case it is.
 
+That order needs the extension to be the one that closes the lil. ⌘W would be the browser's, so a small script in each lil's pages takes the key and asks the extension to close the window.
+
 ## Considered options
 
 - **`NSRunningApplication.activate` and `open -a`**: what v0.4 did. macOS refuses the first from a faceless host, and both raise every window.
@@ -14,3 +16,5 @@ When the browser's top window is on another display than the new lil, this takes
 ## Consequences
 
 The calls are looked up at run time. If a macOS release drops them, lils still open and close, with the old sibling windows coming along. The Mac App Store is out, as it already was for an app that writes native-messaging manifests.
+
+The red button is the browser's own. Nothing tells the extension before that close starts, so one sibling window can still come up over the app the user returns to.

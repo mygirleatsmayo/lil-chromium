@@ -5,6 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import { boot } from "./harness.js";
 import { fixture } from "./fixture.js";
 
@@ -134,4 +136,91 @@ test("a lil whose source lil is gone returns where the source lil came from", as
   await env.message({ action: "closeWindow" }, sender(nested));
 
   assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+});
+
+test("a lil reopened in incognito returns where the first one came from", async () => {
+  const env = await bootInBackground();
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.message({ action: "reopenIncognito", url: lil.tabs[0].url }, sender(lil));
+  await env.flush();
+  const incognito = env.windows().find((win) => win.incognito);
+  assert.ok(incognito);
+  await env.message({ action: "closeWindow" }, sender(incognito));
+
+  assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
+});
+
+test("a close that reports its focus gone first still gives focus back", async () => {
+  const env = await bootInBackground({ handoffFirst: true });
+  await env.chrome.windows.create({ url: "https://sibling.example/", type: "normal", focused: false });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.closeTab(lil.tabs[0].id);
+  assert.deepEqual(requests(env, "restore-focus"), [
+    { type: "restore-focus", priorContext: fixture("message-open-prior-context").priorContext },
+  ]);
+});
+
+test("a lil that closes after the user left it moves no focus", async () => {
+  const env = await bootInBackground({ handoffFirst: true, clock: true });
+  const sibling = await env.chrome.windows.create({ url: "https://sibling.example/", type: "normal", focused: false });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.chrome.windows.update(sibling.id, { focused: true });
+  await env.clock.advance(1000);
+  await env.closeTab(lil.tabs[0].id);
+  assert.deepEqual(requests(env, "restore-focus"), []);
+});
+
+test("a lil whose page asks about unsaved changes comes back, and still returns focus when it closes", async () => {
+  let unsaved = true;
+  const env = await bootInBackground({ holdsWindowOpen: () => unsaved });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const close = () => env.message({ action: "closeWindow" }, sender(lil));
+
+  await close();
+  assert.equal(lilAt(env, "https://example.com/from-mail").focused, true);
+
+  unsaved = false;
+  await close();
+  assert.equal(requests(env, "restore-focus").length, 2);
+  assert.equal(lilAt(env, "https://example.com/from-mail"), undefined);
+});
+
+test("only documents in a lil get the close key", async () => {
+  const env = await bootInBackground();
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });
+  await env.deliver(fixture("message-open-prior-context"));
+  const lil = lilAt(env, "https://example.com/from-mail");
+
+  await env.committed({ tabId: normal.tabs[0].id, documentId: "ordinary" });
+  await env.committed({ tabId: lil.tabs[0].id, documentId: "page" });
+  await env.committed({ tabId: lil.tabs[0].id, frameId: 7, documentId: "frame" });
+  await env.flush();
+  const watched = env.journal().filter((e) => e.files?.includes("close-key.js"));
+  assert.deepEqual(JSON.parse(JSON.stringify(watched.map((e) => e.target.documentIds))), [["page"], ["frame"]]);
+});
+
+test("⌘W closes through the worker unless the page or a dead extension claims it", () => {
+  const source = fs.readFileSync(new URL("../close-key.js", import.meta.url), "utf8");
+  function press(event, runtimeId = "lil") {
+    const sent = [];
+    let onKeydown;
+    const chrome = { runtime: { id: runtimeId, sendMessage: (msg) => sent.push(msg.action) } };
+    vm.runInNewContext(source, { chrome, addEventListener: (_, listener) => (onKeydown = listener) });
+    const key = { key: "w", metaKey: true, isTrusted: true, defaultPrevented: false, ...event };
+    key.preventDefault = () => (key.defaultPrevented = true);
+    onKeydown(key);
+    return { sent, kept: key.defaultPrevented };
+  }
+  assert.deepEqual(press({}), { sent: ["closeWindow"], kept: true });
+  assert.deepEqual(press({ key: "W", shiftKey: true }), { sent: ["closeWindow"], kept: true });
+  assert.deepEqual(press({ defaultPrevented: true }).sent, []);
+  assert.deepEqual(press({ metaKey: false }), { sent: [], kept: false });
+  assert.deepEqual(press({}, null), { sent: [], kept: false });
 });

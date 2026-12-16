@@ -6,6 +6,7 @@
 # Contains:  Contents/MacOS/LilChromiumApp    (menu-bar agent, CFBundleExecutable)
 #            Contents/MacOS/lilchromium-host  (native messaging host)
 #            Contents/Resources/extension     (the extension this build speaks to)
+#            Contents/Resources/Assets.car    (the app icon)
 #            Contents/Info.plist, Contents/PkgInfo
 #
 # Requirements: a Swift toolchain (swift build) on macOS. Run from anywhere.
@@ -22,10 +23,12 @@ source "${SCRIPT_DIR}/channel.sh"
 APP_EXECUTABLE="LilChromiumApp"
 HOST_EXECUTABLE="lilchromium-host"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd)"
-VERSION="$(git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null || true)"
-if [[ -z "${VERSION}" ]]; then
-  VERSION="0.0.0+unknown"
-fi
+# App and extension ship as one product, so they share one version: the
+# extension manifest's. The build number is the commit count, which macOS and
+# any updater can compare; the commit says exactly what was built.
+VERSION="$(plutil -extract version raw "${REPO_ROOT}/extension/manifest.json")"
+BUILD="$(git -C "${REPO_ROOT}" rev-list --count HEAD)"
+COMMIT="$(git -C "${REPO_ROOT}" describe --always --dirty --exclude '*')"
 
 BUILD_DIR="${MAC_DIR}/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
@@ -34,7 +37,7 @@ MACOS_DIR="${CONTENTS}/MacOS"
 RESOURCES_DIR="${CONTENTS}/Resources"
 
 # --- Build -------------------------------------------------------------------
-echo "==> Version ${VERSION}"
+echo "==> Version ${VERSION} (${BUILD}, ${COMMIT})"
 echo "==> Building (swift build -c release) in ${MAC_DIR}"
 ( cd "${MAC_DIR}" && swift build -c release )
 
@@ -70,6 +73,28 @@ if [[ -n "${LIL_CHANNEL}" ]]; then
   plutil -replace key -string "${EXTENSION_KEY}" "${EXTENSION_DIR}/manifest.json"
 fi
 
+# --- Icons -------------------------------------------------------------------
+# A channel build takes the same artwork in the channel's colors. The app icon
+# compiles to Assets.car for macOS 26 and later and an .icns for older ones.
+# actool ships with Xcode, not with the command-line tools, and takes absolute
+# paths only.
+ICON="${BUILD_DIR}/AppIcon.icon"
+rm -rf "${ICON}"
+cp -R "${REPO_ROOT}/brand/AppIcon.icon" "${ICON}"
+if [[ -n "${LIL_CHANNEL}" ]]; then
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/icon.json" "${ICON}/"
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/"icon-*.png "${EXTENSION_DIR}/assets/"
+fi
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "${ICON}" --app-icon AppIcon \
+    --compile "${RESOURCES_DIR}" --platform macosx --target-device mac \
+    --minimum-deployment-target 13.0 \
+    --output-partial-info-plist "${BUILD_DIR}/icon.plist" --errors --warnings >/dev/null
+else
+  echo "warning: no Xcode, so this build has no app icon" >&2
+fi
+rm -rf "${ICON}" "${BUILD_DIR}/icon.plist"
+
 # --- Info.plist --------------------------------------------------------------
 # CFBundleURLTypes (http+https) + CFBundleDocumentTypes (public.html/xhtml) are
 # what make macOS list the app in the default-browser picker (verified: both
@@ -91,6 +116,10 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 	<key>CFBundleDisplayName</key>
 	<string>${APP_NAME}</string>
 ${CHANNEL_PLIST}
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>${APP_EXECUTABLE}</string>
 	<key>CFBundlePackageType</key>
@@ -98,7 +127,9 @@ ${CHANNEL_PLIST}
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>${VERSION}</string>
+	<string>${BUILD}</string>
+	<key>LilCommit</key>
+	<string>${COMMIT}</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>

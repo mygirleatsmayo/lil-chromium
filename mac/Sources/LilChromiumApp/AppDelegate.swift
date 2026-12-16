@@ -1,11 +1,10 @@
 import AppKit
-import Carbon.HIToolbox
 import LilShared
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
-    private var statusItem: NSStatusItem?
+    private var statusMenu: StatusMenu?
     private let palette = PaletteController()
 
     // Dedupe: default-browser opens may arrive via BOTH application(_:open:)
@@ -34,88 +33,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Scan installed browsers, merge into config (preserving user choices),
         // and persist so hosts/extension see current truth.
-        let merged = BrowserCatalog.merged(into: LilConfig.load())
-        merged.save()
+        let store = SettingsStore.shared
+        if isFirstRun, let primary = BrowserCatalog.suggestedPrimary(
+            from: store.config.knownBrowsers,
+            defaultBrowserBundleId: SystemStatus.shared.defaultBrowserBundleId
+        ) {
+            store.config.primaryBrowser = primary
+        }
 
         // Install the menu bar BEFORE anything can take focus: it is what makes
         // ⌘, and the standard Edit commands work at all (see MainMenu).
         NSApp.mainMenu = MainMenu.make(target: self)
 
-        setupStatusItem()
-        registerHotKey()
-        OpenRouter.startActivationHistory()
-
-        // First launch with no config: open Settings for onboarding.
-        if isFirstRun {
-            SettingsWindowController.show()
-        }
-    }
-
-    // MARK: - Status item / menu
-
-    private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            // SF Symbol; falls back gracefully if unavailable.
-            // A channel build shows two sparkles, so both icons can be told apart.
-            button.image = NSImage(systemSymbolName: LilChannel.current.name == nil ? "sparkle" : "sparkles",
-                                   accessibilityDescription: LilChannel.current.displayName)
-            button.image?.isTemplate = true
-        }
-
-        let menu = NSMenu()
-
-        let newWindow = NSMenuItem(
-            title: "New Lil",
-            action: #selector(showPalette),
-            keyEquivalent: PaletteShortcut.menuKey
-        )
-        newWindow.keyEquivalentModifierMask = PaletteShortcut.modifiers
-        newWindow.target = self
-        menu.addItem(newWindow)
-
-        let settings = NSMenuItem(
-            title: "Settings…",
-            action: #selector(showSettings),
-            keyEquivalent: ","
-        )
-        settings.keyEquivalentModifierMask = [.command]
-        settings.target = self
-        menu.addItem(settings)
-
-        let setDefault = NSMenuItem(
-            title: "Set as Default Browser…",
-            action: #selector(setAsDefaultBrowser),
-            keyEquivalent: ""
-        )
-        setDefault.target = self
-        menu.addItem(setDefault)
-
-        menu.addItem(.separator())
-
-        let quit = NSMenuItem(title: "Quit", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-
-        item.menu = menu
-        self.statusItem = item
-    }
-
-    // MARK: - Hotkey
-
-    private func registerHotKey() {
-        GlobalHotKey.shared.register { [weak self] in
-            // Carbon dispatches on the main run loop; hop to main to be safe.
+        statusMenu = StatusMenu(target: self)
+        GlobalHotKey.shared.start(
+            store.config.paletteShortcut ?? LilChannel.current.defaultPaletteShortcut
+        ) { [weak self] in
+            // Out of Carbon's handler before any window work.
             DispatchQueue.main.async { self?.palette.toggle() }
         }
+        OpenRouter.startActivationHistory()
+
+        if isFirstRun { WelcomeWindowController.show() }
+    }
+
+    /// Opening the app again (Finder, Spotlight) is the way back in when macOS
+    /// has no room for the status item.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if WelcomeWindowController.isVisible {
+            WelcomeWindowController.show()
+        } else {
+            showSettings()
+        }
+        return false
     }
 
     // MARK: - Menu actions
     //
-    // The ones the application menu bar also targets are internal rather than
-    // private, so MainMenu can name them.
+    // Shared by the status menu and the application menu bar (MainMenu).
 
-    @objc private func showPalette() {
+    @objc func showPalette() {
         palette.show()
     }
 
@@ -123,31 +80,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         palette.requestSettings()
     }
 
-    @objc func quit() {
-        GlobalHotKey.shared.unregister()
-        NSApp.terminate(nil)
+    @objc func showAbout() {
+        palette.close()
+        SettingsWindowController.show(.about)
+    }
+
+    @objc func fixConnection() {
+        ConnectionMonitor.shared.connection?.fix?.perform()
     }
 
     @objc func setAsDefaultBrowser() {
-        // Verified: NSWorkspace.setDefaultApplication(at:toOpenURLsWithScheme:)
-        // is async/throws on macOS 12+. Only "http" is needed (setting "https"
-        // typically errors); the system shows a confirmation dialog.
-        let bundleURL = Bundle.main.bundleURL
-        // Verified label is `completion:` (not `completionHandler:`) for this
-        // overload on macOS 12+.
-        NSWorkspace.shared.setDefaultApplication(
-            at: bundleURL,
-            toOpenURLsWithScheme: "http",
-            completion: { error in
-                if let error = error {
-                    NSLog("lil-chromium: setDefaultApplication(http) failed: \(error)")
-                }
+        Task {
+            // There is no window to show a failure in, so open the one that does.
+            if await !SystemStatus.shared.becomeDefaultBrowser() {
+                palette.close()
+                SettingsWindowController.show(.general)
             }
-        )
+        }
     }
 
-    // Launch-at-Login (SMAppService) now lives in the Settings window
-    // (SettingsStore.launchAtLogin).
+    @objc func quit() {
+        NSApp.terminate(nil)
+    }
 
     // MARK: - URL intake
 

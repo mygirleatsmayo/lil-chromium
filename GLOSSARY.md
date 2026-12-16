@@ -40,6 +40,22 @@ _Avoid_: Opener, creation-time predecessor, previous browser window
 The feature and resource-saving inactive state from which a lil can later wake. User-facing actions say “Let This Lil Nap” and “Wake This Lil.”
 _Avoid_: Nap this lil, Sleep, sleeping lil
 
+**Promotion**:
+Moving a lil's page into a normal tab, in the host browser or another one. The lil closes.
+_Avoid_: Open in browser, pop out, convert to tab
+
+**Palette**:
+The floating search panel, opened by a global shortcut, that opens history pages, typed addresses, and searches as lils.
+_Avoid_: Launcher, command bar, Lil palette
+
+**Origin row**:
+A palette row for a host and port you visited, not for one page of it. The http and https versions, with or without `www.`, count as one origin.
+_Avoid_: Site row, host row
+
+**Hoverbar**:
+The bar inside a lil that holds its navigation, address field, and menu. It stays hidden until the pointer enters the reveal zone or the user presses ⌘L.
+_Avoid_: Toolbar, title bar, omnibox, hover bar
+
 **Reveal zone**:
 The configurable top-edge region of a lil's web content that reveals its hoverbar.
 _Avoid_: Expose target, hit target

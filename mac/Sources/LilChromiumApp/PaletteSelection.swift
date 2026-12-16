@@ -18,11 +18,13 @@ struct PaletteSelection {
     private var rowCount = 0
 
     /// The list was rebuilt. A new query (or a fresh open) sends the selection
-    /// back to the top; otherwise it is clamped. Hover is cleared: the caller
-    /// re-reports the row under the pointer once the new rows are laid out.
-    mutating func rowsChanged(count: Int, resetSelection: Bool) {
+    /// back to the top. Otherwise it follows the selected row to its new place,
+    /// `movedTo`, and is clamped when that row is gone. Hover is cleared: the
+    /// caller re-reports the row under the pointer once the new rows are laid
+    /// out.
+    mutating func rowsChanged(count: Int, resetSelection: Bool, movedTo: Int? = nil) {
         rowCount = max(count, 0)
-        selected = resetSelection ? 0 : min(selected, max(rowCount - 1, 0))
+        selected = resetSelection ? 0 : min(movedTo ?? selected, max(rowCount - 1, 0))
         hovered = nil
     }
 

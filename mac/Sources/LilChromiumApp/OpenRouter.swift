@@ -14,7 +14,7 @@ import LilShared
 enum OpenRouter {
 
     /// The primary screen (the one whose frame origin is (0,0)), falling back to
-    /// NSScreen.main. Used for the Y flip and for palette anchoring.
+    /// NSScreen.main. Used for the Y flip.
     static var primaryScreen: NSScreen? {
         NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.main
     }
@@ -121,8 +121,8 @@ enum OpenRouter {
     }
 
     /// Fallback when no relay answered: launch the URL in a real browser by
-    /// bundle id, in order — configured Primary, then the first installed known
-    /// browser. NEVER `NSWorkspace.shared.open(url)` bare: this app IS the
+    /// bundle id, in order — configured Primary, then the first installed
+    /// supported browser. NEVER `NSWorkspace.shared.open(url)` bare: this app IS the
     /// system default HTTP handler, so a bare open would route straight back to
     /// us (infinite loop). If nothing can be launched the link is dropped
     /// (logged) rather than looping.
@@ -131,25 +131,12 @@ enum OpenRouter {
         openFirstAvailable(url, bundleIds: launchBundleIds(config: .load()), ws: NSWorkspace.shared)
     }
 
-    /// The ordered launch candidates for a config snapshot (PROTOCOL.md routing
-    /// steps 3–4): primary browser, then every installed known browser.
-    /// Deduped; slugs with no known bundle id drop out.
-    static func launchBundleIds(config cfg: LilConfig) -> [String] {
-        var candidates: [String] = []
-        func append(_ bundleId: String?) {
-            guard let bid = bundleId, !bid.isEmpty, !candidates.contains(bid) else { return }
-            candidates.append(bid)
-        }
-        func appendBundleId(forSlug slug: String) {
-            guard !slug.isEmpty else { return }
-            append(BrowserTable.bundleId(forSlug: slug))
-        }
-        appendBundleId(forSlug: cfg.primaryBrowser)
-        // Then any installed known browser from the config scan.
-        for kb in cfg.knownBrowsers where kb.installed {
-            append(BrowserTable.bundleId(forSlug: kb.slug))
-        }
-        return candidates
+    /// The ordered launch candidates (PROTOCOL.md routing steps 3–4): Primary,
+    /// then the whole catalog. `openFirstAvailable` skips what is not installed,
+    /// so a stale or empty `knownBrowsers` scan never drops a link.
+    static func launchBundleIds(config: LilConfig) -> [String] {
+        let primary = BrowserTable.bundleId(forSlug: config.primaryBrowser)
+        return [primary].compactMap { $0 } + BrowserTable.all.map(\.bundleId).filter { $0 != primary }
     }
 
     /// Try each bundle id in order; launch with the first one Launch Services

@@ -21,11 +21,13 @@ import LilShared
 @MainActor
 final class LilFronter {
     private let browser: pid_t
-    /// Request id -> the app that was in front before turn one.
+    private let activationHistory: ActivationHistory
+    /// Request id -> the app the user was in before turn one.
     private var wasInFront: [String: pid_t] = [:]
 
-    init(browser: pid_t) {
+    init(browser: pid_t, activationHistory: ActivationHistory) {
         self.browser = browser
+        self.activationHistory = activationHistory
     }
 
     func front(_ request: FrontLilMessage) async -> FocusLilMessage {
@@ -34,12 +36,16 @@ final class LilFronter {
             return FocusLilMessage(id: request.id, again: false)
         }
         // Without a Space per display there is only one active display.
-        guard NSScreen.screensHaveSeparateSpaces,
-              let app = NSWorkspace.shared.frontmostApplication?.processIdentifier, app != browser,
+        guard !Self.displaysShareOneSpace,
+              let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier, inFront != browser,
               let lil = await windowToRaise(at: CGRect(request.bounds)),
               FrontProcess.bringForward(browser, window: lil)
         else { return FocusLilMessage(id: request.id, again: false) }
-        wasInFront[request.id] = app
+        // A link from another app leaves Lil Chromium in front, which has no
+        // window to take key: the browser would keep it through turn two.
+        // verified: Chrome 159 on macOS 27, 2026-12-16 — 12/12 opens failed that
+        // way, with no focus change reported between the turns.
+        wasInFront[request.id] = activationHistory.lastExternal?.pid ?? inFront
         await waitUntilFront(browser)
         return FocusLilMessage(id: request.id, again: true)
     }
@@ -65,6 +71,14 @@ final class LilFronter {
         while !isDone(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(2))
         }
+    }
+
+    /// "Displays have separate Spaces" is off in System Settings.
+    // verified: macOS 27, 2026-12-15 — NSScreen.screensHaveSeparateSpaces says
+    // false for either setting in a process that, like this host, has no
+    // NSApplication. This default is what the setting writes.
+    private static var displaysShareOneSpace: Bool {
+        UserDefaults(suiteName: "com.apple.spaces")?.bool(forKey: "spans-displays") ?? false
     }
 
     // MARK: - Placement

@@ -28,6 +28,7 @@ enum MainMenu {
         let mainMenu = NSMenu()
         mainMenu.addItem(submenu(applicationMenu(target: target)))
         mainMenu.addItem(submenu(editMenu()))
+        mainMenu.addItem(submenu(viewMenu()))
         mainMenu.addItem(submenu(windowMenu()))
         return mainMenu
     }
@@ -37,7 +38,7 @@ enum MainMenu {
     private static func applicationMenu(target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: appName)
         menu.addItem(item("About \(appName)",
-                          #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+                          #selector(AppDelegate.showAbout), target: target))
         menu.addItem(.separator())
         // ⌘, is the reason this menu bar exists — it must live here, not only on
         // the status item, for the standard shortcut to work.
@@ -70,14 +71,24 @@ enum MainMenu {
         return menu
     }
 
-    /// Window commands for the Settings window. `NSApp.windowsMenu` is
+    /// ⌘1…⌘5 switch Settings panes. Nil-targeted: only the Settings window
+    /// answers, so the keys do nothing anywhere else.
+    private static func viewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        for (index, pane) in SettingsPane.allCases.enumerated() {
+            let item = item(pane.title, #selector(SettingsPanesController.selectSettingsPane(_:)), key: "\(index + 1)")
+            item.tag = index
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// Window commands for Settings and Welcome, neither of which minimizes or
+    /// zooms. `NSApp.windowsMenu` is
     /// deliberately NOT set: an agent app has no meaningful window list, and the
     /// palette is a borderless panel that should never be listed.
     private static func windowMenu() -> NSMenu {
         let menu = NSMenu(title: "Window")
-        menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m"))
-        menu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
-        menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), key: "w"))
         return menu
     }

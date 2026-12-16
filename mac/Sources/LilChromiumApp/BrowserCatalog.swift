@@ -66,6 +66,21 @@ enum BrowserCatalog {
         known.filter(\.installed)
     }
 
+    /// The Primary browser for someone who has never chosen: the default browser
+    /// they already use if it is a catalogued one, else the built-in default,
+    /// else the first one installed. Nil when there is none.
+    static func suggestedPrimary(
+        from known: [KnownBrowser],
+        defaultBrowserBundleId: String?
+    ) -> String? {
+        let installed = installedChoices(from: known)
+        let preferred = [defaultBrowserBundleId, BrowserTable.bundleId(forSlug: LilConfig.defaults.primaryBrowser)]
+        for bundleId in preferred {
+            if let match = installed.first(where: { $0.bundleId == bundleId }) { return match.slug }
+        }
+        return installed.first?.slug
+    }
+
     /// True when `slug` resolves to an installed browser in `config`.
     static func isInstalled(_ slug: String, in config: LilConfig) -> Bool {
         config.knownBrowsers.first(where: { $0.slug == slug })?.installed ?? false

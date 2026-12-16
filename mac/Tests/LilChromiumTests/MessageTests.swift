@@ -309,6 +309,17 @@ struct MessageTests {
 
     /// The host validates rather than trusts: a malformed edit degrades to empty
     /// fields, which its handler drops.
+    /// Both sides of Remove from History match the shared fixtures (issue #57).
+    @Test(.bug(id: 57)) func historyDeleteMatchesTheSharedFixtures() throws {
+        func matches(_ message: some Encodable, _ fixture: String) throws -> Bool {
+            try jsonObject(LilCodec.encode(message)) as NSDictionary == jsonObject(Fixture.data(fixture)) as NSDictionary
+        }
+        let urls = ["http://example.com/pricing", "https://www.example.com/pricing"]
+        #expect(try matches(HistoryDeleteMessage(id: "d-1", urls: urls), "message-history-delete"))
+        #expect(try matches(HistoryDeletedMessage(id: "d-1"), "message-history-deleted"))
+        #expect(try matches(HistoryDeletedMessage(id: "d-1", error: .historyDeleteFailed), "message-history-deleted-failed"))
+    }
+
     @Test func whitelistOpDecodesDefensively() throws {
         let msg = try LilCodec.decode(WhitelistOpMessage.self, from: Data(#"{"type":"whitelist-op"}"#.utf8))
 

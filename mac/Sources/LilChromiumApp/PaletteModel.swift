@@ -2,7 +2,7 @@ import AppKit
 import LilShared
 
 /// A single selectable row in the palette.
-struct PaletteRow {
+struct PaletteRow: Equatable {
     enum Kind {
         case history     // a page or origin match (favicon)
         case openURL     // "Open <url>" — input parses as a URL (globe/arrow)
@@ -20,6 +20,43 @@ struct PaletteRow {
     /// (`localhost:3000`). Inline completion completes the field to it.
     /// Only history rows carry it.
     let origin: Ranking.Origin?
+
+    /// Whether a history row stands for its whole origin rather than one page.
+    var isSite = false
+}
+
+/// The line the palette shows in place of history rows, when it has none. Each
+/// names one reason and offers at most one action.
+enum PaletteStatus: Equatable {
+    /// The first snapshot is on its way.
+    case loading
+    /// There is no snapshot, and the browser that would give one isn't running.
+    case browserClosed(name: String)
+    /// There is no snapshot, and the browser runs without the extension.
+    case disconnected(name: String)
+    /// The snapshot is empty.
+    case noHistory(windowDays: Int)
+    case noMatch
+
+    var text: String {
+        switch self {
+        case .loading: "Loading history…"
+        case .browserClosed(let name): "\(name) isn’t open, so there’s no history to show."
+        case .disconnected(let name): "\(name)’s Lil Chromium extension isn’t connected."
+        case .noHistory(windowDays: 0): "No history yet"
+        case .noHistory(windowDays: 1): "No history from the last day"
+        case .noHistory(let days): "No history from the last \(days) days"
+        case .noMatch: "No matches in history"
+        }
+    }
+
+    var actionTitle: String? {
+        switch self {
+        case .browserClosed(let name): "Open \(name)"
+        case .disconnected: "Try Again"
+        case .loading, .noHistory, .noMatch: nil
+        }
+    }
 }
 
 /// The fully resolved action produced by pressing Return in the palette.
@@ -33,7 +70,7 @@ struct PaletteAction: Equatable {
     let kind: Kind
     let url: String
     let incognito: Bool
-    let hint: String
+    let hint: PaletteHint
 }
 
 /// One query's rows and inline type-ahead origin, from a single ranking pass.
@@ -168,6 +205,17 @@ final class PaletteModel {
 
     private(set) var index: Ranking.HistoryIndex = .empty
 
+    /// The browser the snapshot came from; nil until one lands.
+    private(set) var source: String?
+    /// Why there is no snapshot, once a refresh failed. Never shown over a
+    /// snapshot, however old.
+    var outage: PaletteStatus?
+    /// `history.windowDays`, for the empty-history line.
+    var windowDays = HistoryConfig.defaults.windowDays
+
+    private var removals = PaletteRemovals()
+    private var removed = Ranking.Removed()
+
     /// Row budget and word matching (issue #43). Cached per palette open like
     /// `searchEngine`. `maxResults` counts every row and arrives clamped.
     var config: PaletteConfig = .defaults
@@ -187,6 +235,7 @@ final class PaletteModel {
         copy.index = index
         copy.searchEngine = searchEngine
         copy.config = config
+        copy.removed = removed
         return copy
     }
 
@@ -208,11 +257,18 @@ final class PaletteModel {
     /// Install `index` unless a newer refresh began after `ticket`'s, so an
     /// older refresh that lands last never replaces a newer snapshot.
     @discardableResult
-    func install(_ index: Ranking.HistoryIndex, from ticket: RefreshTicket) -> Bool {
+    func install(_ index: Ranking.HistoryIndex, from ticket: RefreshTicket, browser: String = "") -> Bool {
         guard ticket.number == newestRefresh else { return false }
         self.index = index
+        source = browser
+        outage = nil
+        removals.snapshotInstalled(refresh: ticket.number)
+        updateRemoved()
         return true
     }
+
+    /// Whether `ticket`'s refresh is still the newest.
+    func isNewest(_ ticket: RefreshTicket) -> Bool { ticket.number == newestRefresh }
 
     /// Begin a ranking; every earlier ranking is now out of date.
     func beginRanking() -> RankingTicket {
@@ -231,6 +287,47 @@ final class PaletteModel {
         ticket.number == newestRanking ? results : nil
     }
 
+    // MARK: - Remove from History (issue #57)
+
+    /// What removing `row` takes out, or nil for a row that isn't history.
+    func removal(of row: PaletteRow) -> PaletteRemoval? {
+        guard row.kind == .history, let source,
+              let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
+        let pages = index.pages(of: entry).filter { !removed.pages.contains($0) }
+        return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
+                              pages: Set(pages), urls: index.urls(of: pages), browser: source)
+    }
+
+    /// The removal Undo takes back now.
+    var undoableRemoval: PaletteRemoval? { removals.undoable }
+
+    /// Hide everything `removal` covers. Nothing is deleted yet.
+    func remove(_ removal: PaletteRemoval) {
+        removals.add(removal)
+        updateRemoved()
+    }
+
+    func undoRemoval() -> PaletteRemoval? {
+        defer { updateRemoved() }
+        return removals.undo()
+    }
+
+    /// The removals to delete now; they can't be undone any more.
+    func beginDeleting() -> [PaletteRemoval] { removals.beginDeleting() }
+
+    /// Their delete ended. A failed one brings the rows back.
+    func finishDeleting(_ deleting: [PaletteRemoval], deleted: Bool) {
+        removals.finishDeleting(deleting, deleted: deleted, newestRefresh: newestRefresh)
+        updateRemoved()
+    }
+
+    /// Whether `origin` has no page left, so nothing of it should stay behind.
+    func isGone(_ origin: Ranking.Origin) -> Bool { removed.origins.contains(origin) }
+
+    private func updateRemoved() {
+        removed = Ranking.Removed(pages: removals.pages, from: removals.origins, in: index)
+    }
+
     /// Resolve Return at the native palette boundary. Unsupported modifier
     /// combinations return nil so extra keys cannot fall through to an action.
     func action(
@@ -243,7 +340,7 @@ final class PaletteModel {
             return searchAction(
                 for: query.trimmingWhitespace(),
                 incognito: incognito,
-                hint: incognito ? "⇧⌘⏎ Search Incognito" : "⇧⏎ Search"
+                keys: .return(chord)
             )
         }
         let incognito: Bool
@@ -262,20 +359,26 @@ final class PaletteModel {
                 kind: .settings,
                 url: selectedRow.actionURL,
                 incognito: false,
-                hint: "⏎ Settings"
+                hint: PaletteHint(title: "Open Settings", keys: .return(.plain))
             )
         }
 
-        let kind: PaletteAction.Kind = selectedRow.kind == .search ? .search : .open
-        let verb = kind == .search ? "Search" : "Open"
-        let shortcut = incognito ? "⌘⏎" : "⏎"
-        let suffix = incognito ? " Incognito" : ""
+        let searches = selectedRow.kind == .search
         return PaletteAction(
-            kind: kind,
+            kind: searches ? .search : .open,
             url: selectedRow.actionURL,
             incognito: incognito,
-            hint: "\(shortcut) \(verb)\(suffix)"
+            hint: PaletteHint(title: Self.returnTitle(searches: searches, incognito: incognito), keys: .return(chord))
         )
+    }
+
+    private static func returnTitle(searches: Bool, incognito: Bool) -> String {
+        switch (searches, incognito) {
+        case (true, false): "Search"
+        case (true, true): "Search in Incognito Lil"
+        case (false, false): "Open in Lil"
+        case (false, true): "Open in Incognito Lil"
+        }
     }
 
     /// What Return does right now: the selected row's action, never the
@@ -292,23 +395,23 @@ final class PaletteModel {
     }
 
     /// Resolve Tab: search for the typed text whatever row is selected (the
-    /// Raycast Tab-to-Quick-AI pattern). Same action as ⇧Return. The hint is
-    /// the input row's trailing `Search ⇥` label; nil (no action, no hint)
-    /// for an empty query.
+    /// Raycast Tab-to-Quick-AI pattern). Same action as ⇧Return. The hint sits
+    /// at the end of the input row; nil (no action, no hint) for an empty
+    /// query.
     func tabAction(for query: String) -> PaletteAction? {
         let trimmed = query.trimmingWhitespace()
         guard !trimmed.isEmpty else { return nil }
-        return searchAction(for: trimmed, incognito: false, hint: "Search ⇥")
+        return searchAction(for: trimmed, incognito: false, keys: .tab)
     }
 
     /// The forced-search action shared by ⇧Return, ⇧⌘Return, and Tab:
     /// search the configured engine for `query` (already trimmed).
-    private func searchAction(for query: String, incognito: Bool, hint: String) -> PaletteAction {
+    private func searchAction(for query: String, incognito: Bool, keys: PaletteKeys) -> PaletteAction {
         PaletteAction(
             kind: .search,
             url: searchRow(query).actionURL,
             incognito: incognito,
-            hint: hint
+            hint: PaletteHint(title: Self.returnTitle(searches: true, incognito: incognito), keys: keys)
         )
     }
 
@@ -347,16 +450,36 @@ final class PaletteModel {
         let rest = typedRows.filter {
             $0.kind != .history || !Ranking.isSamePage($0.actionURL, top.actionURL)
         }
-        return Array(([top] + rest).prefix(maxRows))
+        // Over budget, the weakest history goes: Search may be the last row.
+        var rows = [top] + rest
+        while rows.count > maxRows, let weakest = rows.lastIndex(where: { $0.kind == .history }) {
+            rows.remove(at: weakest)
+        }
+        return rows
+    }
+
+    /// The line to show under `rows` for `query`, when no history is among
+    /// them. Text that names a page or Settings has its answer, so a missing
+    /// match says nothing there.
+    func status(for query: String, rows: [PaletteRow]) -> PaletteStatus? {
+        let isOpening = query.trimmingWhitespace().isEmpty
+        if rows.contains(where: { $0.kind == .history }) || (isOpening && config.opening == .empty) { return nil }
+        if source == nil { return outage ?? .loading }
+        if isOpening { return .noHistory(windowDays: windowDays) }
+        return rows.first?.kind == .search ? .noMatch : nil
     }
 
     /// Compute the rows to display for `query`: Settings if the text names it;
     /// "Open <url>" if it is URL-like or names an origin in history; "Search
     /// {engine} for '<query>'"; then the history that matches, in the model's
-    /// order (`Ranking`). Empty query: the `maxRows` most frecent origins.
+    /// order (`Ranking`). Empty query: the first `maxRows` origins in the
+    /// order `palette.opening` names.
     ///
-    /// History never leads Search here. It does only as the field's inline
-    /// completion (`rows(for:typedRows:)`), as in Chromium and Firefox.
+    /// By default history never leads Search here. It does only as the field's
+    /// inline completion (`rows(for:typedRows:)`), as in Chromium and Firefox.
+    /// With `palette.searchRow` `"last"` plain text opens its best match, so
+    /// Search moves below history; it stays directly after an Open row, where
+    /// Return already goes to the URL.
     ///
     /// The autocomplete origin is the most frecent one that starts with the
     /// typed text, as Firefox's origin autofill picks it (`originQuery`,
@@ -367,7 +490,16 @@ final class PaletteModel {
         let trimmed = query.trimmingWhitespace()
 
         if trimmed.isEmpty {
-            return PaletteResults(rows: index.origins.prefix(maxRows).map(historyRow), autocompleteOrigin: nil)
+            let origins = switch config.opening {
+            case .frecent: index.origins
+            case .recent: index.originsByLastVisit
+            case .mostVisited: index.originsByVisits
+            case .empty: [Ranking.Entry]()
+            }
+            return PaletteResults(
+                rows: origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow),
+                autocompleteOrigin: nil
+            )
         }
 
         var rows: [PaletteRow] = []
@@ -376,7 +508,8 @@ final class PaletteModel {
         if SettingsAction.matchesQuery(trimmed) {
             rows.append(settingsRow())
         }
-        if let openURL = namedOrigin?.url ?? URLIntent.intent(of: trimmed).url {
+        let openURL = namedOrigin?.url ?? URLIntent.intent(of: trimmed).url
+        if let openURL {
             // Position 1 is the explicit "Open <url>" row (per contract).
             rows.append(PaletteRow(
                 kind: .openURL,
@@ -387,14 +520,15 @@ final class PaletteModel {
                 origin: nil
             ))
         }
-        rows.append(searchRow(trimmed))
-        rows += Ranking.rank(query: trimmed, index: index, limit: maxRows - rows.count, wordMatch: config.wordMatch)
-            .map(historyRow)
+        let history = Ranking.rank(query: trimmed, index: index, limit: maxRows - rows.count - 1,
+                                   wordMatch: config.wordMatch, without: removed).map(historyRow)
+        let searchFirst = config.searchRow == .first || openURL != nil
+        rows += searchFirst ? [searchRow(trimmed)] + history : history + [searchRow(trimmed)]
 
         let typed = trimmed.lowercased()
         return PaletteResults(
             rows: rows,
-            autocompleteOrigin: (namedOrigin ?? index.origins.first { $0.origin.text.hasPrefix(typed) })?.origin
+            autocompleteOrigin: (namedOrigin ?? firstOrigin { $0.text.hasPrefix(typed) })?.origin
         )
     }
 
@@ -406,7 +540,12 @@ final class PaletteModel {
     /// against visited URLs the same way (`HistoryURLProvider::VisitClassifier`).
     private func origin(named text: String) -> Ranking.Entry? {
         let text = text.lowercased()
-        return index.origins.first { $0.origin.text == text }
+        return firstOrigin { $0.text == text }
+    }
+
+    /// The most frecent origin, not removed, that `matches`.
+    private func firstOrigin(where matches: (Ranking.Origin) -> Bool) -> Ranking.Entry? {
+        index.origins.first { matches($0.origin) && !removed.contains($0) }
     }
 
     // MARK: - Row builders
@@ -418,13 +557,14 @@ final class PaletteModel {
             subtitle: displaySubtitle(for: r),
             actionURL: r.url,
             host: r.origin.host,
-            origin: r.origin
+            origin: r.origin,
+            isSite: r.isOrigin
         )
     }
 
     /// The origin row for `origin`, as ranking would show it.
     private func originRow(for origin: Ranking.Origin) -> PaletteRow? {
-        index.origins.first { $0.origin == origin }.map(historyRow)
+        firstOrigin { $0 == origin }.map(historyRow)
     }
 
     private func settingsRow() -> PaletteRow {

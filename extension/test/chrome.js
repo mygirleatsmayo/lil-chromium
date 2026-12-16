@@ -145,6 +145,8 @@ export function createChrome(options = {}) {
   const rejectWindowCreate = options.rejectWindowCreate || (() => false);
   // Fault injection: `rejectHistorySearch: true` ⇒ history.search rejects.
   const rejectHistorySearch = options.rejectHistorySearch === true;
+  // Fault injection: predicate over a URL; true ⇒ history.deleteUrl rejects.
+  const rejectHistoryDelete = options.rejectHistoryDelete || (() => false);
   // Fault injection: `scripting: false` omits chrome.scripting (permission absent);
   // rejectScripting predicate over tabId; true ⇒ executeScript rejects.
   const scriptingAvailable = options.scripting !== false;
@@ -163,6 +165,9 @@ export function createChrome(options = {}) {
   // true ⇒ the call rejects.
   const rejectTabUpdate = options.rejectTabUpdate || (() => false);
   const rejectTabRemove = options.rejectTabRemove || (() => false);
+  // A page that asks about unsaved changes: true ⇒ windows.remove(id) resolves
+  // and the window stays.
+  const holdsWindowOpen = options.holdsWindowOpen || (() => false);
   // Fault injection: predicate over the tabs.query filter; true ⇒ the call rejects.
   const rejectTabQuery = options.rejectTabQuery || (() => false);
   // Stall injection: when it returns a promise, storage.local.get snapshots,
@@ -335,19 +340,26 @@ export function createChrome(options = {}) {
   // verified: Helium, issue #30 live trace 2026-08-26 — `focus-changed` to the
   // sibling preceded `window-removed` in 26/26 focused closes.
   async function closeWindow(win) {
-    if (win.focused) {
-      const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id));
-      focusExclusive(next === undefined ? WINDOW_ID_NONE : next);
-      await events.windows.onFocusChanged.fire(next === undefined ? WINDOW_ID_NONE : next);
-    }
+    await handOffKey(win);
     windows.delete(win.id);
     forgetFocus(win.id);
     record("windows.remove", { windowId: win.id });
     await events.windows.onRemoved.fire(win.id);
   }
 
+  async function handOffKey(win) {
+    if (!win.focused) return;
+    const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id)) ?? WINDOW_ID_NONE;
+    focusExclusive(next);
+    await events.windows.onFocusChanged.fire(next);
+  }
+
+  // `handoffFirst`: the closing window hands key over before it reports its tab
+  // gone.
+  // verified: Chrome 159, 2026-12-15 — 3–6 ms before, on ⌘W and windows.remove.
   async function removeTab(tab, isWindowClosing) {
     const win = windows.get(tab.windowId);
+    if (win && options.handoffFirst && win.tabIds.length === 1) await handOffKey(win);
     if (win) win.tabIds = win.tabIds.filter((tid) => tid !== tab.id);
     tabs.delete(tab.id);
     record("tabs.remove", { tabId: tab.id });
@@ -547,6 +559,7 @@ export function createChrome(options = {}) {
       },
       async remove(id) {
         if (!windows.has(id)) return rejectMissing("window", id);
+        if (holdsWindowOpen(id)) return;
         const win = windows.get(id);
         for (const tabId of [...win.tabIds]) await removeTab(tabs.get(tabId), true);
         await closeWindow(win);
@@ -771,6 +784,11 @@ export function createChrome(options = {}) {
         if (typeof maxResults === "number" && maxResults > 0) items = items.slice(0, maxResults);
         return items.map((h) => ({ ...h }));
       },
+      // Removes every visit to exactly this URL; an unknown URL is not an error.
+      async deleteUrl({ url }) {
+        if (rejectHistoryDelete(url)) throw new Error("Url is invalid.");
+        for (let i = history.length - 1; i >= 0; i--) if (history[i].url === url) history.splice(i, 1);
+      },
     },
     system: {
       display: {
@@ -832,14 +850,14 @@ export function createChrome(options = {}) {
     },
     scripting: scriptingAvailable
       ? {
-          async executeScript({ target = {}, func, args = [] } = {}) {
+          async executeScript({ target = {}, func, files, args = [] } = {}) {
             const tabId = target.tabId;
             const tab = tabs.get(tabId);
             if (!tab) return rejectMissing("tab", tabId);
             if (rejectScripting(tabId)) {
               return Promise.reject(new Error("scripting.executeScript blocked"));
             }
-            record("scripting.executeScript", { tabId, args: [...args] });
+            record("scripting.executeScript", { tabId, args: [...args], ...(files && { files, target }) });
             if (typeof func !== "function") return [];
 
             const changeInfo = {};

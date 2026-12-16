@@ -35,6 +35,18 @@ struct BrowserCatalogTests {
         #expect(choices.contains { $0.installed == false } == false)
     }
 
+    /// Welcome starts from the browser the user already has, not from ours.
+    @Test func firstRunSuggestsTheBrowserAlreadyInUse() {
+        func suggested(installed: [String], defaultBrowser: String?) -> String? {
+            let known = BrowserCatalog.scan { installed.contains($0) ? URL(fileURLWithPath: "/tmp/\($0).app") : nil }
+            return BrowserCatalog.suggestedPrimary(from: known, defaultBrowserBundleId: defaultBrowser)
+        }
+        let chrome = "com.google.Chrome", helium = "net.imput.helium"
+        #expect(suggested(installed: [chrome, helium], defaultBrowser: chrome) == "chrome")
+        #expect(suggested(installed: [chrome], defaultBrowser: "com.apple.Safari") == "chrome")
+        #expect(suggested(installed: [], defaultBrowser: "com.apple.Safari") == nil)
+    }
+
     @Test func mergedReplacesKnownBrowsersWithTheFullScan() {
         var cfg = LilConfig.defaults
         cfg.knownBrowsers = [

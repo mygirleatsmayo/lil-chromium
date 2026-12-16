@@ -5,82 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>File access is off</title>
+    <link rel="stylesheet" href="card.css" />
     <style>
-      /* The card is the Lil Nap card (sleep.html) on a plain backdrop. */
-      * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-      }
-      :root {
-        color-scheme: light dark;
-        --backdrop: #e9e6f0;
-        --card: rgba(255, 255, 255, 0.94);
-        --card-shadow: 0 18px 60px rgba(58, 40, 92, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-        --fg: #1c1c1e;
-        --fg-soft: rgba(60, 60, 67, 0.78);
-        --tile: #f3f0f9;
-        --accent: #583c8c;
-        --accent-hover: #67499f;
-        --on-accent: #ffffff;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --backdrop: #1a1a1e;
-          --card: rgba(38, 38, 42, 0.94);
-          --card-shadow: 0 18px 60px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
-          --fg: #f2f2f7;
-          --fg-soft: rgba(235, 235, 245, 0.68);
-          --tile: #35303f;
-          --accent: #cbb8f0;
-          --accent-hover: #d9cbf6;
-          --on-accent: #241a38;
-        }
-      }
-      body {
-        min-height: 100vh;
-        display: flex;
-        padding: 24px;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-        background: var(--backdrop);
-        color: var(--fg);
-        user-select: none;
-        -webkit-user-select: none;
-      }
-      .badge {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: 360px;
-        max-width: 100%;
-        margin: auto; /* centers, and still scrolls from the top when short */
-        padding: 32px 32px 28px;
-        border-radius: 26px;
-        background: var(--card);
-        box-shadow: var(--card-shadow);
-        text-align: center;
-        animation: rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-      }
-      @keyframes rise {
-        from {
-          opacity: 0;
-          transform: translateY(10px) scale(0.98);
-        }
-        to {
-          opacity: 1;
-          transform: none;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .badge {
-          animation: none;
-        }
-      }
       .tile {
         width: 88px;
         height: 88px;
         border-radius: 20px;
-        background: var(--tile);
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
         color: var(--accent);
         display: flex;
         align-items: center;
@@ -100,44 +31,10 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .title {
-        margin-top: 20px;
-        font-size: 17px;
-        font-weight: 650;
-        letter-spacing: 0.1px;
-      }
-      .hint {
-        margin-top: 8px;
-        font-size: 13px;
-        line-height: 1.5;
-        color: var(--fg-soft);
-        text-wrap: balance;
-      }
-      button {
-        margin-top: 22px;
-        padding: 9px 20px;
-        border: 0;
-        border-radius: 10px;
-        font: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--on-accent);
-        background: var(--accent);
-      }
-      button:hover {
-        background: var(--accent-hover);
-      }
-      button:active {
-        opacity: 0.85;
-      }
-      button:focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: 3px;
-      }
     </style>
   </head>
   <body>
-    <main class="badge">
+    <main class="card">
       <div class="tile" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M13.5 3H7.5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" />
@@ -149,6 +46,7 @@
       <p class="hint">To open files in a lil, turn on “Allow access to file URLs” in the extension’s settings. Then open the file again.</p>
       <button id="allow" type="button">Allow Access</button>
     </main>
+    <script src="close-key.js"></script>
     <script src="file-access.js"></script>
   </body>
 </html>

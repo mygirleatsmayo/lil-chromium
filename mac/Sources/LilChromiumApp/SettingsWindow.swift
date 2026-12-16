@@ -1,580 +1,195 @@
 import AppKit
-import SwiftUI
-import ServiceManagement
 import LilShared
+import SwiftUI
 
-/// Single Settings size. The window is not resizable; the NSWindow contentRect
-/// and SettingsRoot's frame both use this, so first-placement origin is computed
-/// from the pane's real size rather than a leftover contentRect.
-private enum SettingsPaneSize {
-    static let size = CGSize(width: 440, height: 520)
+/// The Settings panes, in toolbar order. ⌘1…⌘5 follow the same order.
+enum SettingsPane: String, CaseIterable {
+    case general, palette, lils, lilNap, about
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .palette: return "Palette"
+        case .lils: return "Lils"
+        case .lilNap: return "Lil Nap"
+        case .about: return "About"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: return "gearshape"
+        case .palette: return "magnifyingglass"
+        case .lils: return "macwindow"
+        case .lilNap: return "moon.zzz"
+        case .about: return "info.circle"
+        }
+    }
+
+    @MainActor @ViewBuilder fileprivate var content: some View {
+        switch self {
+        case .general: GeneralSettings()
+        case .palette: PaletteSettings()
+        case .lils: LilSettings()
+        case .lilNap: LilNapSettings()
+        case .about: AboutSettings()
+        }
+    }
 }
 
-/// Liquid-glass mini Settings window (NSWindowController hosting a SwiftUI
-/// Form). Opens on first run (onboarding), from the status item, and from the
-/// menu bar's ⌘,. Skeleton adapted from research-v0.2.md §1.
+/// The Settings window: one standard macOS preferences window with toolbar
+/// panes, opened from the status item, the palette, a lil's menu, ⌘, and by
+/// opening the app again.
 ///
 /// Exactly one of these exists for the life of the process: the controller is
 /// never dropped and the window is not released on close, so every entry point
 /// reaches the same window.
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static var shared: SettingsWindowController?
 
     /// AppKit stores the frame under "NSWindow Frame <name>" in standard
-    /// defaults once the user moves or resizes the window. The name was changed
-    /// from v0.3's "SettingsWindow": that key already holds a stored frame for
-    /// existing users, which would suppress the first-placement code below.
+    /// defaults once the user moves the window.
     private static let frameAutosaveName = "LilChromiumSettings"
 
-    /// The store is held here so we can force a fresh config read every time the
-    /// window is (re)shown — the host may have edited config.json (whitelist-op)
-    /// while the window was closed OR merely hidden.
-    private let store = SettingsStore()
+    let panes = SettingsPanesController()
 
-    /// Show (creating if needed) the singleton Settings window. Always re-reads
-    /// config.json + re-scans installed browsers so the form reflects current
-    /// truth (e.g. a whitelist edited by the extension's context menus).
+    /// Show (creating if needed) the singleton Settings window, at `pane` or at
+    /// the pane the user last had open. Always re-reads config.json and the
+    /// installed browsers, so the form reflects current truth.
     ///
     /// Activating Lil Chromium is the only focus effect: no NSWorkspace open, no
     /// relay message, so showing Settings can never create or focus a normal
     /// browser window.
-    static func show() {
+    static func show(_ pane: SettingsPane? = nil) {
         let controller = shared ?? SettingsWindowController()
         shared = controller
-        controller.store.reload()
+        SettingsStore.shared.reload()
+        if let pane { controller.panes.select(pane) }
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private init() {
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: SettingsPaneSize.size),
-            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+    init() {
+        // Neither .miniaturizable nor .resizable: macOS dims both buttons.
+        let window = EscapableWindow(
+            contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
-        window.title = "Lil Chromium Settings"
-        window.toolbarStyle = .unified
-        window.toolbar = NSToolbar() // empty toolbar enables the glass title bar
+        window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: SettingsRoot(store: store))
-        // Apply the pane size after the hosting controller is attached so
-        // window.frame.size (used by first-placement) matches SettingsRoot,
-        // not a leftover contentRect. Window behavior was not observed.
-        window.setContentSize(SettingsPaneSize.size)
+        window.delegate = self
+        window.contentViewController = panes
+        panes.showPaneInWindow(animated: false)
 
         // verified: setFrameUsingName(_:) reads defaults directly and returns
         // false when nothing is stored, and setFrameAutosaveName(_:) does not
         // itself write a frame — but every frame change AFTER the name is set
         // does. So: restore the user's frame if one exists, otherwise do the
-        // first-run placement, and only THEN start autosaving. This only
-        // guarantees first placement under an autosave name nothing has ever
-        // written to; v0.3 stored a frame under "SettingsWindow", hence the
-        // new name above. (Probed on macOS 27, Xcode-beta toolchain.)
-        if !window.setFrameUsingName(Self.frameAutosaveName) {
-            Self.placeNearCenteredPalette(window)
+        // first-run placement, and only THEN start autosaving. (Probed on macOS
+        // 27, Xcode-beta toolchain.)
+        // `force` takes the stored size too, which keeps the stored top edge;
+        // the pane then sets its own height below that edge.
+        if window.setFrameUsingName(Self.frameAutosaveName, force: true) {
+            panes.showPaneInWindow(animated: false)
+        } else if let screen = PalettePlacement.activeScreen {
+            // Line up with a centered palette, on the palette's display.
+            window.setFrameOrigin(PalettePlacement.centeredOrigin(forSize: window.frame.size, on: screen))
         }
         window.setFrameAutosaveName(Self.frameAutosaveName)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// First presentation: line the window up with where a centered palette
-    /// would appear, instead of letting AppKit drop it against a screen edge.
-    /// Uses the palette's own screen source (OpenRouter.primaryScreen) so both
-    /// surfaces land on the same display.
-    private static func placeNearCenteredPalette(_ window: NSWindow) {
-        guard let screen = OpenRouter.primaryScreen ?? NSScreen.main else { return }
-        window.setFrameOrigin(
-            PalettePlacement.centeredOrigin(forSize: window.frame.size, on: screen)
-        )
+    // The user may come back from System Settings, or from a lil whose menu
+    // edited the whitelist.
+    func windowDidBecomeKey(_ notification: Notification) {
+        SettingsStore.shared.refresh()
+        SystemStatus.shared.refresh()
+        ConnectionMonitor.shared.refresh()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        SystemStatus.shared.dismissProblems()
     }
 }
 
-// MARK: - Config store (ObservableObject)
-
-/// Observable wrapper around LilConfig. Loads on init, re-scans installed
-/// browsers, and saves to config.json on every change. @AppStorage cannot be
-/// used because the config lives in a JSON file (which the host also writes),
-/// not UserDefaults — so we always read the file fresh, never cache in defaults.
+/// Toolbar panes, each as tall as its content. The window keeps its top edge and
+/// follows the selected pane's height, also while a pane changes.
 @MainActor
-final class SettingsStore: ObservableObject {
-    /// Persisting is suppressed while `reload()` swaps in a fresh disk copy, so
-    /// re-reading the file never immediately writes it straight back.
-    private var suppressSave = false
+final class SettingsPanesController: NSTabViewController {
 
-    /// Bumped by every `reload()`. Views observe it to re-seed local editing
-    /// buffers when the singleton window is presented again — `onAppear` only
-    /// fires once for a window that is never torn down.
-    @Published private(set) var reloadToken = 0
+    private static let lastPaneKey = "SettingsPane"
+    static let paneWidth: CGFloat = 500
 
-    @Published var config: LilConfig {
-        didSet {
-            guard !suppressSave else { return }
-            config.save()  // atomic, unknown-field-preserving (see ConfigMerge)
-            // Hot-apply (issue #12): publish the normalized full config to
-            // EVERY live relay so all browsers and lils converge at once.
-            RelayClient.broadcastConfigAsync(config)
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .toolbar
+        transitionOptions = []
+        for pane in SettingsPane.allCases {
+            let host = NSHostingController(rootView: pane.content
+                .formStyle(.grouped)
+                .frame(width: Self.paneWidth))
+            host.sizingOptions = .preferredContentSize
+            let item = NSTabViewItem(viewController: host)
+            item.identifier = pane.rawValue
+            item.label = pane.title
+            item.image = NSImage(systemSymbolName: pane.symbolName, accessibilityDescription: nil)
+            addTabViewItem(item)
         }
+        if let last = defaults.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init) { select(last) }
     }
 
-    init() {
-        // Load current config, merge a fresh browser scan, and persist so the
-        // pickers and downstream readers agree.
-        let scanned = BrowserCatalog.merged(into: LilConfig.load())
-        self.config = scanned
-        scanned.save()
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func select(_ pane: SettingsPane) {
+        selectedTabViewItemIndex = SettingsPane.allCases.firstIndex(of: pane) ?? 0
     }
 
-    /// Re-read config.json from disk (the host may have edited it) and re-scan
-    /// installed browsers. Called every time the Settings window is shown. The
-    /// swap itself does not trigger a save.
-    func reload() {
-        suppressSave = true
-        config = BrowserCatalog.merged(into: LilConfig.load())
-        suppressSave = false
-        reloadToken += 1
+    /// The View menu's ⌘1…⌘5; `tag` is the pane's index.
+    @objc func selectSettingsPane(_ sender: NSMenuItem) {
+        selectedTabViewItemIndex = sender.tag
     }
 
-    /// Browsers Launch Services could resolve — the only valid picker choices.
-    var installedBrowsers: [KnownBrowser] {
-        BrowserCatalog.installedChoices(from: config.knownBrowsers)
-    }
-
-    /// True when the chosen Primary browser is not currently installed (drives
-    /// the Settings warning indicator).
-    var primaryBrowserMissing: Bool {
-        !BrowserCatalog.isInstalled(config.primaryBrowser, in: config)
-    }
-
-    // Launch-at-Login (SMAppService). Reflects the real system state.
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            do {
-                if newValue {
-                    try SMAppService.mainApp.register()
-                } else {
-                    try SMAppService.mainApp.unregister()
-                }
-            } catch {
-                NSLog("lil-chromium: launch-at-login toggle failed: \(error)")
-            }
-            objectWillChange.send()
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        if isViewLoaded, view.window != nil {
+            defaults.set(tabViewItem?.identifier as? String, forKey: Self.lastPaneKey)
         }
-    }
-}
-
-// MARK: - SwiftUI pane
-
-struct SettingsRoot: View {
-    @ObservedObject var store: SettingsStore
-
-    // Local editing state for the sleep whitelist add field.
-    @State private var newWhitelistDomain: String = ""
-
-    /// Hit area for the Form's icon-only row controls. Scales with Dynamic Type
-    /// so the target grows with the text it sits beside.
-    @ScaledMetric(relativeTo: .body) private var rowControlSide = 22.0
-
-    var body: some View {
-        // Four sections: General (what Lil Chromium itself does), Palette
-        // (issue #43: where it sits, what history it searches, how it
-        // matches), Lils (what a lil does), Hoverbar (how a lil's overlay
-        // looks). Version sits under the Form so it is a window footer, not a
-        // settings group.
-        VStack(spacing: 0) {
-            Form {
-                generalSection
-                paletteSection
-                lilsSection
-                hoverbarSection
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            versionFooter
-        }
-        // Fixed size, not a minimum: the window styleMask has no .resizable and
-        // NSHostingController otherwise sizes to fit content, which would make
-        // the first-placement top edge drift off the 20% rule as sections grow.
-        // Same size as the NSWindow contentRect / setContentSize above.
-        .frame(width: SettingsPaneSize.size.width, height: SettingsPaneSize.size.height)
+        showPaneInWindow(animated: true)
     }
 
-    private var versionFooter: some View {
-        Text(versionLine)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 12)
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        super.preferredContentSizeDidChange(for: viewController)
+        showPaneInWindow(animated: true)
     }
 
-    /// Bundled `CFBundleShortVersionString` from Info.plist (`make app`).
-    private var versionLine: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return [LilChannel.current.displayName, version].filter { !$0.isEmpty }.joined(separator: " ")
-    }
+    /// Give the window the selected pane's title and its height, at most what the
+    /// display shows; a taller pane scrolls.
+    func showPaneInWindow(animated: Bool) {
+        guard isViewLoaded, let window = view.window,
+              tabViewItems.indices.contains(selectedTabViewItemIndex),
+              let pane = tabViewItems[selectedTabViewItemIndex].viewController else { return }
+        let ideal = pane.preferredContentSize
+        guard ideal.height > 0 else { return }
 
-    // MARK: General
+        // HIG: the window is titled after the pane. A channel build adds its
+        // name, because both builds' windows can be open at once.
+        let title = SettingsPane.allCases[selectedTabViewItemIndex].title
+        window.title = LilChannel.current.name == nil ? title : "\(title) – \(LilChannel.current.displayName)"
 
-    private var generalSection: some View {
-        Section("General") {
-            Picker(selection: primaryBrowserBinding) {
-                ForEach(store.installedBrowsers, id: \.slug) { b in
-                    Text(b.name).tag(b.slug)
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Primary browser")
-                    if store.primaryBrowserMissing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .symbolRenderingMode(.multicolor)
-                            .help("The selected Primary browser isn't installed.")
-                            .accessibilityLabel("The selected Primary browser isn't installed.")
-                    }
-                }
-            }
+        var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: Self.paneWidth, height: ideal.height))
+        let visible = (window.screen ?? OpenRouter.primaryScreen)?.visibleFrame
+        if let visible { frame.size.height = min(frame.height, visible.height) }
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        // Grow upward once there is no room left below.
+        if let visible { frame.origin.y = max(frame.origin.y, visible.minY) }
+        guard frame != window.frame else { return }
 
-            SettingsSearchControls(store: store)
-
-            Toggle("Launch at Login", isOn: launchAtLoginBinding)
-        }
-    }
-
-    // MARK: Palette
-
-    private var paletteSection: some View {
-        Section("Palette") {
-            Picker("Palette position", selection: paletteAnchorBinding) {
-                Text("Centered near top").tag("top-center")
-                Text("Top right").tag("top-right")
-            }
-
-            Picker("Search history from", selection: $store.config.history.windowDays) {
-                ForEach(historyWindowChoices, id: \.self) { days in
-                    Text(days == 0 ? "All history" : "Past \(days) days").tag(days)
-                }
-            }
-            Text("Also limits hoverbar suggestions. Most Chromium browsers keep about 90 days of history.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Picker("Match words", selection: $store.config.palette.wordMatch) {
-                Text("In any order").tag(PaletteWordMatch.anyOrder)
-                Text("As one phrase").tag(PaletteWordMatch.phrase)
-            }
-
-            // Same value-beside-control layout as the reveal-zone slider.
-            LabeledContent("Rows shown") {
-                HStack {
-                    Text("\(store.config.palette.maxResults)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Stepper("Rows shown", value: $store.config.palette.maxResults,
-                            in: PaletteConfig.maxResultsRange)
-                        .labelsHidden()
-                        .accessibilityValue("\(store.config.palette.maxResults) rows")
-                }
-            }
-        }
-    }
-
-    /// The offered windows, shortest first and All (0) last, plus any
-    /// hand-edited value so the picker never shows a blank selection.
-    private var historyWindowChoices: [Int] {
-        Set([7, 30, 90, store.config.history.windowDays]).subtracting([0]).sorted() + [0]
-    }
-
-    // MARK: Lils
-
-    private var lilsSection: some View {
-        Section("Lils") {
-            Picker("New-window links", selection: linkBehaviorBinding) {
-                Text("Open in a new lil (default)").tag("new-lil")
-                Text("Open in the same lil").tag("same-lil")
-            }
-            if store.config.linkBehavior == "same-lil" {
-                Text("Opening in the same lil can break some sign-in popups.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text("Hold ⌘ when clicking a link for the other behavior.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Picker("Close lils automatically", selection: ephemeralBinding) {
-                Text("Never").tag("never")
-                Text("After 6 hours idle").tag("6h")
-                Text("After 12 hours").tag("12h")
-                Text("After 24 hours").tag("24h")
-                Text("When browser quits").tag("quit")
-            }
-
-            sleepControls
-        }
-    }
-
-    // MARK: Sleep (inside Lils)
-
-    @ViewBuilder private var sleepControls: some View {
-        Toggle("Let idle lils nap", isOn: sleepEnabledBinding)
-        Text("Lil Nap frees the page’s memory; click a napping lil to Wake This Lil.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-        // Only expose the detail controls when sleep is enabled.
-        if store.config.sleep.enabled {
-            Picker("Lil Nap after", selection: sleepMinutesBinding) {
-                Text("15 minutes").tag(15)
-                Text("30 minutes").tag(30)
-                Text("60 minutes").tag(60)
-                Text("120 minutes").tag(120)
-            }
-            Toggle("Don’t nap lils playing audio", isOn: audioGuardBinding)
-            Toggle("Don’t nap lils with unsaved form input", isOn: formGuardBinding)
-            Toggle("Don’t nap files on this Mac or localhost pages", isOn: localGuardBinding)
-
-            TintEditor(
-                committed: sleepTintBinding,
-                reloadToken: store.reloadToken,
-                label: "Lil Nap tint",
-                offersNoTint: false
-            )
-            whitelistEditor
-        }
-    }
-
-    /// Domain whitelist: a list with per-row delete (minus button — macOS has no
-    /// reliable swipe-to-delete) plus a TextField + Add. Domains normalized to a
-    /// bare lowercased host on add.
-    @ViewBuilder private var whitelistEditor: some View {
-        let domains = store.config.sleep.whitelist
-        if !domains.isEmpty {
-            ForEach(domains, id: \.self) { domain in
-                HStack {
-                    Text(domain)
-                    Spacer()
-                    Button {
-                        removeWhitelistDomain(domain)
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .frame(width: rowControlSide, height: rowControlSide)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove \(domain) from the whitelist")
-                    .accessibilityLabel("Remove \(domain) from the whitelist")
-                }
-            }
-        }
-        HStack {
-            TextField("Add domain (never nap)", text: $newWhitelistDomain)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { addWhitelistDomain() }
-            Button("Add") { addWhitelistDomain() }
-                .disabled(ConfigMerge.normalizedDomain(newWhitelistDomain).isEmpty)
-        }
-    }
-
-    // MARK: Hoverbar
-
-    private var hoverbarSection: some View {
-        Section("Hoverbar") {
-            Picker("Style", selection: hoverStyleBinding) {
-                Text("Glass").tag("glass")
-                Text("Solid").tag("solid")
-            }
-            TintEditor(
-                committed: hoverTintBinding,
-                reloadToken: store.reloadToken,
-                label: "Tint"
-            )
-            LabeledContent("Reveal zone") {
-                HStack {
-                    Slider(
-                        value: revealHeightBinding,
-                        in: Double(HoverBarConfig.revealHeightRange.lowerBound)
-                            ... Double(HoverBarConfig.revealHeightRange.upperBound),
-                        step: 1
-                    )
-                    .accessibilityValue("\(store.config.hoverBar.revealHeight) px")
-                    Text("\(store.config.hoverBar.revealHeight) px")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Text("Cursor distance from the top edge that reveals the bar. 0 disables mouse reveal; ⌘L still reveals it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    // MARK: - Whitelist mutation helpers
-
-    private func addWhitelistDomain() {
-        let host = ConfigMerge.normalizedDomain(newWhitelistDomain)
-        guard !host.isEmpty else { return }
-        var list = store.config.sleep.whitelist
-        guard !list.contains(host) else { newWhitelistDomain = ""; return }
-        list.append(host)
-        store.config.sleep.whitelist = list
-        newWhitelistDomain = ""
-    }
-
-    private func removeWhitelistDomain(_ domain: String) {
-        store.config.sleep.whitelist.removeAll { $0 == domain }
-    }
-
-    // MARK: - Bindings (route through store.config so didSet -> save())
-
-    private var primaryBrowserBinding: Binding<String> {
-        Binding(get: { store.config.primaryBrowser },
-                set: { store.config.primaryBrowser = $0 })
-    }
-    private var paletteAnchorBinding: Binding<String> {
-        Binding(get: { store.config.paletteAnchor },
-                set: { store.config.paletteAnchor = $0 })
-    }
-    private var linkBehaviorBinding: Binding<String> {
-        Binding(get: { store.config.linkBehavior },
-                set: { store.config.linkBehavior = $0 })
-    }
-    private var ephemeralBinding: Binding<String> {
-        Binding(get: { store.config.ephemeralDefault },
-                set: { store.config.ephemeralDefault = $0 })
-    }
-    private var launchAtLoginBinding: Binding<Bool> {
-        Binding(get: { store.launchAtLogin },
-                set: { store.launchAtLogin = $0 })
-    }
-
-    // Sleep bindings.
-    private var sleepEnabledBinding: Binding<Bool> {
-        Binding(get: { store.config.sleep.enabled },
-                set: { store.config.sleep.enabled = $0 })
-    }
-    private var sleepMinutesBinding: Binding<Int> {
-        Binding(get: { store.config.sleep.afterMinutes },
-                set: { store.config.sleep.afterMinutes = $0 })
-    }
-    private var audioGuardBinding: Binding<Bool> {
-        Binding(get: { store.config.sleep.audioGuard },
-                set: { store.config.sleep.audioGuard = $0 })
-    }
-    private var formGuardBinding: Binding<Bool> {
-        Binding(get: { store.config.sleep.formGuard },
-                set: { store.config.sleep.formGuard = $0 })
-    }
-    private var localGuardBinding: Binding<Bool> {
-        Binding(get: { store.config.sleep.localGuard },
-                set: { store.config.sleep.localGuard = $0 })
-    }
-
-    /// Hex for the shared editor. Named PROTOCOL tokens display as chips; a
-    /// write is skipped when the stored value already shows as that hex so
-    /// opening Settings does not rewrite `"purple"`/`"gray"`/`"grey"`. Unusable
-    /// `""`/`"none"` display as graphite via the getter fallback but are not
-    /// that hex, so a graphite click writes `#8e8e93`.
-    private var sleepTintBinding: Binding<String?> {
-        Binding(
-            get: {
-                TintValue.committedHex(fromSleep: store.config.sleep.tint)
-                    ?? TintPreset.graphite.hex
-            },
-            set: { newHex in
-                guard let stored = TintValue.sleepTintIfChanged(
-                    from: store.config.sleep.tint, committing: newHex
-                ) else { return }
-                store.config.sleep.tint = stored
-            }
-        )
-    }
-
-    // Hover-bar bindings.
-    private var hoverStyleBinding: Binding<String> {
-        Binding(get: { store.config.hoverBar.style },
-                set: { store.config.hoverBar.style = $0 })
-    }
-    /// Slider is Double; the model is Int pixels (and clamps on set, so the
-    /// write through store.config stays inside the documented range).
-    private var revealHeightBinding: Binding<Double> {
-        Binding(get: { Double(store.config.hoverBar.revealHeight) },
-                set: { store.config.hoverBar.revealHeight = Int($0) })
-    }
-    private var hoverTintBinding: Binding<String?> {
-        Binding(
-            get: { TintValue.committedHex(fromHoverBar: store.config.hoverBar.tint) },
-            set: { newHex in
-                let current = TintValue.committedHex(fromHoverBar: store.config.hoverBar.tint)
-                guard current != newHex else { return }
-                store.config.hoverBar.tint = TintValue.hoverBarStorage(fromCommitted: newHex)
-            }
-        )
-    }
-}
-
-// MARK: - Search (inside General)
-
-/// Provider picker + Custom draft. Selection is the stored `provider` id, not a
-/// template match. The draft lives in this view so a reload of sleep/whitelist
-/// cannot overwrite text the user is still typing. Paste uses the standard
-/// field editor via MainMenu's nil-targeted Edit menu — no custom paste path.
-private struct SettingsSearchControls: View {
-    @ObservedObject var store: SettingsStore
-    @State private var editor: SearchEngineEditor
-
-    init(store: SettingsStore) {
-        self.store = store
-        _editor = State(initialValue: SearchEngineEditor(config: store.config.searchEngine))
-    }
-
-    var body: some View {
-        Picker("Search engine", selection: providerBinding) {
-            ForEach(SearchProviders.all) { preset in
-                Text(preset.name).tag(preset.id)
-            }
-        }
-        if editor.showsCustomField {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("https://example.com/search?q=%s", text: draftBinding)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { persistIfNeeded() }
-                if editor.showsInvalidDraftExplanation {
-                    Text("Template must contain %s (replaced by the query).")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-        }
-    }
-
-    private var providerBinding: Binding<String> {
-        Binding(
-            get: { editor.selectedProviderID },
-            set: { id in
-                editor.selectProvider(id)
-                persistIfNeeded()
-            }
-        )
-    }
-
-    private var draftBinding: Binding<String> {
-        Binding(
-            get: { editor.customDraft },
-            set: { text in
-                editor.updateCustomDraft(text)
-                persistIfNeeded()
-            }
-        )
-    }
-
-    private func persistIfNeeded() {
-        if store.config.searchEngine != editor.config {
-            store.config.searchEngine = editor.config
-        }
+        let animates = animated && window.isVisible
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window.setFrame(frame, display: true, animate: animates)
     }
 }

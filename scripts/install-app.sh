@@ -21,7 +21,9 @@ if [[ ! -d "${BUILT}" ]]; then
 fi
 
 rm -rf "${APP_PATH}"
-cp -R "${BUILT}" "${APP_PATH}"
+# Moved, not copied: Launch Services lists every copy it finds under one bundle
+# ID and may send links to the one with the higher build number.
+mv "${BUILT}" "${APP_PATH}"
 "${LSREGISTER}" -f "${APP_PATH}" || true
 echo "Installed ${APP_PATH}"
 

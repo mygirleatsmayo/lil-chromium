@@ -303,15 +303,21 @@ safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
   if (win.type === "normal") lastNormalWindowId = win.id;
 });
 
-// Teardown reading (issue #31). Chromium removes a closing window's tabs
-// first, hands key status to a sibling window, and only then fires
-// windows.onRemoved — so `focusedWindowId` at removal already names that
-// sibling. tabs.onRemoved is the last event that still sees the closing
-// window's own focus; the reading taken there is consumed exactly once by
+// Teardown reading (issue #31). A closing window hands key status to a sibling
+// before windows.onRemoved, so `focusedWindowId` at removal already names that
+// sibling. The reading is taken at tabs.onRemoved and consumed exactly once by
 // windows.onRemoved.
-// verified: Helium, issue #30 live trace 2026-08-26 — the handoff
-// `focus-changed` preceded `window-removed` in 26/26 focused closes, so a gate
-// read at removal said "unfocused" every time.
+// The handoff can also come just before tabs.onRemoved. A window that lost
+// focus that recently lost it by closing.
+// verified: Helium, issue #30 live trace 2026-08-26 — the handoff fell between
+// tab-removed and window-removed in 26/26 focused closes. Chrome 159,
+// 2026-12-15 — it came 3–6 ms before tab-removed on ⌘W and windows.remove.
+const KEY_HANDOFF_MS = 50;
+let lastFocusLoss = null; // { windowId, at } for the window focus last left
+function heldFocusAtClose(windowId) {
+  if (focusedWindowId === windowId) return true;
+  return lastFocusLoss?.windowId === windowId && Date.now() - lastFocusLoss.at < KEY_HANDOFF_MS;
+}
 // A removal that keeps the window open (a Lil Nap wake swap) also writes a
 // reading, but the window's last tab is removed before the window is, so the
 // reading in force at windows.onRemoved is always the teardown's own.
@@ -371,7 +377,7 @@ chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId,
 // window fired 19–32 ms after tab-removed and, when the restoration waited
 // for window-removed, left that window one step below the restored app.
 chrome.tabs.onRemoved.addListener((tabId, info) => {
-  const heldFocus = focusedWindowId === info.windowId;
+  const heldFocus = heldFocusAtClose(info.windowId);
   const lastTab = untrackTab(info.windowId, tabId);
   // LILFOCUS: the reading itself, plus both signs of a closing window.
   focusTrace("tab-removed", { tabId, windowId: info.windowId, isWindowClosing: !!info.isWindowClosing, lastTab, heldFocus });
@@ -509,6 +515,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   focusEventSeen = true;
   const previous = focusedWindowId;
   focusedWindowId = windowId;
+  if (previous !== windowId) lastFocusLoss = { windowId: previous, at: Date.now() };
   for (const waiter of [...focusWaiters]) waiter();
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     endTransferUnlessHandoff();
@@ -658,6 +665,8 @@ async function handlePortMessage(msg) {
       }
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
+    } else if (msg.type === "history-delete") {
+      await answerHistoryDelete(msg);
     } else if (msg.type === "focus-lil") {
       const reply = frontReplies.get(msg.id);
       if (reply) reply(msg);
@@ -751,6 +760,19 @@ async function answerHistoryQuery(msg) {
     typedCount: h.typedCount || 0,
   }));
   postToHost({ type: "history-result", id: msg.id, items });
+}
+
+// The palette's Remove from History (issue #57): delete every visit to each
+// URL. One refused URL does not keep the others, but it fails the reply.
+async function answerHistoryDelete(msg) {
+  const urls = Array.isArray(msg.urls) ? msg.urls : [];
+  // `deleteUrl` throws on a malformed argument; inside an async callback that
+  // is a rejection like any other.
+  const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
+  suggestionBurst = null; // its index still holds the deleted pages
+  const failed = outcomes.some((outcome) => outcome.status === "rejected");
+  if (failed) log("history-delete failed");
+  postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
 }
 
 // ===========================================================================
@@ -1155,14 +1177,48 @@ async function createLil(spec, creation) {
 const FOCUS_HANDBACK_MS = 200;
 
 async function closeLil(windowId, label) {
+  let handedBack = false;
   if (focusedWindowId === windowId) {
-    teardownRestores.set(windowId, Promise.resolve(true));
     const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
-    if (await restorePriorContext(prior, "close-lil")) {
-      await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
-    }
+    handedBack = await restorePriorContext(prior, "close-lil");
+    if (handedBack) await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
   }
+  if ((await removeLil(windowId, label)) || !handedBack || focusedWindowId === windowId) return;
+  // The page's question is in the lil, so the user needs the lil back.
+  const win = await safe(chrome.windows.get(windowId), "windows.get held open");
+  if (!win) return;
+  if (focusedWindowId === chrome.windows.WINDOW_ID_NONE) await bringLilForward(win);
+  else await focusWindow(windowId);
+}
+
+// Close a lil once focus is where it belongs, so its teardown moves none.
+// Resolves to whether it closed: a page with unsaved changes can hold it open
+// to ask about them, and whatever the user answers is a close of its own.
+// verified: Chrome 159, 2026-12-16 — windows.remove then resolves with the
+// window still open and "Leave site?" showing.
+const HELD_OPEN_MS = 300;
+
+async function removeLil(windowId, label) {
+  teardownRestores.set(windowId, Promise.resolve(true));
+  const closed = windowClosed(windowId, HELD_OPEN_MS);
   await safe(chrome.windows.remove(windowId), label);
+  if (await closed) return true;
+  teardownRestores.delete(windowId);
+  return false;
+}
+
+// Resolves to whether `windowId` closes within `ms`.
+function windowClosed(windowId, ms) {
+  return new Promise((resolve) => {
+    const settle = (closed) => {
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      clearTimeout(timer);
+      resolve(closed);
+    };
+    const onRemoved = (id) => id === windowId && settle(true);
+    const timer = setTimeout(settle, ms, false);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
 }
 
 // A lil that came from a window now gone came, before that, from wherever the
@@ -1261,8 +1317,7 @@ async function openExtensionDetails(lilWindowId) {
   } else if (!(await safe(chrome.windows.create({ url, focused: true }), "windows.create details"))) {
     return false;
   }
-  // Closed last: no longer focused, the lil does not restore its prior context.
-  if (lilWindowId !== undefined) await safe(chrome.windows.remove(lilWindowId), "windows.remove file-access");
+  if (lilWindowId !== undefined) await removeLil(lilWindowId, "windows.remove file-access");
   return true;
 }
 
@@ -2349,8 +2404,7 @@ async function handOffToBrowser(tabId, browserSlug) {
   if (wid !== undefined) {
     // Once the other browser is in front, closing the lil raises nothing here.
     await focusReported((id) => id !== wid, HANDOFF_MS);
-    await deregisterWindow(wid);
-    await safe(chrome.windows.remove(wid), "windows.remove handoff");
+    await removeLil(wid, "windows.remove handoff");
   }
   return posted;
 }
@@ -2904,8 +2958,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (senderWindowId !== undefined) {
             const { left, top } = await cascadeOrigin(senderWindowId);
             await openIncognitoLil(url, left, top);
-            await deregisterWindow(senderWindowId);
-            await safe(chrome.windows.remove(senderWindowId), "windows.remove reopen");
+            // windows.onRemoved deregisters it, after the incognito lil has
+            // inherited where this one came from.
+            await removeLil(senderWindowId, "windows.remove reopen");
           }
           sendResponse({ ok: true });
           return;
@@ -2963,6 +3018,20 @@ chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualif
     sendToTab(tabId, { action: "recheckEphemeral" });
   }
 });
+
+// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+// and in the ones a tab brings along when it moves into a lil.
+async function watchCloseKey(tabId, documentId) {
+  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
+  if (windowId === undefined) return;
+  await lilCreationSettled(windowId);
+  if (!(await isEphemeralWindow(windowId))) return;
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true };
+  // Rejects on the browser's own pages, where ⌘W stays the browser's.
+  await safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
+}
+chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
+chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
 
 chrome.commands.onCommand.addListener(async (command) => {
   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");

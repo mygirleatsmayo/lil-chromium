@@ -379,12 +379,13 @@ test("the Close lil action restores prior context exactly once before cleanup", 
 });
 
 test("closing an unfocused lil after WINDOW_ID_NONE does not raise a browser window", async () => {
-  const env = await boot();
+  const env = await boot({ clock: true });
   await env.deliver(fixture("message-context"));
   const normal = await env.chrome.windows.create({ url: "https://related.example/", type: "normal" });
   await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
   const lil = env.windows().find((win) => win.type === "popup");
   await env.blurBrowser();
+  await env.clock.advance(1000);
   const before = env.journal().length;
 
   await env.chrome.windows.remove(lil.id);
@@ -544,6 +545,35 @@ test("a rejected history search replies as a failure, not an empty history (#41)
   await env.deliver({ ...fixture("message-history-query-window"), id: expected.id });
   const reply = env.outgoing().filter((m) => m.type === "history-result").at(-1);
   assert.deepEqual(reply, expected);
+});
+
+test("history-delete removes exactly the listed URLs from every history surface (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const now = Date.now();
+  const kept = "https://example.com/pricing/team";
+  const history = [...request.urls, kept].map((url) => ({ url, title: "Pricing", lastVisitTime: now, visitCount: 1 }));
+  const env = await boot({ history });
+  const suggested = async () =>
+    Array.from((await env.message({ action: "omnibox", query: "pricing" })).suggestions, (s) => s.url);
+  // A burst that indexed the pages before the delete must not offer them after.
+  assert.equal((await suggested()).length, 2);
+
+  await env.deliver(request);
+
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted"));
+  assert.deepEqual(await suggested(), [kept]);
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [kept]);
+});
+
+test("a refused URL fails the reply but not the other deletes (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const history = request.urls.map((url) => ({ url, title: "", lastVisitTime: Date.now(), visitCount: 1 }));
+  const env = await boot({ history, rejectHistoryDelete: (url) => url === request.urls[0] });
+  await env.deliver(request);
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted-failed"));
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [request.urls[0]]);
 });
 
 // Palette settings (issue #43): `history.windowDays` bounds both history

@@ -10,10 +10,10 @@ import LilShared
 /// It's unofficial and rate-limited, hence the disk cache.
 ///
 /// Contract:
-///   - `placeholder` is a globe SF Symbol, returned instantly.
 ///   - `icon(for:completion:)` returns a cached image synchronously via the
 ///     completion when hot, or fetches async and calls completion on the MAIN
-///     thread. Never blocks the main thread.
+///     thread. Never blocks the main thread. Its result says where the image
+///     comes from, so the caller can pick what to show meanwhile.
 ///   - Callers guard the completion by checking the row still shows that host
 ///     (see PaletteRowView), so a slow fetch landing after the row was reused
 ///     is a no-op.
@@ -55,25 +55,28 @@ final class FaviconCache {
     /// every waiter gets its result, so a row built mid-fetch still fills in.
     private var waiters: [String: [(NSImage?) -> Void]] = [:]
 
-    /// A reusable globe placeholder (tinted secondary).
-    let placeholder: NSImage
+    /// When each host's last fetch failed. Rows ask again on every redraw, so
+    /// without this a dead network would be asked on every keystroke.
+    private var failures: [String: Date] = [:]
+    private static let retryAfter: TimeInterval = 60
+
+    enum Source { case memory, disk, network }
 
     init(diskDir: URL, fetch: @escaping Fetch) {
         self.diskDir = diskDir
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
         fetchData = fetch
-
-        placeholder = FaviconCache.makePlaceholder()
     }
 
     /// Return an image for `host`. Calls `completion` on the main thread with the
     /// final favicon (or nil if the fetch fails — caller keeps the placeholder).
     /// If a cached image exists it's delivered synchronously before returning.
-    func icon(for host: String, completion: @escaping (NSImage?) -> Void) {
+    @discardableResult
+    func icon(for host: String, completion: @escaping (NSImage?) -> Void) -> Source {
         // 1. Memory hit.
         if let img = memory.object(forKey: Self.key(host)) {
             completion(img)
-            return
+            return .memory
         }
 
         // 2. Disk hit (read off the main thread, then decode + cache on main).
@@ -93,11 +96,22 @@ final class FaviconCache {
                     }
                 }
             }
-            return
+            return .disk
         }
 
         // 3. Network fetch.
-        fetch(host: host, completion: completion)
+        if let failed = failures[host], Date().timeIntervalSince(failed) < Self.retryAfter {
+            completion(nil)
+        } else {
+            fetch(host: host, completion: completion)
+        }
+        return .network
+    }
+
+    /// Drop a host's icon: a site removed from history leaves no trace here.
+    func forget(_ host: String) {
+        memory.removeObject(forKey: Self.key(host))
+        try? FileManager.default.removeItem(at: diskPath(for: host))
     }
 
     // MARK: - Network
@@ -124,9 +138,11 @@ final class FaviconCache {
                     let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                     let img = NSImage(data: data)
                 else {
+                    self.failures[host] = Date()
                     callbacks.forEach { $0(nil) }
                     return
                 }
+                self.failures[host] = nil
                 self.memory.setObject(img, forKey: Self.key(host))
                 // Persist to disk off the main thread (best-effort).
                 DispatchQueue.global(qos: .utility).async {
@@ -163,13 +179,5 @@ final class FaviconCache {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
         return diskDir.appendingPathComponent("\(safe).png")
-    }
-
-    private static func makePlaceholder() -> NSImage {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        let img = NSImage(systemSymbolName: "globe", accessibilityDescription: "site")?
-            .withSymbolConfiguration(cfg)
-        img?.isTemplate = true
-        return img ?? NSImage(size: NSSize(width: 20, height: 20))
     }
 }
