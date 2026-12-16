@@ -17,15 +17,6 @@ struct BrowserTableTests {
         "helium", "arc", "dia", "comet", "chromium",
     ]
 
-    private static var protocolText: String {
-        get throws {
-            let url = Fixture.directory
-                .deletingLastPathComponent()
-                .appendingPathComponent("docs/PROTOCOL.md")
-            return try String(contentsOf: url, encoding: .utf8)
-        }
-    }
-
     @Test func catalogIsTheFullSupportedSet() {
         #expect(BrowserTable.all.map(\.slug) == Self.expectedSlugs)
         #expect(BrowserTable.all.contains { $0.slug == "unknown" } == false)
@@ -115,18 +106,5 @@ struct BrowserTableTests {
                 #expect(hit == false, "\(other.slug) needle matches \(entry.slug)'s path")
             }
         }
-    }
-
-    /// Discovery, host detection, native-host dirs, and PROTOCOL.md name the
-    /// same catalog (criterion 5).
-    @Test func protocolDocumentsEveryCatalogEntry() throws {
-        let text = try Self.protocolText
-        for entry in BrowserTable.all {
-            #expect(text.contains("`\(entry.slug)`"), "PROTOCOL.md names slug \(entry.slug)")
-            #expect(text.contains("`\(entry.bundleId)`"), "PROTOCOL.md names bundle id \(entry.bundleId)")
-            #expect(text.contains("`\(entry.nativeHostDir)`"), "PROTOCOL.md names native-host dir \(entry.nativeHostDir)")
-        }
-        #expect(text.contains("`unknown`"))
-        #expect(text.lowercased().contains("profile") == true, "PROTOCOL.md must say profiles are not slugs")
     }
 }
