@@ -35,13 +35,13 @@ test("page shortcuts still observe keys when the address field is not focused", 
 });
 
 test("Command+L reveals and focuses the address field when mouse reveal is disabled", async () => {
-  const page = await mountOverlay({ hoverBar: { revealHeight: 0 } });
+  const page = await mountOverlay({ hoverBar: { revealHeight: 0 }, reveal: false });
   page.chrome.pushContext({ hoverBar: { style: "glass", tint: null, revealHeight: 0 } });
 
   const move = new page.window.MouseEvent("mousemove", { bubbles: true, cancelable: true, clientY: 4 });
   page.document.dispatchEvent(move);
   await new Promise((r) => setTimeout(r, 100));
-  assert.equal(page.bar.classList.contains("show"), false);
+  assert.equal(page.bar, null);
 
   page.key(page.window, "l", { metaKey: true });
   assert.equal(page.bar.classList.contains("show"), true);
@@ -86,6 +86,33 @@ test("arrow keys still navigate suggestions without leaking to the page", async 
   assert.equal(back.defaultPrevented, false);
 });
 
+test("a suggestion with no title shows its address, so two of one site differ", async () => {
+  const page = await mountOverlay({
+    omnibox: [
+      { url: "https://github.com/pulls", title: "", host: "github.com" },
+      { url: "https://github.com/issues", title: "Issues", host: "github.com" },
+    ],
+  });
+  page.key(page.window, "l", { metaKey: true });
+  page.addr.value = "git";
+  page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  await page.flush();
+
+  const rows = [...page.omni.querySelectorAll(".orow")].slice(0, 2);
+  assert.deepEqual(rows.map((row) => [...row.querySelectorAll(".title, .detail")].map((part) => part.textContent)), [
+    ["github.com", "/pulls"],
+    ["Issues", "github.com"],
+  ]);
+});
+
+test("⌘W while the address field has the keyboard still closes through the worker (#31)", async () => {
+  const page = await mountOverlay();
+  page.key(page.window, "l", { metaKey: true });
+  assert.equal(page.key(page.addr, "w", { metaKey: true }).defaultPrevented, true);
+  assert.equal(page.chrome.messages.at(-1).action, "closeWindow");
+});
+
 test("clicking the Search row searches for the typed text, even when it names a destination (#39)", async () => {
   const page = await mountOverlay();
   page.key(page.window, "l", { metaKey: true });
@@ -95,7 +122,7 @@ test("clicking the Search row searches for the typed text, even when it names a 
   await page.flush();
 
   const rows = page.omni.querySelectorAll(".orow");
-  rows[rows.length - 1].dispatchEvent(new page.window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  page.click(rows[rows.length - 1]);
   // Spread: the message is built in the overlay's realm.
   assert.deepEqual({ ...page.chrome.messages.at(-1) }, { action: "navigate", search: "localhost" });
 });
@@ -134,7 +161,7 @@ test("a long whitespace run in typed text trims in linear time", async () => {
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
   assert.ok(performance.now() - start < 100, "the input handler answers at once");
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(page.chrome.messages.at(-1).query, typed, "the query is the typed text, trimmed");
+  assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
 });
 
 test("Escape drops a suggestions reply still pending", async () => {
@@ -181,13 +208,13 @@ test("keyboard isolation keeps address labels, pointer-transparent chrome, and S
   assert.equal(page.addr.getAttribute("aria-label"), "Address");
   assert.match(page.host.style.cssText, /pointer-events:\s*none/);
   assert.match(page.root.querySelector("style").textContent, /\.bar \{[\s\S]*?pointer-events:\s*auto/);
-  assert.equal(page.root.querySelector(".caretbtn").getAttribute("aria-label"), "More options");
+  assert.equal(page.root.querySelector(".caret").getAttribute("aria-label"), "More options");
   page.key(page.window, "l", { metaKey: true });
-  page.root.querySelector(".caretbtn").dispatchEvent(new page.window.Event("click", { bubbles: true }));
+  page.click(page.root.querySelector(".caret"));
   await page.flush();
-  const menu = page.root.querySelector(".menu");
+  const menu = page.root.querySelector(".menu.open");
   assert.match(menu.textContent, /Settings…/);
-  const foot = menu.querySelector(".foot");
+  const foot = menu.querySelector(".note");
   const manifest = page.chrome.runtime.getManifest();
   assert.equal(foot.textContent, manifest.version_name || manifest.version);
   assert.equal(foot.getAttribute("role"), null);
@@ -220,7 +247,7 @@ test("hoverbar controls draw bundled Material Symbols, not text glyphs", async (
     ".back": "arrow_back",
     ".reload": "refresh",
     ".copy": "link",
-    ".caretbtn": "expand_more",
+    ".caret": "expand_more",
   };
   for (const [selector, symbol] of Object.entries(controls)) {
     const button = page.root.querySelector(selector);
@@ -235,10 +262,10 @@ test("hoverbar controls draw bundled Material Symbols, not text glyphs", async (
 
 test("Copy URL sits inside the address field and keeps one accessible name", async () => {
   const page = await mountOverlay({ clock: true });
-  const copy = page.root.querySelector(".addrwrap > .copy");
+  const copy = page.root.querySelector(".addrwrap .copy");
   assert.ok(copy, "Copy URL is a child of the address field wrapper");
   assert.equal(copy.getAttribute("aria-label"), "Copy URL");
-  assert.equal(copy.getAttribute("title"), "Copy URL");
+  assert.equal(copy.dataset.tip, "Copy URL");
 
   page.click(copy);
   await page.flush();
@@ -248,7 +275,7 @@ test("Copy URL sits inside the address field and keeps one accessible name", asy
   // the name it shows on hover must not change underneath the user.
   assertIconContract(copy.querySelector("svg"), "check");
   assert.equal(copy.getAttribute("aria-label"), "Copy URL");
-  assert.equal(copy.getAttribute("title"), "Copy URL");
+  assert.equal(copy.dataset.tip, "Copy URL");
 
   // Production copy feedback lasts 1200ms. Step just shy of that, then onto
   // the deadline, so a shorter or longer reset cannot pass by accident.
@@ -290,9 +317,9 @@ test("omnibox and menu rows use the same icon system as the bar", async () => {
   assertIconContract(searchRow.querySelector("svg"), "search");
   assert.doesNotMatch(page.omni.textContent, /[⌕⧉]/);
 
-  page.click(page.root.querySelector(".caretbtn"));
+  page.click(page.root.querySelector(".caret"));
   await page.flush();
-  const menu = page.root.querySelector(".menu");
+  const menu = page.root.querySelector(".menu.open");
   const checked = menu.querySelector('[aria-checked="true"]');
   assert.ok(checked, "the menu marks a current choice");
   assertIconContract(checked.querySelector("svg.check"), "check");
@@ -306,7 +333,7 @@ test("a lil on a local dev server gets the hoverbar", async () => {
 });
 
 test("a lil showing a local file gets the hoverbar and reports activity", async () => {
-  const page = await mountOverlay({ url: "file:///Users/luke/Notes/index.html", clock: true });
+  const page = await mountOverlay({ url: "file:///Users/me/Notes/index.html", clock: true });
   assert.ok(page.bar, "file pages carry the hoverbar");
   assert.ok(page.chrome.messages.some((m) => m.action === "interaction"));
 
@@ -319,9 +346,9 @@ test("a lil showing a local file gets the hoverbar and reports activity", async 
 });
 
 test("a local file shows its decoded path, and the full URL when focused", async () => {
-  const href = "file:///Users/luke/My%20Notes/index.html";
+  const href = "file:///Users/me/My%20Notes/index.html";
   const page = await mountOverlay({ url: href });
-  assert.equal(page.urlDisplay.textContent, "/Users/luke/My Notes/index.html");
+  assert.equal(page.urlDisplay.textContent, "/Users/me/My Notes/index.html");
   assert.equal(page.urlDisplay.querySelector(".strong").textContent, "index.html");
 
   page.key(page.window, "l", { metaKey: true });
@@ -329,7 +356,7 @@ test("a local file shows its decoded path, and the full URL when focused", async
 });
 
 test("a local file lil gets no hoverbar when the browser denies file access", async () => {
-  const page = await mountOverlay({ url: "file:///Users/luke/index.html", fileAccess: false });
+  const page = await mountOverlay({ url: "file:///Users/me/index.html", fileAccess: false });
   assert.equal(page.host, null);
   assert.deepEqual(page.chrome.messages, []);
 });

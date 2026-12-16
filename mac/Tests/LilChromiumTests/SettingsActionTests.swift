@@ -37,21 +37,15 @@ struct SettingsActionTests {
         #expect(URLIntent.destination(for: url) == .open(url))
     }
 
-    @Test func protocolAndBundleDeclareTheDedicatedAction() throws {
+    @Test func protocolDeclaresTheDedicatedAction() throws {
         let root = Fixture.directory.deletingLastPathComponent()
         let protocolText = try String(
             contentsOf: root.appendingPathComponent("docs/PROTOCOL.md"),
-            encoding: .utf8
-        )
-        let bundleScript = try String(
-            contentsOf: root.appendingPathComponent("scripts/bundle-app.sh"),
             encoding: .utf8
         )
 
         #expect(protocolText.contains("`open-settings`"))
         #expect(protocolText.contains("`lilchromium://settings`"))
         #expect(protocolText.contains("`com.lilchromium.app`"))
-        #expect(bundleScript.contains("<string>lilchromium</string>"))
-        #expect(bundleScript.contains("BUNDLE_ID=\"com.lilchromium.app\""))
     }
 }

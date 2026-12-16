@@ -17,13 +17,16 @@ import Darwin
 // Routing:
 //   socket "open"          -> forward to extension (stdout); queue if the write
 //                             fails during the startup grace, else exit.
-//   socket "history-query" -> forward to extension; remember the requesting
-//                             connection by id so the matching history-result
-//                             can be routed back to it.
+//   socket "history-query", "history-delete"
+//                          -> forward to extension; remember the requesting
+//                             connection by id so the matching reply can be
+//                             routed back to it.
 //   socket "ping"          -> answer directly with pong (extensionConnected:true
 //                             while this process lives).
-//   stdin "history-result" -> route to the connection that issued the query.
+//   stdin "history-result", "history-deleted"
+//                          -> route to the connection that asked.
 //   stdin "restore-focus"  -> reactivate the recorded external app.
+//   stdin "front-lil"      -> bring a new lil forward alone; reply focus-lil.
 //   unknown from socket     -> forward to extension.
 //   unknown from extension  -> drop.
 
@@ -38,15 +41,18 @@ final class Relay {
     // Where the user was before the browser, for restore-focus without a pid
     // (ADR-0004). Main-actor state the entry point creates and hands in.
     private let activationHistory: ActivationHistory
+    private let lilFronter: LilFronter
 
-    init(browserSlug slug: String, activationHistory: ActivationHistory) {
+    init(browserSlug slug: String, activationHistory: ActivationHistory, lilFronter: LilFronter) {
         self.browserSlug = slug
         self.socketPath = LilPaths.socketPath(forBrowser: slug)
         self.server = SocketServer(path: self.socketPath)
         self.activationHistory = activationHistory
+        self.lilFronter = lilFronter
     }
 
-    // Map: history-query id -> the socket connection awaiting its result.
+    // Map: history-query or history-delete id -> the socket connection
+    // awaiting its reply.
     private var pendingHistory: [String: SocketConnection] = [:]
     private let pendingLock = NSLock()
 
@@ -121,26 +127,16 @@ final class Relay {
             // connection for the peer to close.
 
         case MessageType.historyQuery.rawValue:
-            let id = env.id ?? UUID().uuidString
             // No extension to ask is a failure, not an empty history
             // (PROTOCOL.md history-query): the app keeps its snapshot.
-            let replyDisconnected = {
-                if let reply = try? LilCodec.encodeLine(
-                    HistoryResultMessage.failed(id: id, .extensionDisconnected)
-                ) {
-                    conn.writeLine(reply)
-                }
-            }
-            if !extensionUp {
-                replyDisconnected()
-                return
-            }
-            pendingLock.lock()
-            pendingHistory[id] = conn
-            pendingLock.unlock()
-            if !forwardToExtension(line, kind: "history-query"), takePendingHistory(id) != nil {
-                replyDisconnected()
-            }
+            let id = env.id ?? UUID().uuidString
+            ask(line, id: id, kind: env.type, for: conn,
+                ifDisconnected: HistoryResultMessage.failed(id: id, .extensionDisconnected))
+
+        case MessageType.historyDelete.rawValue:
+            let id = env.id ?? UUID().uuidString
+            ask(line, id: id, kind: env.type, for: conn,
+                ifDisconnected: HistoryDeletedMessage(id: id, error: .extensionDisconnected))
 
         case MessageType.open.rawValue:
             FocusTrace.logOpen(line)
@@ -171,6 +167,20 @@ final class Relay {
         }
     }
 
+    /// Forward a request the extension answers, and remember who asked. With no
+    /// extension to ask, `failure` is the reply.
+    private func ask(_ line: Data, id: String, kind: String, for conn: SocketConnection,
+                     ifDisconnected failure: some Encodable) {
+        let replyDisconnected = {
+            if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
+        }
+        guard extensionUp else { return replyDisconnected() }
+        pendingLock.lock()
+        pendingHistory[id] = conn
+        pendingLock.unlock()
+        if !forwardToExtension(line, kind: kind), takePendingHistory(id) != nil { replyDisconnected() }
+    }
+
     /// Enqueue an open message (decoded from a raw line) for later flush.
     private func enqueueOpen(_ line: Data) {
         guard let msg = try? LilCodec.decodeLine(OpenMessage.self, from: line) else { return }
@@ -198,7 +208,7 @@ final class Relay {
         return ok
     }
 
-    /// Atomically claim the connection awaiting history-query `id`, so only
+    /// Atomically claim the connection awaiting the reply to `id`, so only
     /// one path (its reply, or a failed forward) answers it.
     private func takePendingHistory(_ id: String) -> SocketConnection? {
         pendingLock.lock()
@@ -215,13 +225,13 @@ final class Relay {
         }
 
         switch env.type {
-        case MessageType.historyResult.rawValue:
+        case MessageType.historyResult.rawValue, MessageType.historyDeleted.rawValue:
             guard let id = env.id else {
-                hlog("extension: history-result without id dropped")
+                hlog("extension: \(env.type) without id dropped")
                 return
             }
             guard let conn = takePendingHistory(id) else {
-                hlog("extension: history-result for unknown id \(id) dropped")
+                hlog("extension: \(env.type) for unknown id \(id) dropped")
                 return
             }
             var line = data
@@ -242,6 +252,9 @@ final class Relay {
         case MessageType.restoreFocus.rawValue:
             handleRestoreFocus(data)
 
+        case MessageType.frontLil.rawValue:
+            handleFrontLil(data)
+
         case MessageType.openSettings.rawValue:
             handleOpenSettings()
 
@@ -261,7 +274,7 @@ final class Relay {
         // v3: carry the full config objects verbatim so the extension has the
         // whole runtime picture (ephemerality, sleep, search, hover bar).
         // Browser/name mapping is ContextPayload — the same path as config-update.
-        let ctx = ContextMessage(id: id, browser: browserSlug, config: cfg)
+        let ctx = ContextMessage(id: id, browser: browserSlug, browserPid: getppid(), config: cfg)
 
         guard let payload = try? LilCodec.encode(ctx) else {
             hlog("host: failed to encode context reply")
@@ -363,6 +376,23 @@ final class Relay {
         }
     }
 
+    /// Bring a new lil forward without its browser's other windows, and tell
+    /// the extension when to focus it.
+    private func handleFrontLil(_ data: Data) {
+        guard let msg = try? LilCodec.decode(FrontLilMessage.self, from: data) else {
+            hlog("host: undecodable front-lil dropped")
+            return
+        }
+        Task { @MainActor in
+            let reply = await lilFronter.front(msg)
+            guard let payload = try? LilCodec.encode(reply) else { return }
+            if !native.send(payload) {
+                hlog("host: stdout write failed on focus-lil")
+                extensionUp = false
+            }
+        }
+    }
+
     // MARK: - Shutdown
 
     private func shutdown(reason: String) {
@@ -391,5 +421,6 @@ let browserBundleIds = Set(
         .compactMap { $0 }
 )
 let activationHistory = MainActor.assumeIsolated { ActivationHistory.observing(excluding: browserBundleIds) }
-let relay = Relay(browserSlug: browserSlug, activationHistory: activationHistory)
+let lilFronter = MainActor.assumeIsolated { LilFronter(browser: getppid()) }
+let relay = Relay(browserSlug: browserSlug, activationHistory: activationHistory, lilFronter: lilFronter)
 relay.run()

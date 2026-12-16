@@ -174,7 +174,7 @@ test("a focused lil restores its prior context once, before Chromium hands key t
 // and only then reports the emptied window gone. The last-tab removal is the
 // teardown reading for that gesture.
 test("a ⌘W close restores the prior context at the last-tab removal, before Chromium hands key to a sibling", async () => {
-  const env = await boot();
+  const env = await boot({ silentHost: true }); // the app comes forward later than the handoff
   await env.deliver(fixture("message-context"));
   await env.deliver(arm());
   const normal = await openPrimaryWindow(env);
@@ -285,11 +285,12 @@ test("a wake seed that lands after a tab removal still recognises the window's l
 });
 
 test("closing an unfocused lil records that no restoration was attempted", async () => {
-  const env = await boot();
+  const env = await boot({ clock: true });
   await env.deliver(fixture("message-context"));
   await env.deliver(arm());
   const lil = await openLil(env);
   await env.blurBrowser(); // the user moved to another app without refocusing
+  await env.clock.advance(1000);
 
   await env.chrome.windows.remove(lil.id);
 

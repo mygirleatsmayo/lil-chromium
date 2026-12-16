@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>File access is off</title>
+    <link rel="stylesheet" href="card.css" />
+    <style>
+      .tile {
+        width: 88px;
+        height: 88px;
+        border-radius: 20px;
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+        color: var(--accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .tile svg {
+        width: 44px;
+        height: 44px;
+      }
+      .file {
+        max-width: 100%;
+        margin-top: 10px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--fg-soft);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="tile" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13.5 3H7.5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" />
+          <path d="M13.5 3v3a2 2 0 0 0 2 2h3" />
+        </svg>
+      </div>
+      <p id="file" class="file" hidden></p>
+      <h1 class="title">File access is off</h1>
+      <p class="hint">To open files in a lil, turn on “Allow access to file URLs” in the extension’s settings. Then open the file again.</p>
+      <button id="allow" type="button">Allow Access</button>
+    </main>
+    <script src="close-key.js"></script>
+    <script src="file-access.js"></script>
+  </body>
+</html>

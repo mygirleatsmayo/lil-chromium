@@ -12,14 +12,23 @@
 //   - Ephemerality (v3): per-lil expiry + 1-min sweep alarm.
 //   - Sleep (v3): captureVisibleTab → IndexedDB → sleep.html; auto + manual.
 //   - Incognito lils (v3): gated on isAllowedIncognitoAccess.
+//   - File access: with "Allow access to file URLs" off, a file:// open shows
+//     file-access.html instead of failing silently.
 //   - Omnibox history suggestions (v3) for the hover bar.
 //   - Promote a lil into normal browsing or hand it to another browser.
 
 // LILFOCUS diagnostic seam (issue #30). Inert until armed over the relay; see
 // focus-trace.js. Loaded first so its helpers exist for the call sites below.
 importScripts("focus-trace.js");
+// Ranks the hoverbar's address suggestions.
+importScripts("ranking.js");
+// Keeps each lil's back history for the hoverbar's Back menu.
+importScripts("back-ledger.js");
 
-const NATIVE_HOST = "com.lilchromium.relay";
+// A channel build (scripts/channel.sh) runs beside the stable one, with its own host.
+const CHANNEL = /^Lil Chromium (\w+)$/.exec(chrome.runtime.getManifest().name);
+const NATIVE_HOST = "com.lilchromium.relay" + (CHANNEL ? "." + CHANNEL[1].toLowerCase() : "");
+
 // Registry entry shape (v3):
 //   { url, bounds:{left,top,width,height},
 //     expiry: "never"|"quit"|<hoursNumber>, lastInteraction: ts,
@@ -84,7 +93,6 @@ const DEFAULT_CONTEXT = {
   browserName: "Chrome",
   primaryBrowser: "helium",
   primaryBrowserName: "Helium",
-  fallbackBrowser: "chrome",
   linkBehavior: "new-lil",
   ephemeralDefault: "never",
   sleep: DEFAULT_SLEEP,
@@ -139,7 +147,6 @@ function normalizeContext(msg) {
     primaryBrowser: src.primaryBrowser || src.defaultBrowser || DEFAULT_CONTEXT.primaryBrowser,
     primaryBrowserName:
       src.primaryBrowserName || src.defaultBrowserName || DEFAULT_CONTEXT.primaryBrowserName,
-    fallbackBrowser: src.fallbackBrowser || DEFAULT_CONTEXT.fallbackBrowser,
     linkBehavior: src.linkBehavior === "same-lil" ? "same-lil" : "new-lil",
     ephemeralDefault: normalizeExpiry(src.ephemeralDefault, "never"),
     sleep: {
@@ -276,31 +283,41 @@ function consumeClickHint(url) {
 //
 // WINDOW_ID_NONE is retained as real external-app focus state. Focused lil
 // creates are followed by an explicit focusWindow() because
-// create({focused:true}) is unreliable on macOS (research §Focus); unfocused
-// creates (restoreWindows) skip it.
+// create({focused:true}) is unreliable on macOS (research §Focus), or, from a
+// browser in the background, by bringLilForward(); unfocused creates
+// (restoreWindows) skip it.
 // ===========================================================================
 
 let focusedWindowId = chrome.windows.WINDOW_ID_NONE;
+let lastFocusedWindowId = chrome.windows.WINDOW_ID_NONE; // of any type, kept while the browser is in the background
 let lastNormalWindowId = chrome.windows.WINDOW_ID_NONE;
 // A worker that wakes while the browser already holds focus must not read
 // that focus as "outside the browser": seed both from Chromium unless a focus
 // event has already said otherwise.
 let focusEventSeen = false;
 safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
-  if (focusEventSeen || !win || !win.focused) return;
+  if (focusEventSeen || !win) return;
+  lastFocusedWindowId = win.id;
+  if (!win.focused) return;
   focusedWindowId = win.id;
   if (win.type === "normal") lastNormalWindowId = win.id;
 });
 
-// Teardown reading (issue #31). Chromium removes a closing window's tabs
-// first, hands key status to a sibling window, and only then fires
-// windows.onRemoved — so `focusedWindowId` at removal already names that
-// sibling. tabs.onRemoved is the last event that still sees the closing
-// window's own focus; the reading taken there is consumed exactly once by
+// Teardown reading (issue #31). A closing window hands key status to a sibling
+// before windows.onRemoved, so `focusedWindowId` at removal already names that
+// sibling. The reading is taken at tabs.onRemoved and consumed exactly once by
 // windows.onRemoved.
-// verified: Helium, issue #30 live trace 2026-08-26 — the handoff
-// `focus-changed` preceded `window-removed` in 26/26 focused closes, so a gate
-// read at removal said "unfocused" every time.
+// The handoff can also come just before tabs.onRemoved. A window that lost
+// focus that recently lost it by closing.
+// verified: Helium, issue #30 live trace 2026-08-26 — the handoff fell between
+// tab-removed and window-removed in 26/26 focused closes. Chrome 159,
+// 2026-12-15 — it came 3–6 ms before tab-removed on ⌘W and windows.remove.
+const KEY_HANDOFF_MS = 50;
+let lastFocusLoss = null; // { windowId, at } for the window focus last left
+function heldFocusAtClose(windowId) {
+  if (focusedWindowId === windowId) return true;
+  return lastFocusLoss?.windowId === windowId && Date.now() - lastFocusLoss.at < KEY_HANDOFF_MS;
+}
 // A removal that keeps the window open (a Lil Nap wake swap) also writes a
 // reading, but the window's last tab is removed before the window is, so the
 // reading in force at windows.onRemoved is always the teardown's own.
@@ -360,7 +377,7 @@ chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId,
 // window fired 19–32 ms after tab-removed and, when the restoration waited
 // for window-removed, left that window one step below the restored app.
 chrome.tabs.onRemoved.addListener((tabId, info) => {
-  const heldFocus = focusedWindowId === info.windowId;
+  const heldFocus = heldFocusAtClose(info.windowId);
   const lastTab = untrackTab(info.windowId, tabId);
   // LILFOCUS: the reading itself, plus both signs of a closing window.
   focusTrace("tab-removed", { tabId, windowId: info.windowId, isWindowClosing: !!info.isWindowClosing, lastTab, heldFocus });
@@ -441,10 +458,97 @@ async function focusWindow(windowId) {
   if (!win) explicitFocus.delete(windowId);
 }
 
+// Waits for a focus change Chromium has yet to report. Resolves when
+// `isReached(focusedWindowId)` holds, or after `ms`, whichever is first.
+const focusWaiters = new Set();
+function focusReported(isReached, ms) {
+  if (isReached(focusedWindowId)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const settle = () => {
+      focusWaiters.delete(waiter);
+      clearTimeout(timer);
+      resolve();
+    };
+    const waiter = () => isReached(focusedWindowId) && settle();
+    const timer = setTimeout(settle, ms);
+    focusWaiters.add(waiter);
+  });
+}
+
+// Bring a new lil forward when the browser is in the background. Focusing it
+// where it is would raise the browser window the user last used instead, if the
+// browser's top window is on another display. The host knows which case this is
+// (ADR-0006); without an answer the lil is still focused.
+const FRONT_REPLY_MS = 400;
+const frontReplies = new Map(); // front-lil id -> resolve
+let lilsComingForward = 0; // focus changes during one are not the user's
+
+// Ask the host to ready macOS for focusing this lil. Resolves to its answer,
+// or to null without one.
+function askToFront(win, extra) {
+  const id = "lil-" + win.id;
+  const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+  return new Promise((resolve) => {
+    frontReplies.set(id, resolve);
+    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
+    setTimeout(resolve, FRONT_REPLY_MS, null);
+  }).finally(() => frontReplies.delete(id));
+}
+
+async function bringLilForward(win) {
+  lilsComingForward += 1;
+  try {
+    const reply = await askToFront(win);
+    if (reply?.via && win.state === "normal") await focusByWayOf(reply.via, win);
+    else await focusWindow(win.id);
+  } finally {
+    lilsComingForward -= 1;
+  }
+  setTimeout(confirmKey, KEY_CHECK_MS, win.id);
+}
+
+// Focus a lil on the display of the browser's top window, where macOS gives it
+// key, and put it back. It keeps key across the move, but only once its window
+// is active: Chromium reports the focus change before macOS has acted on it.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — the report came 13 ms before
+// the browser was in front, and the window was active 45 ms after that.
+const VIA_ACTIVE_MS = 300;
+async function focusByWayOf({ left, top }, win) {
+  const home = { left: win.left, top: win.top, width: win.width, height: win.height };
+  await safe(chrome.windows.update(win.id, { left, top }), "windows.update via");
+  await focusWindow(win.id);
+  const deadline = Date.now() + VIA_ACTIVE_MS;
+  while (Date.now() < deadline && !(await safe(chrome.windows.get(win.id), "windows.get via"))?.focused) {
+    await new Promise((resolve) => setTimeout(resolve, 4));
+  }
+  await safe(chrome.windows.update(win.id, home), "windows.update home");
+}
+
+// Chromium can report a lil focused, and nothing since, while its window is not
+// active: on a busy Mac, and always while another window asks about unsaved
+// changes, which blocks every focus request. The host can still raise the lil,
+// and Chromium then shows the question.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — windows.get told the two apart
+// in 12/12 busy opens, and in 4/4 with a question open.
+const KEY_CHECK_MS = 100;
+async function confirmKey(windowId) {
+  const win = await safe(chrome.windows.get(windowId), "windows.get key");
+  if (!win || win.focused || focusedWindowId !== windowId) return;
+  lilsComingForward += 1;
+  try {
+    await askToFront(win, { raise: true });
+    await focusWindow(windowId);
+  } finally {
+    lilsComingForward -= 1;
+  }
+}
+
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   focusEventSeen = true;
   const previous = focusedWindowId;
   focusedWindowId = windowId;
+  if (previous !== windowId) lastFocusLoss = { windowId: previous, at: Date.now() };
+  for (const waiter of [...focusWaiters]) waiter();
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     endTransferUnlessHandoff();
     focusTrace("focus-changed", { windowId, kind: "none" });
@@ -452,7 +556,8 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   }
   // Decided synchronously: a handoff's onRemoved may run before any await here resumes.
   everFocused.add(windowId);
-  const skipHistory = explicitFocus.delete(windowId) || previous === windowId;
+  lastFocusedWindowId = windowId;
+  const skipHistory = explicitFocus.delete(windowId) || previous === windowId || lilsComingForward > 0;
   if (skipHistory) endTransferUnlessHandoff();
   else lastTransfer = { to: windowId, from: previous, displaced: recordFocusHistory(windowId, previous) };
   const win = await safe(chrome.windows.get(windowId), "windows.get last-normal");
@@ -521,6 +626,7 @@ async function setPriorContext(windowId, prior) {
 // ===========================================================================
 
 let port = null;
+let browserPid; // this browser's process, as the connected host sees it
 let reconnectDelay = 250;
 const RECONNECT_MAX = 5000;
 let reconnectTimer = null;
@@ -591,7 +697,15 @@ async function handlePortMessage(msg) {
       }
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
+    } else if (msg.type === "history-delete") {
+      await answerHistoryDelete(msg);
+    } else if (msg.type === "focus-lil") {
+      const reply = frontReplies.get(msg.id);
+      if (reply) reply(msg);
+    } else if (msg.type === "close-button") {
+      await closeButtonChanged(msg);
     } else if (msg.type === "context") {
+      browserPid = msg.browserPid;
       await storeContext(msg);
       // Reconnect catch-up (issue #12): a fresh host-sourced context also
       // converges the lils that missed a config-update while disconnected.
@@ -629,7 +743,10 @@ async function applyConfigUpdate(msg) {
 // in-memory incognito ones). Fire-and-forget per lil: a tab mid-navigation
 // misses the push but reads fresh context when its overlay mounts.
 async function broadcastContextToLils() {
-  const ctx = await getContext();
+  await broadcastToLils({ action: "contextUpdate", context: await getContext() });
+}
+
+async function broadcastToLils(message) {
   const reg = await getRegistry();
   const windowIds = new Set(
     Object.keys(reg)
@@ -638,7 +755,7 @@ async function broadcastContextToLils() {
   );
   for (const id of incognitoLils) windowIds.add(id);
   for (const windowId of windowIds) {
-    await broadcastToWindow(windowId, { action: "contextUpdate", context: ctx });
+    await broadcastToWindow(windowId, message);
   }
 }
 
@@ -677,6 +794,19 @@ async function answerHistoryQuery(msg) {
     typedCount: h.typedCount || 0,
   }));
   postToHost({ type: "history-result", id: msg.id, items });
+}
+
+// The palette's Remove from History (issue #57): delete every visit to each
+// URL. One refused URL does not keep the others, but it fails the reply.
+async function answerHistoryDelete(msg) {
+  const urls = Array.isArray(msg.urls) ? msg.urls : [];
+  // `deleteUrl` throws on a malformed argument; inside an async callback that
+  // is a rejection like any other.
+  const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
+  suggestionBurst = null; // its index still holds the deleted pages
+  const failed = outcomes.some((outcome) => outcome.status === "rejected");
+  if (failed) log("history-delete failed");
+  postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
 }
 
 // ===========================================================================
@@ -886,44 +1016,62 @@ async function capturePriorContext(appSuppliedPriorContext) {
       bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
     })),
   });
-  const focused = (all || []).find((win) => win.focused && win.id !== undefined);
+  const supplied = normalizePriorContext(appSuppliedPriorContext);
+  if (userIsInAnotherApp(supplied)) return supplied;
+  // The palette takes key from the window it opens over, so that window reads
+  // unfocused while the app names this browser as where the user was.
+  const overThisBrowser = supplied && supplied.pid !== undefined && supplied.pid === browserPid;
+  const focused =
+    (all || []).find((win) => win.focused && win.id !== undefined) ||
+    (overThisBrowser && (all || []).find((win) => win.id === lastFocusedWindowId));
   if (focused) {
     if (await isEphemeralWindow(focused.id)) return { kind: "lil", windowId: focused.id };
     return focused.type === "normal" ? { kind: "normal-window", windowId: focused.id } : null;
   }
-  const normalized = normalizePriorContext(appSuppliedPriorContext);
-  return normalized && normalized.kind === "external-app" ? normalized : null;
+  return supplied && supplied.kind === "external-app" && !overThisBrowser ? supplied : null;
 }
 
-// `at` names the teardown event the restoration runs from (LILFOCUS only).
+// Whether the app that asked for a lil saw the user in another app than this
+// browser. Chromium cannot be asked: a browser started in the background calls
+// its window focused until the user first leaves it.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — windows.getAll and
+// windows.getLastFocused both, with another app in front and key.
+function userIsInAnotherApp(appSuppliedPriorContext) {
+  const pid = appSuppliedPriorContext?.pid;
+  return Number.isInteger(pid) && browserPid !== undefined && pid !== browserPid;
+}
+
+// Resolves to whether something was asked to take focus. `at` names the event
+// the restoration runs from (LILFOCUS only).
 async function restorePriorContext(priorContext, at) {
   const prior = normalizePriorContext(priorContext);
   if (!prior) {
     focusTrace("restore-attempt", { at, priorContext: null, outcome: "no-predecessor" });
-    return;
+    return false;
   }
 
   if (prior.kind === "external-app") {
     const delivered = postToHost({ type: "restore-focus", priorContext: prior });
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: delivered ? "sent-to-host" : "host-unavailable" });
-    return;
+    return delivered;
   }
 
   const win = await safe(chrome.windows.get(prior.windowId), "windows.get prior context");
   if (!win) {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "stale-window" });
-    return;
+    return false;
   }
   if (prior.kind === "lil" && !(await isEphemeralWindow(prior.windowId))) {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "no-longer-a-lil" });
-    return;
+    return false;
   }
   if (prior.kind === "normal-window" && win.type !== "normal") {
     focusTrace("restore-attempt", { at, priorContext: prior, outcome: "no-longer-normal" });
-    return;
+    return false;
   }
   focusTrace("restore-attempt", { at, priorContext: prior, outcome: "focus-window" });
   await focusWindow(prior.windowId);
+  return true;
 }
 
 // Lils still being created, each `{windowId}`; `windowId` is filled in once
@@ -998,9 +1146,12 @@ async function createLil(spec, creation) {
     spec.priorContext !== undefined
       ? normalizePriorContext(spec.priorContext)
       : await capturePriorContext(spec.appSuppliedPriorContext);
+  if (!adopting && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
+  const fromBackground =
+    focus && (focusedWindowId === chrome.windows.WINDOW_ID_NONE || userIsInAnotherApp(spec.appSuppliedPriorContext));
 
   focusTrace("lil-create-begin", {
     url: spec.url,
@@ -1011,7 +1162,7 @@ async function createLil(spec, creation) {
     chosenBy: spec.priorContext !== undefined ? "caller" : "live-focus-capture",
   });
 
-  const opts = { type: "popup", focused: focus, width: bounds.width, height: bounds.height };
+  const opts = { type: "popup", focused: focus && !fromBackground, width: bounds.width, height: bounds.height };
   if (adopting) opts.tabId = spec.tabId;
   else opts.url = spec.url;
   if (spec.incognito) opts.incognito = true;
@@ -1029,7 +1180,7 @@ async function createLil(spec, creation) {
   // The creation focus event is the worker's doing whichever side of this
   // line it lands on; if it is still to come, mark it so it keeps the
   // creation-time prior context chosen above.
-  if (focus && !everFocused.has(win.id)) explicitFocus.add(win.id);
+  if (opts.focused && !everFocused.has(win.id)) explicitFocus.add(win.id);
 
   focusTraceLilCreated(win.id, {
     windowId: win.id,
@@ -1039,10 +1190,8 @@ async function createLil(spec, creation) {
     priorContext,
   });
 
-  if (focus) {
-    // Explicit refocus (create({focused:true}) unreliable when not frontmost).
-    await focusWindow(win.id);
-  }
+  if (fromBackground) await bringLilForward(win);
+  else if (focus) await focusWindow(win.id);
 
   // Incognito lils live in memory only: never persisted, never restored.
   if (spec.incognito) {
@@ -1057,7 +1206,8 @@ async function createLil(spec, creation) {
   await registerWindow(
     win.id,
     spec.recordUrl || spec.url || (win.tabs && win.tabs[0] && win.tabs[0].url) || "",
-    { left: win.left, top: win.top, width: win.width, height: win.height },
+    // Chromium opens every window full screen while its front one is.
+    win.state === "normal" ? { left: win.left, top: win.top, width: win.width, height: win.height } : bounds,
     Object.assign(
       { expiry: ctx.ephemeralDefault, lastInteraction: Date.now(), priorContext },
       spec.registration
@@ -1066,6 +1216,114 @@ async function createLil(spec, creation) {
   signalCreationChange();
   if (focus) await refreshMenusForWindow(win);
   return win;
+}
+
+// Close a lil the user is done with. Focus goes back first, while the lil is
+// still open: macOS then has no key window to replace when it goes, and raises
+// nothing (ADR-0006).
+const FOCUS_HANDBACK_MS = 200;
+
+async function closeLil(windowId, label) {
+  const handedBack = await handFocusBack(windowId);
+  if (!(await removeLil(windowId, label)) && handedBack) await returnToLil(windowId);
+}
+
+// Resolves to whether a lil gave focus back.
+async function handFocusBack(windowId) {
+  if (focusedWindowId !== windowId) return false;
+  const prior = knownPriorContext(windowId) ?? (await storedPriorContext(windowId));
+  if (!(await restorePriorContext(prior, "close-lil"))) return false;
+  await focusReported((id) => id !== windowId, FOCUS_HANDBACK_MS);
+  return true;
+}
+
+// A lil that gave focus back is still open: the user needs it again.
+async function returnToLil(windowId) {
+  if (focusedWindowId === windowId) return;
+  const win = await safe(chrome.windows.get(windowId), "windows.get held open");
+  if (!win) return;
+  if (focusedWindowId === chrome.windows.WINDOW_ID_NONE) await bringLilForward(win);
+  else await focusWindow(windowId);
+}
+
+// The red button is the browser's own, so the app reports the press, which
+// comes before the close: the lil gives focus back, and the release closes it.
+let closePress = null; // Promise<{ windowId, handedBack } | null> while the button is down
+
+function closeButtonChanged({ pressed, bounds }) {
+  if (pressed) {
+    closePress = pressCloseButton(bounds);
+    return closePress;
+  }
+  const press = closePress;
+  closePress = null;
+  return releaseCloseButton(press);
+}
+
+async function pressCloseButton(bounds) {
+  const windowId = focusedWindowId;
+  if (!(await isEphemeralWindow(windowId))) return null;
+  // A press on a lil behind the focused one closes it without moving focus.
+  const win = await safe(chrome.windows.get(windowId), "windows.get pressed");
+  if (!win || ["left", "top", "width", "height"].some((side) => win[side] !== bounds[side])) return null;
+  const handedBack = handFocusBack(windowId);
+  teardownRestores.set(windowId, handedBack);
+  return { windowId, handedBack };
+}
+
+// The pointer can leave the button before the release, and a page can hold its
+// window open: the lil then comes back.
+async function releaseCloseButton(press) {
+  const lil = await press;
+  if (!lil || (await windowClosed(lil.windowId, HELD_OPEN_MS))) return;
+  teardownRestores.delete(lil.windowId);
+  if (await lil.handedBack) await returnToLil(lil.windowId);
+}
+
+// Close a lil once focus is where it belongs, so its teardown moves none.
+// Resolves to whether it closed: a page with unsaved changes can hold it open
+// to ask about them, and whatever the user answers is a close of its own.
+// verified: Chrome 159, 2026-12-16 — windows.remove then resolves with the
+// window still open and "Leave site?" showing.
+const HELD_OPEN_MS = 300;
+
+async function removeLil(windowId, label) {
+  teardownRestores.set(windowId, Promise.resolve(true));
+  const closed = windowClosed(windowId, HELD_OPEN_MS);
+  await safe(chrome.windows.remove(windowId), label);
+  if (await closed) return true;
+  teardownRestores.delete(windowId);
+  return false;
+}
+
+// Resolves to whether `windowId` closes within `ms`.
+function windowClosed(windowId, ms) {
+  return new Promise((resolve) => {
+    const settle = (closed) => {
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      clearTimeout(timer);
+      resolve(closed);
+    };
+    const onRemoved = (id) => id === windowId && settle(true);
+    const timer = setTimeout(settle, ms, false);
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+}
+
+// A lil that came from a window now gone came, before that, from wherever the
+// window itself was opened over.
+async function inheritPriorContext(closedWindowId, closedPrior) {
+  const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
+  for (const [windowId, prior] of incognitoPriorContexts) {
+    if (cameFromClosed(prior)) incognitoPriorContexts.set(windowId, closedPrior);
+  }
+  await updateRegistry((reg) => {
+    for (const [key, entry] of Object.entries(reg)) {
+      if (!cameFromClosed(entry.priorContext)) continue;
+      entry.priorContext = closedPrior;
+      priorContexts.set(parseInt(key, 10), closedPrior);
+    }
+  });
 }
 
 async function refreshMenusForWindow(win) {
@@ -1080,6 +1338,76 @@ async function cascadeOrigin(windowId, unpositionedCoord) {
   const src = await safe(chrome.windows.get(windowId), "windows.get cascade origin");
   const offset = (v) => (typeof v === "number" ? v + CASCADE_OFFSET : unpositionedCoord);
   return { left: offset(src && src.left), top: offset(src && src.top) };
+}
+
+// ===========================================================================
+// FILE ACCESS (issue #50).
+//
+// With "Allow access to file URLs" off, Chromium rejects every file:// URL an
+// extension passes to windows.create or tabs.update. The lil then opens on
+// file-access.html, which explains the toggle and links to it.
+// ===========================================================================
+
+async function fileAccessDenied(url) {
+  const parsed = parseUrl(url);
+  if (!parsed || parsed.protocol !== "file:") return false;
+  // Only an explicit "no" counts: if the check fails, let Chromium decide.
+  return (await safe(chrome.extension.isAllowedFileSchemeAccess(), "isAllowedFileSchemeAccess")) === false;
+}
+
+function isFileAccessPageUrl(url) {
+  return typeof url === "string" && url.startsWith(chrome.runtime.getURL("file-access.html"));
+}
+
+// The same lil, opened on the file-access page. The registry keeps the file
+// itself, so a restart after the toggle is on opens the file. Extension pages
+// cannot load in incognito windows ("spanning" mode), so an incognito lil's
+// page opens in a normal one: it never names the file and is not restored.
+function fileAccessSpec(spec) {
+  const page = chrome.runtime.getURL("file-access.html");
+  if (spec.incognito) {
+    return { ...spec, url: page, incognito: false, registration: { ...spec.registration, expiry: "quit" } };
+  }
+  return {
+    ...spec,
+    url: page + "?" + new URLSearchParams({ u: spec.url }),
+    recordUrl: spec.recordUrl || spec.url,
+  };
+}
+
+// Navigate a lil's tab. A denied file opens the file-access page in a lil of
+// its own, so the page the user is on stays. Resolves to null on failure.
+async function navigateLil(tabId, windowId, url, label) {
+  if (!(await fileAccessDenied(url))) return safe(chrome.tabs.update(tabId, { url }), label);
+  const { left, top } = await cascadeOrigin(windowId);
+  return openLil({
+    url,
+    left,
+    top,
+    incognito: incognitoLils.has(windowId),
+    priorContext: { kind: "lil", windowId },
+  });
+}
+
+// Open this extension's settings page, where the toggle lives, in a normal
+// window, then close the file-access lil that asked. The lil must not outlive
+// its button: flipping the toggle reloads the extension, and Chromium replaces
+// an extension page that is its window's only tab with the New Tab page.
+async function openExtensionDetails(lilWindowId) {
+  const url = "chrome://extensions/?id=" + chrome.runtime.id;
+  // tabs.create defaults to the current window, which may be the lil.
+  const target = await findNormalWindow();
+  // Created inactive, so new-tab conversion does not take it for the user's ⌘T.
+  const tab =
+    target && (await safe(chrome.tabs.create({ windowId: target.id, url, active: false }), "tabs.create details"));
+  if (tab) {
+    await safe(chrome.tabs.update(tab.id, { active: true }), "tabs.update details");
+    await focusWindow(target.id);
+  } else if (!(await safe(chrome.windows.create({ url, focused: true }), "windows.create details"))) {
+    return false;
+  }
+  if (lilWindowId !== undefined) await removeLil(lilWindowId, "windows.remove file-access");
+  return true;
 }
 
 // ===========================================================================
@@ -1117,12 +1445,14 @@ function queueIncognitoHint(windowId) {
 async function broadcastToWindow(windowId, message) {
   const tabs = await safe(chrome.tabs.query({ windowId }), "tabs.query broadcast");
   const tab = tabs && tabs[0];
-  if (tab && tab.id !== undefined) {
-    try {
-      chrome.tabs.sendMessage(tab.id, message, () => void chrome.runtime.lastError);
-    } catch (_) {
-      /* no receiver */
-    }
+  if (tab && tab.id !== undefined) sendToTab(tab.id, message);
+}
+
+function sendToTab(tabId, message) {
+  try {
+    chrome.tabs.sendMessage(tabId, message, () => void chrome.runtime.lastError);
+  } catch (_) {
+    /* no receiver */
   }
 }
 
@@ -1240,7 +1570,8 @@ async function handleNavigation(changeInfo, tab) {
   // yet (see stagedNaps): any other navigation records like an awake lil's.
   // Returns the capture key of a nap whose active, user-visible document has
   // left the nap URL.
-  if (isSleepPageUrl(changeInfo.url)) return null;
+  // The file-access page is not either: its entry already records the file.
+  if (isSleepPageUrl(changeInfo.url) || isFileAccessPageUrl(changeInfo.url)) return null;
   const leftover = await updateRegistry((reg) => {
     const entry = reg[String(windowId)];
     if (!entry) return null;
@@ -1259,8 +1590,10 @@ async function handleNavigation(changeInfo, tab) {
   return (await clearNapRegistry(windowId, leftover.captureKey)) ? leftover.captureKey : null;
 }
 
+// A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
+// and a restored one open at the size the user chose.
 chrome.windows.onBoundsChanged.addListener(async (win) => {
-  if (!win || win.id === undefined) return;
+  if (!win || win.id === undefined || win.state !== "normal") return;
   const isLil = await updateRegistry((reg) => {
     const entry = reg[String(win.id)];
     if (!entry) return false;
@@ -1301,6 +1634,9 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   });
 
   await revertHandoffFrom(windowId);
+  if (wasLil) {
+    await inheritPriorContext(windowId, normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext));
+  }
 
   // Consult the prior context exactly once, before deleting the lil's state,
   // unless the teardown already did.
@@ -1421,6 +1757,8 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
     let behavior = ctx.linkBehavior === "same-lil" ? "same-lil" : "new-lil";
     const hint = consumeClickHint(details.url);
     if (hint && hint.meta) behavior = behavior === "same-lil" ? "new-lil" : "same-lil";
+    // tabs.update cannot reach a denied file, but the spawned tab already holds it.
+    if (behavior === "same-lil" && (await fileAccessDenied(details.url))) behavior = "new-lil";
 
     if (behavior === "same-lil") {
       const updated = await safe(chrome.tabs.update(srcTab.id, { url: details.url }), "tabs.update same-lil");
@@ -1892,6 +2230,7 @@ async function wakeLil(windowId) {
     return true;
   }
 
+  void carryBackHistory(napTab.id, freshTab.id);
   await waitForWakeSwap(freshTab.id, startedAt);
 
   // Wake completes only when a fresh active document has actually replaced
@@ -1985,6 +2324,7 @@ async function ensureSweepAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm || alarm.name !== SWEEP_ALARM) return;
+  dropIdleSuggestionBurst();
   runSweep();
 });
 
@@ -2011,7 +2351,7 @@ async function runSweep() {
         const idleMs = now - (entry.lastInteraction || 0);
         if (idleMs > entry.expiry * 3600 * 1000) {
           log("ephemeral close", windowId, "idle(min)=" + Math.round(idleMs / 60000));
-          await safe(chrome.windows.remove(windowId), "windows.remove ephemeral");
+          await closeLil(windowId, "windows.remove ephemeral");
           continue; // gone — skip sleep checks
         }
       }
@@ -2142,6 +2482,8 @@ async function moveTabIntoHostBrowser(tabId, groupId) {
   }
 }
 
+const HANDOFF_MS = 1000;
+
 async function handOffToBrowser(tabId, browserSlug) {
   const tab = await safe(chrome.tabs.get(tabId), "tabs.get handoff");
   if (!tab || !tab.url) return false;
@@ -2151,8 +2493,9 @@ async function handOffToBrowser(tabId, browserSlug) {
   if (!posted) return false;
   const wid = tab.windowId;
   if (wid !== undefined) {
-    await deregisterWindow(wid);
-    await safe(chrome.windows.remove(wid), "windows.remove handoff");
+    // Once the other browser is in front, closing the lil raises nothing here.
+    await focusReported((id) => id !== wid, HANDOFF_MS);
+    await removeLil(wid, "windows.remove handoff");
   }
   return posted;
 }
@@ -2173,7 +2516,7 @@ async function openLinkInThisLil(windowId, url) {
   const tabs = await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query lil");
   const tab = tabs && tabs[0];
   if (tab && tab.id !== undefined) {
-    await safe(chrome.tabs.update(tab.id, { url }), "tabs.update ctxmenu this-lil");
+    await navigateLil(tab.id, windowId, url, "tabs.update ctxmenu this-lil");
   }
 }
 
@@ -2219,129 +2562,214 @@ async function openLinkInIncognitoLil(tab, url) {
 }
 
 // ===========================================================================
-// OMNIBOX HISTORY SUGGESTIONS (v3).
+// BACK HISTORY (issue #28) — one ledger per lil tab; see back-ledger.js.
 //
-// The hover bar's address field asks for ranked history matches. We fetch a
-// broad history.search then rank origin-first, port of the v0.2 palette ranking:
-//   host-prefix match (tier 1000) > title word-boundary (300) > contains (150)
-//   > dense fuzzy (low), multiplied by log-frecency; dedupe by host+path,
-//   aggregate origins, ≤3 rows per host, max 7 rows.
+// chrome.storage.session keeps the ledgers across a worker restart. It lives in
+// memory, so no incognito entry reaches the disk. Tabs outside a lil have none:
+// one that moves into a lil starts from what its page reports.
 // ===========================================================================
 
-function normalizeHost(host) {
-  return (host || "").replace(/^www\./, "").toLowerCase();
+const ledgerKey = (tabId) => "backLedger:" + tabId;
+
+// Change one tab's ledger. `change(ledger)` returns the next ledger, null to
+// drop it, or undefined to leave it. Changes to one tab run in event order.
+function updateLedger(tabId, change) {
+  return inLilOrder(ledgerKey(tabId), async () => {
+    const key = ledgerKey(tabId);
+    const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
+    const next = await change(ledger);
+    if (next === undefined) return ledger;
+    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
+    return next;
+  });
 }
 
-// Dense subsequence fuzzy: every char of needle appears in order in haystack;
-// score rewards contiguity + earliness. Returns 0 if no match.
-function fuzzyScore(needle, haystack) {
-  if (!needle) return 0;
-  const n = needle.toLowerCase();
-  const h = haystack.toLowerCase();
-  let hi = 0;
-  let score = 0;
-  let streak = 0;
-  let firstIdx = -1;
-  for (let i = 0; i < n.length; i++) {
-    const c = n[i];
-    let found = -1;
-    for (let j = hi; j < h.length; j++) {
-      if (h[j] === c) {
-        found = j;
-        break;
-      }
-    }
-    if (found < 0) return 0; // not a subsequence
-    if (firstIdx < 0) firstIdx = found;
-    if (found === hi) {
-      streak += 1;
-      score += 2 + streak; // contiguous run bonus
-    } else {
-      streak = 0;
-      score += 1;
-    }
-    hi = found + 1;
-  }
-  // Earliness bonus.
-  score += Math.max(0, 6 - firstIdx);
-  return score;
+async function tabIsInLil(tabId) {
+  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
+  if (!tab) return false;
+  await lilCreationSettled(tab.windowId);
+  return isEphemeralWindow(tab.windowId);
 }
 
-function logFrecency(item) {
-  const visits = (item.visitCount || 0) + (item.typedCount || 0) * 2;
-  const recencyDays = item.lastVisitTime ? (Date.now() - item.lastVisitTime) / (24 * 3600 * 1000) : 90;
-  const recencyBoost = Math.max(0.4, 1.6 - recencyDays / 60); // ~1.6 fresh → 0.4 old
-  return Math.log2(2 + visits) * recencyBoost;
+// The nap page takes the place of the page it covers, and waking puts that
+// page back, so the extension's own pages leave the ledger as it is.
+const isOwnPage = (url) => typeof url === "string" && url.startsWith(chrome.runtime.getURL(""));
+
+chrome.webNavigation.onCommitted.addListener((details) => {
+  if (details.frameId !== 0 || isOwnPage(details.url)) return;
+  void updateLedger(details.tabId, async (ledger) =>
+    (await tabIsInLil(details.tabId)) ? ledgerCommit(ledger, details) : null
+  );
+});
+
+chrome.tabs.onUpdated.addListener((tabId, { title }, tab) => {
+  if (!title || !tab || isOwnPage(tab.url)) return;
+  void updateLedger(tabId, (ledger) =>
+    ledger?.entries[ledger.index]?.url === tab.url ? ledgerTitle(ledger, title) : undefined
+  );
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => void updateLedger(tabId, () => null));
+
+// A page's own account of its history; the reply is its Back menu.
+async function backHistoryFor(sender, report) {
+  const ledger = await updateLedger(sender.tab.id, (known) => {
+    // A report that a newer document overtook says nothing about this one.
+    if (known?.documentId && sender.documentId && known.documentId !== sender.documentId) return undefined;
+    return ledgerReport(known, report);
+  });
+  return ledgerBack(ledger);
 }
 
-function wordBoundaryMatch(text, q) {
-  if (!text || !q) return false;
-  const re = new RegExp("(^|\\b)" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  return re.test(text);
+// Waking opens the page in a new tab, whose own history starts empty. Hand it
+// the pages the napping tab could go back to.
+async function carryBackHistory(fromTabId, toTabId) {
+  const carried = ledgerBack(await updateLedger(fromTabId, () => undefined)).rows.map(({ url, title }) => ({ url, title }));
+  if (carried.length) await updateLedger(toTabId, (ledger) => ({ ...(ledger || EMPTY_LEDGER), carried }));
 }
 
-async function omniboxSuggest(rawQuery) {
-  const q = (rawQuery || "").trim().toLowerCase();
-  if (!q) return [];
+// Go back to a page from before a nap. It replaces the current entry, so Back
+// then leads to the page before it, as it would have without the nap.
+async function backToCarried(tabId, n) {
+  let url;
+  await updateLedger(tabId, (ledger) => {
+    url = ledger?.carried?.[n]?.url;
+    return url ? { ...ledger, carried: ledger.carried.slice(n + 1) } : undefined;
+  });
+  return !!url && replaceTabDocument(tabId, url);
+}
 
-  const results = await safe(
-    chrome.history.search({ text: q, maxResults: 200, startTime: await historyStartTime() }),
+// ===========================================================================
+// SITE ICONS for the Back menu and the address suggestions.
+//
+// They come from the browser's own icon cache, so no site or service learns
+// what is listed. The page gets them as data: the _favicon address must stay
+// closed to pages, which could read from it what the user has visited.
+// ===========================================================================
+
+async function siteIcon(pageUrl) {
+  const query = new URLSearchParams({ pageUrl, size: "32" });
+  const res = await safe(fetch(chrome.runtime.getURL("_favicon/") + "?" + query), "fetch site icon");
+  if (!res || !res.ok) return null;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return "data:image/png;base64," + btoa(String.fromCharCode(...bytes));
+}
+
+// ===========================================================================
+// BOOKMARKS (issue #48) — the hoverbar's star, for the page the lil shows.
+// ===========================================================================
+
+// The page's bookmark, or null. Of several, Chromium edits the newest.
+async function bookmarkOf(url) {
+  const found = (await safe(chrome.bookmarks.search({ url }), "bookmarks.search")) || [];
+  const own = found.filter((b) => !b.unmodifiable).sort((a, b) => (b.dateAdded || 0) - (a.dateAdded || 0));
+  return own[0] || null;
+}
+
+// Every folder a bookmark can go in, in tree order, with its depth.
+async function bookmarkFolders() {
+  const [root] = (await safe(chrome.bookmarks.getTree(), "bookmarks.getTree")) || [];
+  const folders = [];
+  const visit = (node, depth) => {
+    if (node.url !== undefined || node.unmodifiable) return;
+    if (depth >= 0) folders.push({ id: node.id, title: node.title, depth, changed: node.dateGroupModified || 0 });
+    for (const child of node.children || []) visit(child, depth + 1);
+  };
+  if (root) visit(root, -1); // the root itself holds only the top folders
+  return folders;
+}
+
+// Save where Chromium's own star would: the folder changed last, else Other
+// Bookmarks, which is where `create` puts a bookmark that names no parent.
+async function bookmarkTab(tab) {
+  const recent = (await bookmarkFolders()).reduce((best, f) => (f.changed > (best?.changed || 0) ? f : best), null);
+  const bookmark = await safe(
+    chrome.bookmarks.create({ ...(recent && { parentId: recent.id }), title: tab.title || tab.url, url: tab.url }),
+    "bookmarks.create"
+  );
+  return bookmark ? { ok: true, bookmark } : { ok: false };
+}
+
+// The bookmark a page may change: one of its own site. The id came from a page
+// process, which must not reach the rest of the user's bookmarks.
+async function bookmarkForSender(id, tab) {
+  const [bookmark] = (await safe(chrome.bookmarks.get(String(id)), "bookmarks.get")) || [];
+  const site = (url) => {
+    const parsed = parseUrl(url);
+    return parsed && parsed.protocol + parsed.host;
+  };
+  return bookmark && bookmark.url && site(bookmark.url) === site(tab.url) ? bookmark : null;
+}
+
+async function editBookmark(tab, { id, title, parentId }) {
+  const bookmark = await bookmarkForSender(id, tab);
+  if (!bookmark) return false;
+  const renamed =
+    title === bookmark.title || (await safe(chrome.bookmarks.update(bookmark.id, { title }), "bookmarks.update"));
+  const moved =
+    parentId === bookmark.parentId || (await safe(chrome.bookmarks.move(bookmark.id, { parentId }), "bookmarks.move"));
+  return !!(renamed && moved);
+}
+
+async function removeBookmark(tab, id) {
+  const bookmark = await bookmarkForSender(id, tab);
+  if (!bookmark) return false;
+  return (await safe(chrome.bookmarks.remove(bookmark.id), "bookmarks.remove")) !== null;
+}
+
+// Have open hoverbars look again when a bookmark changes anywhere. A sync or
+// an import raises thousands of events, so a burst sends one message.
+let bookmarkNews = null;
+function bookmarksChanged() {
+  if (bookmarkNews !== null) return;
+  bookmarkNews = setTimeout(() => {
+    bookmarkNews = null;
+    void broadcastToLils({ action: "bookmarksChanged" });
+  }, 100);
+}
+for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
+  chrome.bookmarks[event].addListener(bookmarksChanged);
+}
+
+// ===========================================================================
+// OMNIBOX HISTORY SUGGESTIONS (v3).
+//
+// The hover bar's address field asks for ranked history matches: every page in
+// the history window, ranked by ranking.js as the palette ranks (issue #61).
+// ===========================================================================
+
+// Reading and indexing the whole window costs far more than ranking it, so the
+// keystrokes of one burst share an index. The next burst reads history afresh.
+const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
+let suggestionBurst = null; // { windowDays, lastUsed, index: Promise<index | null> }
+
+async function loadHistoryIndex() {
+  const items = await safe(
+    chrome.history.search({ text: "", maxResults: 0, startTime: await historyStartTime() }),
     "omnibox history.search"
   );
-  const items = results || [];
+  return items && buildHistoryIndex(items, Date.now());
+}
 
-  const scored = [];
-  for (const it of items) {
-    let host = "";
-    let path = "";
-    try {
-      const u = new URL(it.url);
-      host = normalizeHost(u.host);
-      path = u.pathname + u.search;
-    } catch (_) {
-      continue;
-    }
-    const title = it.title || "";
-
-    let base = 0;
-    if (host.startsWith(q) || normalizeHost(it.url).includes("//" + q)) {
-      base = Math.max(base, 1000);
-    }
-    if (wordBoundaryMatch(title, q) || wordBoundaryMatch(host, q)) base = Math.max(base, 300);
-    if (title.toLowerCase().includes(q) || it.url.toLowerCase().includes(q)) base = Math.max(base, 150);
-    const fz = fuzzyScore(q, host + " " + title + " " + path);
-    if (fz > 0) base = Math.max(base, fz);
-    if (base === 0) continue;
-
-    const score = base * logFrecency(it);
-    scored.push({ url: it.url, title, host, path, score });
+async function omniboxSuggest(query) {
+  if (typeof query !== "string" || !query) return [];
+  const { windowDays } = (await getContext()).history;
+  dropIdleSuggestionBurst();
+  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  const burst = suggestionBurst;
+  burst.lastUsed = Date.now();
+  const index = await burst.index;
+  if (!index) {
+    if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
+    return [];
   }
+  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
+}
 
-  // Dedupe by host+path (keep highest score).
-  const byKey = new Map();
-  for (const s of scored) {
-    const key = s.host + s.path;
-    const prev = byKey.get(key);
-    if (!prev || s.score > prev.score) byKey.set(key, s);
-  }
-  let deduped = Array.from(byKey.values());
-  deduped.sort((a, b) => b.score - a.score);
-
-  // ≤3 rows per host, max 7 rows.
-  const perHost = new Map();
-  const out = [];
-  for (const s of deduped) {
-    const c = perHost.get(s.host) || 0;
-    if (c >= 3) continue;
-    perHost.set(s.host, c + 1);
-    out.push({
-      url: s.url,
-      title: s.title || s.host,
-      host: s.host,
-    });
-    if (out.length >= 7) break;
-  }
-  return out;
+// The sweep calls this too, so an idle worker doesn't hold the history.
+function dropIdleSuggestionBurst() {
+  if (suggestionBurst && Date.now() - suggestionBurst.lastUsed > SUGGESTION_BURST_MS) suggestionBurst = null;
 }
 
 // ===========================================================================
@@ -2456,6 +2884,8 @@ async function setLilExpiry(windowId, expiry) {
 // OVERLAY / COMMAND / SLEEP-PAGE MESSAGE HANDLING
 // ===========================================================================
 
+const HOVERBAR_FILES = ["icons", "style", "menu", "feedback", "bookmark", "address", "bar"].map((name) => `hoverbar/${name}.js`);
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
@@ -2476,6 +2906,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ephemeral: await isEphemeralWindow(senderWindowId),
             incognito: incognitoLils.has(senderWindowId),
           });
+          return;
+        }
+        case "loadHoverbar": {
+          // Injected on request, so that a page outside a lil never loads it.
+          const target = { tabId: senderTabId, documentIds: [sender.documentId] };
+          await safe(chrome.scripting.executeScript({ target, files: HOVERBAR_FILES }), "load hoverbar");
+          sendResponse({ ok: true });
           return;
         }
         case "getContext": {
@@ -2523,7 +2960,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             sendResponse({ ok: false });
             return;
           }
-          const res = await safe(chrome.tabs.update(senderTabId, { url }), "tabs.update navigate");
+          const res = await navigateLil(senderTabId, senderWindowId, url, "tabs.update navigate");
           await refreshLastInteraction(senderWindowId);
           sendResponse({ ok: res !== null, url });
           return;
@@ -2532,6 +2969,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const suggestions = await omniboxSuggest(msg.query);
           const ctx = await getContext();
           sendResponse({ suggestions, searchEngine: ctx.searchEngine });
+          return;
+        }
+        case "historyReport": {
+          // The page the lil shows; a prerendered one is not in the history yet.
+          const known = senderTabId !== undefined && Array.isArray(msg.entries);
+          sendResponse(known ? { back: await backHistoryFor(sender, msg) } : { ok: false });
+          return;
+        }
+        case "backToCarried": {
+          sendResponse({ ok: senderTabId !== undefined && (await backToCarried(senderTabId, msg.carried)) });
+          return;
+        }
+        case "openInNewLil": {
+          // An incognito lil's pages stay incognito.
+          const open = incognitoLils.has(senderWindowId) ? openLinkInIncognitoLil : openLinkInNewLil;
+          sendResponse({ ok: !!(await open(sender.tab, msg.url)) });
+          return;
+        }
+        case "siteIcons": {
+          sendResponse({ icons: await Promise.all((msg.urls || []).slice(0, 12).map(siteIcon)) });
+          return;
+        }
+        case "getBookmark": {
+          sendResponse({ bookmark: await bookmarkOf(sender.tab.url) });
+          return;
+        }
+        case "addBookmark": {
+          sendResponse(await bookmarkTab(sender.tab));
+          return;
+        }
+        case "bookmarkFolders": {
+          sendResponse({ folders: await bookmarkFolders() });
+          return;
+        }
+        case "editBookmark": {
+          sendResponse({ ok: await editBookmark(sender.tab, msg) });
+          return;
+        }
+        case "removeBookmark": {
+          sendResponse({ ok: await removeBookmark(sender.tab, msg.id) });
           return;
         }
         case "reload": {
@@ -2575,8 +3052,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (senderWindowId !== undefined) {
             const { left, top } = await cascadeOrigin(senderWindowId);
             await openIncognitoLil(url, left, top);
-            await deregisterWindow(senderWindowId);
-            await safe(chrome.windows.remove(senderWindowId), "windows.remove reopen");
+            // windows.onRemoved deregisters it, after the incognito lil has
+            // inherited where this one came from.
+            await removeLil(senderWindowId, "windows.remove reopen");
           }
           sendResponse({ ok: true });
           return;
@@ -2594,9 +3072,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: woke });
           return;
         }
+        case "openExtensionDetails": {
+          // The file-access page's button, which closes its lil, or the
+          // incognito notice in a lil that stays.
+          sendResponse({ ok: await openExtensionDetails(msg.keepLil ? undefined : senderWindowId) });
+          return;
+        }
         case "closeWindow": {
           if (senderWindowId !== undefined) {
-            await safe(chrome.windows.remove(senderWindowId), "windows.remove close");
+            await closeLil(senderWindowId, "windows.remove close");
           }
           sendResponse({ ok: true });
           return;
@@ -2615,6 +3099,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })();
   return true;
 });
+
+// A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
+// keeps its page. So whenever that answer may have changed, have the page ask
+// again; asking, rather than being told, reuses the wait for a lil still being
+// created. Every move lands here: into a lil, out of it as a tab, a tab group
+// or a new window, and the browser's own.
+chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
+// Back/forward can revive a cached page, which heard nothing while its tab moved.
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
+  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
+    sendToTab(tabId, { action: "recheckEphemeral" });
+  }
+});
+
+// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+// and in the ones a tab brings along when it moves into a lil.
+async function watchCloseKey(tabId, documentId) {
+  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
+  if (windowId === undefined) return;
+  await lilCreationSettled(windowId);
+  if (!(await isEphemeralWindow(windowId))) return;
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true };
+  // Rejects on the browser's own pages, where ⌘W stays the browser's.
+  await safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
+}
+chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
+chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
 
 chrome.commands.onCommand.addListener(async (command) => {
   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");

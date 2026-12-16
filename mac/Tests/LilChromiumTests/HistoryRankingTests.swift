@@ -1,0 +1,43 @@
+import Testing
+@testable import LilChromiumApp
+@testable import LilShared
+
+/// The ranking the palette shares with the hoverbar (PROTOCOL.md *History
+/// rows*). What only the palette has, such as origin rows, is in
+/// `PaletteOrderingTests`.
+struct HistoryRankingTests {
+
+    private struct Contract: Decodable {
+        struct Case: Decodable {
+            let name: String
+            let history: [Visit]
+            let queries: [Query]
+        }
+        struct Visit: Decodable {
+            let url, title: String
+            let visits, typed: Int
+            let daysAgo: Double
+        }
+        struct Query: Decodable {
+            let query: String
+            /// The pages listed, best first.
+            let pages: [String]
+        }
+        let nowMs: Double
+        let cases: [Case]
+    }
+
+    @Test(.bug(id: 59)) func pagesRankInTheSharedOrder() throws {
+        let contract = try Fixture.decode(Contract.self, from: "history-ranking")
+        for c in contract.cases {
+            let index = Ranking.buildIndex(items: c.history.map {
+                HistoryItem(url: $0.url, title: $0.title, lastVisitTime: contract.nowMs - $0.daysAgo * 86_400_000,
+                            visitCount: $0.visits, typedCount: $0.typed)
+            }, nowMs: contract.nowMs)
+            for q in c.queries {
+                let pages = Ranking.rank(query: q.query, index: index, limit: 12).filter { !$0.isOrigin }
+                #expect(pages.map(\.url) == q.pages, "\(c.name): \(q.query)")
+            }
+        }
+    }
+}

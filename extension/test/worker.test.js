@@ -66,6 +66,11 @@ test("connects to the native host and asks for context", async () => {
   assert.equal(typeof first.id, "string");
 });
 
+test("a channel build connects to its own native host", async () => {
+  const env = await boot({ manifest: { name: "Lil Chromium Next" } });
+  assert.equal(env.nativeName(), "com.lilchromium.relay.next");
+});
+
 test("context fixture lands as host identity plus config objects, with no bundle ids", async () => {
   const wire = fixture("message-context");
   const env = await boot();
@@ -78,7 +83,6 @@ test("context fixture lands as host identity plus config objects, with no bundle
   assert.equal(context.primaryBrowserName, "Helium");
   assert.notEqual(context.browser, context.primaryBrowser);
   assert.equal(context.defaultBrowser, undefined);
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.linkBehavior, "new-lil");
   assert.equal(context.sleep.afterMinutes, 45);
   assert.equal(context.sleep.formGuard, false);
@@ -103,7 +107,6 @@ test("context fixture lands as host identity plus config objects, with no bundle
     "browser",
     "browserName",
     "ephemeralDefault",
-    "fallbackBrowser",
     "history",
     "hoverBar",
     "id",
@@ -131,7 +134,6 @@ test("v1 config fixture yields the same additive defaults as the native suite", 
   assert.equal(context.primaryBrowser, "brave");
   assert.equal(context.defaultBrowser, undefined);
   assert.equal(context.linkBehavior, "same-lil");
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.ephemeralDefault, "never");
   assert.equal(context.sleep.enabled, false);
   assert.equal(context.sleep.afterMinutes, 30);
@@ -210,6 +212,29 @@ test("resized lil updates registry bounds", async () => {
   assert.equal(bounds.top, 50);
   assert.equal(bounds.width, 800);
   assert.equal(bounds.height, 600);
+});
+
+test("a full-screen lil passes its size neither to the next lil nor to its own restore", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const open = async (url) => {
+    await env.deliver({ type: "open", url, left: 10, top: 10 });
+    return env.windows().find((w) => w.tabs[0].url === url);
+  };
+  const first = await open("https://a.example/");
+  await env.chrome.windows.update(first.id, { width: 800, height: 600 });
+  await env.chrome.windows.update(first.id, { state: "fullscreen" });
+  assert.equal(env.registry()[first.id].bounds.width, 800);
+
+  // Opened over the full-screen one, so Chromium makes it full screen too.
+  const second = await open("https://b.example/");
+  assert.equal(second.state, "fullscreen");
+  assert.equal(env.registry()[second.id].bounds.width, 800);
+
+  await env.chrome.windows.remove(second.id);
+  await env.chrome.windows.remove(first.id);
+  const third = await open("https://c.example/");
+  assert.deepEqual([third.width, third.height], [800, 600]);
 });
 
 test("promoting a lil into a host tab moves it and drops the registry entry", async () => {
@@ -377,12 +402,13 @@ test("the Close lil action restores prior context exactly once before cleanup", 
 });
 
 test("closing an unfocused lil after WINDOW_ID_NONE does not raise a browser window", async () => {
-  const env = await boot();
+  const env = await boot({ clock: true });
   await env.deliver(fixture("message-context"));
   const normal = await env.chrome.windows.create({ url: "https://related.example/", type: "normal" });
   await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
   const lil = env.windows().find((win) => win.type === "popup");
   await env.blurBrowser();
+  await env.clock.advance(1000);
   const before = env.journal().length;
 
   await env.chrome.windows.remove(lil.id);
@@ -544,6 +570,35 @@ test("a rejected history search replies as a failure, not an empty history (#41)
   assert.deepEqual(reply, expected);
 });
 
+test("history-delete removes exactly the listed URLs from every history surface (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const now = Date.now();
+  const kept = "https://example.com/pricing/team";
+  const history = [...request.urls, kept].map((url) => ({ url, title: "Pricing", lastVisitTime: now, visitCount: 1 }));
+  const env = await boot({ history });
+  const suggested = async () =>
+    Array.from((await env.message({ action: "omnibox", query: "pricing" })).suggestions, (s) => s.url);
+  // A burst that indexed the pages before the delete must not offer them after.
+  assert.equal((await suggested()).length, 2);
+
+  await env.deliver(request);
+
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted"));
+  assert.deepEqual(await suggested(), [kept]);
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [kept]);
+});
+
+test("a refused URL fails the reply but not the other deletes (#57)", async () => {
+  const request = fixture("message-history-delete");
+  const history = request.urls.map((url) => ({ url, title: "", lastVisitTime: Date.now(), visitCount: 1 }));
+  const env = await boot({ history, rejectHistoryDelete: (url) => url === request.urls[0] });
+  await env.deliver(request);
+  assert.deepEqual(env.outgoing().at(-1), fixture("message-history-deleted-failed"));
+  await env.deliver(fixture("message-history-query-window"));
+  assert.deepEqual(env.outgoing().at(-1).items.map((i) => i.url), [request.urls[0]]);
+});
+
 // Palette settings (issue #43): `history.windowDays` bounds both history
 // paths — the palette's snapshot and the hoverbar's address suggestions — and
 // a change applies to the next query without a reload. 0 means everything.
@@ -639,7 +694,7 @@ test("a page that loads before its lil is registered still learns it is a lil", 
     assert.equal(env.registry()[tab.windowId], undefined, "asked before registration");
     asked = env.messageLater({ action: "isEphemeral" }, { tab });
   });
-  await env.deliver({ type: "open", url: "file:///Users/luke/index.html", left: 10, top: 10 });
+  await env.deliver({ type: "open", url: "file:///Users/me/index.html", left: 10, top: 10 });
   assert.equal((await asked).ephemeral, true);
 });
 
@@ -718,7 +773,7 @@ test("a normal window stops waiting once a pending creation turns out to be anot
 test("an early page stops waiting once its own lil registers", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
-  const FILE = "file:///Users/luke/index.html";
+  const FILE = "file:///Users/me/index.html";
   // Another lil stays held before its window id is known throughout.
   let releaseOther;
   const other = new Promise((r) => (releaseOther = r));
@@ -760,16 +815,16 @@ test("an early page stops waiting once its own lil registers", async () => {
 
 test("promoting a file lil to another browser carries the file URL", async () => {
   const env = await boot();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.message({ action: "promote" }, sender(lil));
   const ext = env.outgoing().find((m) => m.type === "open-external");
-  assert.equal(ext.url, "file:///Users/luke/index.html");
+  assert.equal(ext.url, "file:///Users/me/index.html");
   assert.equal(env.windows().length, 0);
 });
 
 test("promote keeps the lil open when the handoff cannot reach the host", async () => {
   const env = await boot();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.disconnect();
   await env.message({ action: "promote" }, sender(lil));
   assert.equal(env.outgoing().some((m) => m.type === "open-external"), false);
@@ -1952,9 +2007,6 @@ test("the extension registers Let This Lil Nap as an unassigned command and keep
     default: "Ctrl+Shift+O",
     mac: "Command+Shift+O",
   });
-  const overlay = fs.readFileSync(path.resolve(path.dirname(WORKER_PATH), "overlay.js"), "utf8");
-  assert.match(overlay, /e\.key === "l" \|\| e\.key === "L"/);
-  assert.match(overlay, /e\.key === "o" \|\| e\.key === "O"/);
 });
 
 test("the Let This Lil Nap command naps the focused lil while automatic Nap is disabled", async () => {
@@ -2688,7 +2740,6 @@ test("config-update replaces the cached config but keeps the host identity", asy
   const { context } = await env.message({ action: "getContext" });
   assert.equal(context.primaryBrowser, "vivaldi");
   assert.equal(context.primaryBrowserName, "Vivaldi");
-  assert.equal(context.fallbackBrowser, "chrome");
   assert.equal(context.linkBehavior, "same-lil");
   assert.equal(context.ephemeralDefault, 12, "normalized from the wire's 12h");
   assert.equal(context.sleep.afterMinutes, 60);
@@ -3964,7 +4015,7 @@ test("suite runs without a live profile or the repo as cwd", async () => {
 test("a lil on a page with no host offers no per-site nap item", async () => {
   const env = await boot();
   await env.installed();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.chrome.windows.update(lil.id, { focused: true });
   await env.flush();
   const item = env.menus().find((m) => m.id === "toggle-whitelist");

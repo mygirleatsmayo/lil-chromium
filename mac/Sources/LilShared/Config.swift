@@ -247,6 +247,26 @@ public enum PaletteWordMatch: String, Codable, CaseIterable, Sendable {
     case phrase
 }
 
+/// What the palette shows before the user types (issue #45).
+public enum PaletteOpening: String, Codable, CaseIterable, Sendable {
+    /// Sites by frecency, the order typed text also ranks by.
+    case frecent
+    /// Sites by last visit.
+    case recent
+    /// Sites by visit count.
+    case mostVisited = "most-visited"
+    /// The field alone.
+    case empty
+}
+
+/// Where the Search row sits among typed results (issue #45).
+public enum PaletteSearchRow: String, Codable, CaseIterable, Sendable {
+    /// Above history, so Return on plain text searches.
+    case first
+    /// Below history, so Return on plain text opens the best match.
+    case last
+}
+
 /// Palette appearance and matching. See PROTOCOL.md `palette`.
 public struct PaletteConfig: Codable, Equatable, Sendable {
     /// Rows the palette shows, counting every row (Open, Search, Settings,
@@ -256,6 +276,8 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
         didSet { maxResults = Self.clampMaxResults(maxResults) }
     }
     public var wordMatch: PaletteWordMatch
+    public var opening: PaletteOpening
+    public var searchRow: PaletteSearchRow
 
     public static let defaultMaxResults = 8
     public static let maxResultsRange = 4...12
@@ -265,12 +287,19 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case maxResults, wordMatch
+        case maxResults, wordMatch, opening, searchRow
     }
 
-    public init(maxResults: Int = PaletteConfig.defaultMaxResults, wordMatch: PaletteWordMatch = .anyOrder) {
+    public init(
+        maxResults: Int = PaletteConfig.defaultMaxResults,
+        wordMatch: PaletteWordMatch = .anyOrder,
+        opening: PaletteOpening = .frecent,
+        searchRow: PaletteSearchRow = .first
+    ) {
         self.maxResults = PaletteConfig.clampMaxResults(maxResults)
         self.wordMatch = wordMatch
+        self.opening = opening
+        self.searchRow = searchRow
     }
 
     public static let defaults = PaletteConfig()
@@ -281,6 +310,8 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
         let rawMax = (try? c.decode(Int.self, forKey: .maxResults)) ?? d.maxResults
         self.maxResults = PaletteConfig.clampMaxResults(rawMax)
         self.wordMatch = (try? c.decode(PaletteWordMatch.self, forKey: .wordMatch)) ?? d.wordMatch
+        self.opening = (try? c.decode(PaletteOpening.self, forKey: .opening)) ?? d.opening
+        self.searchRow = (try? c.decode(PaletteSearchRow.self, forKey: .searchRow)) ?? d.searchRow
     }
 }
 
@@ -288,7 +319,6 @@ public struct PaletteConfig: Codable, Equatable, Sendable {
 public struct LilConfig: Codable, Sendable {
     public var version: Int
     public var primaryBrowser: String   // browser-installation slug
-    public var fallbackBrowser: String  // slug
     public var paletteAnchor: String    // "top-center" | "top-right"
     public var linkBehavior: String     // "same-lil" | "new-lil"
     public var ephemeralDefault: String // "never" | "6h" | "12h" | "24h" | "quit"
@@ -297,12 +327,15 @@ public struct LilConfig: Codable, Sendable {
     public var hoverBar: HoverBarConfig
     public var history: HistoryConfig
     public var palette: PaletteConfig
+    /// The palette's global shortcut; nil means the channel's default
+    /// (`LilChannel.defaultPaletteShortcut`), so a changed default reaches
+    /// everyone who never recorded their own.
+    public var paletteShortcut: KeyShortcut?
     public var knownBrowsers: [KnownBrowser]
 
     public init(
         version: Int,
         primaryBrowser: String,
-        fallbackBrowser: String,
         paletteAnchor: String,
         linkBehavior: String,
         ephemeralDefault: String,
@@ -311,11 +344,11 @@ public struct LilConfig: Codable, Sendable {
         hoverBar: HoverBarConfig,
         history: HistoryConfig = .defaults,
         palette: PaletteConfig = .defaults,
+        paletteShortcut: KeyShortcut? = nil,
         knownBrowsers: [KnownBrowser]
     ) {
         self.version = version
         self.primaryBrowser = primaryBrowser
-        self.fallbackBrowser = fallbackBrowser
         self.paletteAnchor = paletteAnchor
         self.linkBehavior = linkBehavior
         self.ephemeralDefault = ephemeralDefault
@@ -324,16 +357,16 @@ public struct LilConfig: Codable, Sendable {
         self.hoverBar = hoverBar
         self.history = history
         self.palette = palette
+        self.paletteShortcut = paletteShortcut
         self.knownBrowsers = knownBrowsers
     }
 
-    /// Built-in defaults (schema v3): helium / chrome / top-center / new-lil /
+    /// Built-in defaults (schema v3): helium / top-center / new-lil /
     /// never / sleep-off / Startpage / glass / 90-day history / 8 any-order
     /// palette rows / [].
     public static let defaults = LilConfig(
         version: 3,
         primaryBrowser: "helium",
-        fallbackBrowser: "chrome",
         paletteAnchor: "top-center",
         linkBehavior: "new-lil",
         ephemeralDefault: "never",
@@ -353,7 +386,6 @@ public struct LilConfig: Codable, Sendable {
         self.primaryBrowser = (try? c.decode(String.self, forKey: .primaryBrowser))
             ?? (try? c.decode(String.self, forKey: .defaultBrowser))
             ?? d.primaryBrowser
-        self.fallbackBrowser = (try? c.decode(String.self, forKey: .fallbackBrowser)) ?? d.fallbackBrowser
         self.paletteAnchor = (try? c.decode(String.self, forKey: .paletteAnchor)) ?? d.paletteAnchor
         self.linkBehavior = (try? c.decode(String.self, forKey: .linkBehavior)) ?? d.linkBehavior
         self.ephemeralDefault = (try? c.decode(String.self, forKey: .ephemeralDefault)) ?? d.ephemeralDefault
@@ -362,6 +394,7 @@ public struct LilConfig: Codable, Sendable {
         self.hoverBar = (try? c.decode(HoverBarConfig.self, forKey: .hoverBar)) ?? d.hoverBar
         self.history = (try? c.decode(HistoryConfig.self, forKey: .history)) ?? d.history
         self.palette = (try? c.decode(PaletteConfig.self, forKey: .palette)) ?? d.palette
+        self.paletteShortcut = try? c.decode(KeyShortcut.self, forKey: .paletteShortcut)
         self.knownBrowsers = (try? c.decode([KnownBrowser].self, forKey: .knownBrowsers)) ?? d.knownBrowsers
     }
 
@@ -369,7 +402,6 @@ public struct LilConfig: Codable, Sendable {
         case version
         case primaryBrowser
         case defaultBrowser // v0.3 read compatibility; never encoded by v0.4
-        case fallbackBrowser
         case paletteAnchor
         case linkBehavior
         case ephemeralDefault
@@ -378,6 +410,7 @@ public struct LilConfig: Codable, Sendable {
         case hoverBar
         case history
         case palette
+        case paletteShortcut
         case knownBrowsers
     }
 
@@ -385,7 +418,6 @@ public struct LilConfig: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(version, forKey: .version)
         try c.encode(primaryBrowser, forKey: .primaryBrowser)
-        try c.encode(fallbackBrowser, forKey: .fallbackBrowser)
         try c.encode(paletteAnchor, forKey: .paletteAnchor)
         try c.encode(linkBehavior, forKey: .linkBehavior)
         try c.encode(ephemeralDefault, forKey: .ephemeralDefault)
@@ -394,6 +426,7 @@ public struct LilConfig: Codable, Sendable {
         try c.encode(hoverBar, forKey: .hoverBar)
         try c.encode(history, forKey: .history)
         try c.encode(palette, forKey: .palette)
+        try c.encodeIfPresent(paletteShortcut, forKey: .paletteShortcut)
         try c.encode(knownBrowsers, forKey: .knownBrowsers)
     }
 

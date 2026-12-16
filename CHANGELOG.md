@@ -1,5 +1,47 @@
 # Changelog
 
+## v0.5 - unreleased
+
+*A lil comes to the front alone, and goes away the same way.*
+
+### Focus
+- **Only the lil comes forward.** Open a link from any app: your other browser windows stay where they are, on every display.
+- **Close a lil, and you're back where you were.** ⌘W, **Close Lil**, and the red close button all return you to the app or window you came from. No browser window jumps in between.
+- **A lil always takes keyboard focus**, even on another display or when you open several in a row.
+- Closing Settings or Welcome returns focus to the app you were in.
+- A full-screen or zoomed lil no longer sets the size of the next one.
+
+### Palette (⌘⌥N)
+- **Firefox Places ranking**: how often and how recently you visit sets the order, in both the palette and the hoverbar.
+- **One row per page.** Pages that differ in query string or port get separate rows.
+- **⌘K** lists actions for the selected row. **⌘O** opens it in your primary browser, **⌘C** copies its URL, and **⌃X** removes it from history (**⌘Z** undoes a removal for 7 seconds).
+- A footer shows the active keys for the selected row.
+- New Palette settings: what shows before you type, where the Search row sits, row count, and a custom global shortcut.
+- The palette opens on your active display.
+
+### Hoverbar
+- **Hold ← for back history.** Drag to an entry and release, or right-click **←**.
+- **Bookmark star** (or **⌘D**): saves the page and opens a panel to rename it, pick a folder, or remove it.
+- The hoverbar follows a tab moved into or out of a lil without reloading.
+- Pages outside lils load far less script: 14 KB instead of 48 KB.
+
+### App
+- **New icons** for the app, the extension, and the menu bar, drawn from the napping lil.
+- A **Welcome** window opens on first run and shows each setup step with its live status.
+- **Five Settings panes**: General, Palette, Lils, Lil Nap, and About.
+- The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
+- **The Fallback browser setting is gone.** If no browser relay is up, links open as normal tabs in your primary browser.
+- Local files blocked by the browser's extension settings now open a page with an **Allow Access** button.
+
+### Extension permissions
+- New: `bookmarks` for the bookmark star, `favicon` for site icons in menus, and `scripting` to load the hoverbar and close shortcut only inside lils.
+
+### Known limits
+- **Full screen**: open a lil from a full-screen window of an app that also has a desktop window, and closing the lil drops you on the desktop. While your browser's front window is full screen, Chromium opens new lils in full screen too.
+- **Two displays, keyboard only**: if you open lils back-to-back on a display other than your browser's without clicking, the new lil flashes on the browser's display before moving into place.
+
+---
+
 ## v0.3 - 2026-08-11
 
 *Sign-in popups work. Lils sleep, die, and search.*

@@ -2,7 +2,6 @@
   "type": "config-update",
   "primaryBrowser": "vivaldi",
   "primaryBrowserName": "Vivaldi",
-  "fallbackBrowser": "chrome",
   "linkBehavior": "same-lil",
   "ephemeralDefault": "12h",
   "sleep": {
@@ -29,7 +28,9 @@
   },
   "palette": {
     "maxResults": 6,
-    "wordMatch": "any-order"
+    "wordMatch": "any-order",
+    "opening": "empty",
+    "searchRow": "first"
   },
   "knownBrowsers": [
     {"slug": "vivaldi", "name": "Vivaldi", "installed": true},

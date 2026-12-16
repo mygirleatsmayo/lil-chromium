@@ -3,10 +3,11 @@ import Foundation
 /// Filesystem locations shared by the app and host.
 public enum LilPaths {
 
-    /// `$HOME/.lilchromium` — the state directory. Created 0700 by the host.
+    /// `$HOME/.lilchromium` (a channel build has its own; see LilChannel) — the
+    /// state directory. Created 0700 by the host.
     public static var stateDir: URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent(".lilchromium", isDirectory: true)
+        return home.appendingPathComponent(LilChannel.current.stateDirectoryName, isDirectory: true)
     }
 
     // MARK: - Per-browser sockets (v2)

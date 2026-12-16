@@ -35,16 +35,16 @@ struct BrowserCatalogTests {
         #expect(choices.contains { $0.installed == false } == false)
     }
 
-    @Test func fallbackChoicesExcludePrimaryButKeepSiblingChannels() {
-        let known = [
-            KnownBrowser(slug: "chrome", name: "Google Chrome", bundleId: "com.google.Chrome", installed: true),
-            KnownBrowser(slug: "chrome-beta", name: "Google Chrome Beta", bundleId: "com.google.Chrome.beta", installed: true),
-            KnownBrowser(slug: "helium", name: "Helium", bundleId: "net.imput.helium", installed: true),
-        ]
-
-        let choices = BrowserCatalog.fallbackChoices(from: known, primaryBrowser: "chrome")
-
-        #expect(choices.map(\.slug) == ["chrome-beta", "helium"])
+    /// Welcome starts from the browser the user already has, not from ours.
+    @Test func firstRunSuggestsTheBrowserAlreadyInUse() {
+        func suggested(installed: [String], defaultBrowser: String?) -> String? {
+            let known = BrowserCatalog.scan { installed.contains($0) ? URL(fileURLWithPath: "/tmp/\($0).app") : nil }
+            return BrowserCatalog.suggestedPrimary(from: known, defaultBrowserBundleId: defaultBrowser)
+        }
+        let chrome = "com.google.Chrome", helium = "net.imput.helium"
+        #expect(suggested(installed: [chrome, helium], defaultBrowser: chrome) == "chrome")
+        #expect(suggested(installed: [chrome], defaultBrowser: "com.apple.Safari") == "chrome")
+        #expect(suggested(installed: [], defaultBrowser: "com.apple.Safari") == nil)
     }
 
     @Test func mergedReplacesKnownBrowsersWithTheFullScan() {
@@ -57,7 +57,6 @@ struct BrowserCatalogTests {
         #expect(updated.knownBrowsers.count == BrowserTable.all.count)
         #expect(updated.knownBrowsers.allSatisfy { $0.installed == false })
         #expect(updated.primaryBrowser == cfg.primaryBrowser)
-        #expect(updated.fallbackBrowser == cfg.fallbackBrowser)
     }
 
     @Test func isInstalledReadsTheCatalogFlag() {

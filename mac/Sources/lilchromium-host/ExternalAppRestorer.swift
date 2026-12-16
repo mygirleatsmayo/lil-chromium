@@ -1,8 +1,7 @@
 import AppKit
 import LilShared
 
-/// Native focus restoration for external-app prior contexts. This uses only
-/// public activation APIs and makes no sibling-window or Accessibility claim.
+/// Native focus restoration for external-app prior contexts.
 @MainActor
 enum ExternalAppRestorer {
     /// What the restoration attempt actually did. Returned (rather than only
@@ -43,12 +42,12 @@ enum ExternalAppRestorer {
         guard let preferred = eligible.first else { return .noEligibleProcess }
 
         for app in eligible {
-            guard app.activate(options: [.activateIgnoringOtherApps]) else { continue }
+            guard FrontProcess.bringForward(app.processIdentifier) else { continue }
             return app === exact ? .activatedExactPid : .activatedByBundleId
         }
-        // Direct activation from a faceless host is a request macOS may refuse
-        // (research r01 §Q3); opening the bundle through NSWorkspace is the
-        // documented cooperative-activation path, the one `open -a` takes.
+        // Opening the bundle through NSWorkspace, the path `open -a` takes, is
+        // the activation macOS still allows a faceless host without
+        // FrontProcess. It is slower, and raises all of the app's windows.
         guard let bundleURL = preferred.bundleURL else { return .activationRefused }
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
             hlog("[\(FocusTrace.tag)] restore-focus launch-services bundle=\(bundleURL.lastPathComponent)"

@@ -3,10 +3,11 @@ mac/.build/
 mac/build/
 *.pem
 node_modules/
+/.agents/skills
+/README.local.md
+/.atuin
+
 
 # ---------------------------------┓
 # lazy git appends below this line ┃
 # ---------------------------------┛
-
-/README.local.md
-/.atuin

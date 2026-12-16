@@ -4,9 +4,11 @@
  * Event listeners are awaited so tests observe the worker's async handlers.
  */
 
+import fs from "node:fs";
 import vm from "node:vm";
 
 const EXTENSION_ID = "oofeehjoocddelicpmnpbafmbalaakge";
+const MANIFEST = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 const WINDOW_ID_NONE = -1;
 const DEFAULT_DISPLAY = {
   id: "primary",
@@ -40,10 +42,73 @@ function makeEvent() {
   };
 }
 
+// chrome.bookmarks over Chromium's own top folders. `create` without a parent
+// goes to Other Bookmarks, as in Chromium.
+function createBookmarks() {
+  const nodes = new Map();
+  let nextId = 1;
+  const events = { onCreated: makeEvent(), onRemoved: makeEvent(), onChanged: makeEvent(), onMoved: makeEvent() };
+  const add = (node) => {
+    nodes.set(node.id, node);
+    return node;
+  };
+  add({ id: "0", title: "" });
+  add({ id: "1", parentId: "0", title: "Bookmarks Bar" });
+  add({ id: "2", parentId: "0", title: "Other Bookmarks" });
+  const find = (id) => {
+    if (!nodes.has(String(id))) throw new Error("Can't find bookmark for id.");
+    return nodes.get(String(id));
+  };
+  const tree = (node) => {
+    if (node.url !== undefined) return { ...node };
+    return { ...node, children: [...nodes.values()].filter((n) => n.parentId === node.id).map(tree) };
+  };
+  // Chromium stamps a folder when something in it changes.
+  const touch = (id) => (find(id).dateGroupModified = ++nextId);
+  return {
+    ...events,
+    async search({ url }) {
+      return [...nodes.values()].filter((n) => n.url === url).map((n) => ({ ...n }));
+    },
+    async getTree() {
+      return [tree(nodes.get("0"))];
+    },
+    async get(id) {
+      return [{ ...find(id) }];
+    },
+    async create({ parentId = "2", title = "", url }) {
+      find(parentId);
+      const node = add({ id: String(100 + nextId++), parentId, title, ...(url ? { url, dateAdded: nextId } : {}) });
+      touch(parentId);
+      await events.onCreated.fire(node.id, { ...node });
+      return { ...node };
+    },
+    async update(id, { title }) {
+      const node = Object.assign(find(id), { title });
+      await events.onChanged.fire(node.id, { title, url: node.url });
+      return { ...node };
+    },
+    async move(id, { parentId }) {
+      find(parentId);
+      const node = Object.assign(find(id), { parentId });
+      touch(parentId);
+      await events.onMoved.fire(node.id, { parentId });
+      return { ...node };
+    },
+    async remove(id) {
+      const node = find(id);
+      nodes.delete(node.id);
+      await events.onRemoved.fire(node.id, { parentId: node.parentId, node: { ...node } });
+    },
+  };
+}
+
 function snapshotTab(tab) {
   const { sessionHistory, ...publicTab } = tab;
   return { ...publicTab };
 }
+
+const SCREEN = { left: 0, top: 0, width: 1920, height: 1080 };
 
 function snapshotWindow(win, tabs) {
   return {
@@ -53,6 +118,7 @@ function snapshotWindow(win, tabs) {
     top: win.top,
     width: win.width,
     height: win.height,
+    state: win.state,
     focused: win.focused,
     incognito: win.incognito,
     tabs: win.tabIds.map((id) => snapshotTab(tabs.get(id))),
@@ -62,18 +128,28 @@ function snapshotWindow(win, tabs) {
 export function createChrome(options = {}) {
   const journal = [];
   const storage = { ...(options.storage || {}) };
+  const session = {}; // chrome.storage.session: memory only
+  const bookmarks = createBookmarks();
   const windows = new Map();
   const tabs = new Map();
   const menus = new Map();
+  const pages = new Map(); // tabId -> content-script receiver for tabs.sendMessage
   const alarms = new Map();
   const history = [...(options.history || [])];
   const tabGroups = [...(options.tabGroups || [])];
   const displays = options.displays ? [...options.displays] : [DEFAULT_DISPLAY];
   let incognitoAllowed = options.incognitoAllowed !== false;
+  // "Allow access to file URLs". While off, windows.create, tabs.create, and
+  // tabs.update reject file:// URLs, as Chromium's PrepareURLForNavigation does.
+  let fileAccess = options.fileAccess !== false;
+  const rejectsFile = (url) => !fileAccess && /^file:/i.test(url || "");
+  const fileRejection = () => Promise.reject(new Error("Cannot navigate to a file URL without local file access."));
   // Fault injection: predicate over windows.create options; true ⇒ the call rejects.
   const rejectWindowCreate = options.rejectWindowCreate || (() => false);
   // Fault injection: `rejectHistorySearch: true` ⇒ history.search rejects.
   const rejectHistorySearch = options.rejectHistorySearch === true;
+  // Fault injection: predicate over a URL; true ⇒ history.deleteUrl rejects.
+  const rejectHistoryDelete = options.rejectHistoryDelete || (() => false);
   // Fault injection: `scripting: false` omits chrome.scripting (permission absent);
   // rejectScripting predicate over tabId; true ⇒ executeScript rejects.
   const scriptingAvailable = options.scripting !== false;
@@ -92,6 +168,9 @@ export function createChrome(options = {}) {
   // true ⇒ the call rejects.
   const rejectTabUpdate = options.rejectTabUpdate || (() => false);
   const rejectTabRemove = options.rejectTabRemove || (() => false);
+  // A page that asks about unsaved changes: true ⇒ windows.remove(id) resolves
+  // and the window stays.
+  const holdsWindowOpen = options.holdsWindowOpen || (() => false);
   // Fault injection: predicate over the tabs.query filter; true ⇒ the call rejects.
   const rejectTabQuery = options.rejectTabQuery || (() => false);
   // Stall injection: when it returns a promise, storage.local.get snapshots,
@@ -112,19 +191,19 @@ export function createChrome(options = {}) {
   // newly loaded document apart from a resumed one.
   let nextDocumentId = 1;
 
-  // Plain chrome.storage.local.get key selection over the live store.
-  function readStorage(keys) {
-    if (keys == null) return { ...storage };
+  // Plain storage-area get: key selection over a live store.
+  function readStorage(store, keys) {
+    if (keys == null) return { ...store };
     if (typeof keys === "string") {
-      return keys in storage ? { [keys]: storage[keys] } : {};
+      return keys in store ? { [keys]: store[keys] } : {};
     }
     if (Array.isArray(keys)) {
       const out = {};
-      for (const k of keys) if (k in storage) out[k] = storage[k];
+      for (const k of keys) if (k in store) out[k] = store[k];
       return out;
     }
     const out = { ...keys };
-    for (const k of Object.keys(keys)) if (k in storage) out[k] = storage[k];
+    for (const k of Object.keys(keys)) if (k in store) out[k] = store[k];
     return out;
   }
 
@@ -139,7 +218,7 @@ export function createChrome(options = {}) {
       onDetached: makeEvent(),
       onRemoved: makeEvent(),
     },
-    webNavigation: { onCreatedNavigationTarget: makeEvent() },
+    webNavigation: { onCreatedNavigationTarget: makeEvent(), onCommitted: makeEvent() },
     alarms: { onAlarm: makeEvent() },
     contextMenus: { onClicked: makeEvent() },
     commands: { onCommand: makeEvent() },
@@ -163,6 +242,17 @@ export function createChrome(options = {}) {
       for (const fn of fns) fn();
     },
   };
+
+  // The host's side of a focus request, as the native host and macOS play it:
+  // an app it brings forward takes focus from the browser. `options.via` is
+  // the host's answer for a lil on another display (ADR-0006).
+  async function hostReceives(msg) {
+    if (options.silentHost) return;
+    if (msg.type === "restore-focus" || msg.type === "open-external") return state.blurBrowser();
+    if (msg.type !== "front-lil") return;
+    const via = !msg.raise && options.via;
+    await native.deliver({ type: "focus-lil", id: msg.id, ...(via && { via }) });
+  }
 
   function record(op, detail) {
     journal.push({ op, at: Date.now(), ...detail });
@@ -249,19 +339,26 @@ export function createChrome(options = {}) {
   // verified: Helium, issue #30 live trace 2026-08-26 — `focus-changed` to the
   // sibling preceded `window-removed` in 26/26 focused closes.
   async function closeWindow(win) {
-    if (win.focused) {
-      const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id));
-      focusExclusive(next === undefined ? WINDOW_ID_NONE : next);
-      await events.windows.onFocusChanged.fire(next === undefined ? WINDOW_ID_NONE : next);
-    }
+    await handOffKey(win);
     windows.delete(win.id);
     forgetFocus(win.id);
     record("windows.remove", { windowId: win.id });
     await events.windows.onRemoved.fire(win.id);
   }
 
+  async function handOffKey(win) {
+    if (!win.focused) return;
+    const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id)) ?? WINDOW_ID_NONE;
+    focusExclusive(next);
+    await events.windows.onFocusChanged.fire(next);
+  }
+
+  // `handoffFirst`: the closing window hands key over before it reports its tab
+  // gone.
+  // verified: Chrome 159, 2026-12-15 — 3–6 ms before, on ⌘W and windows.remove.
   async function removeTab(tab, isWindowClosing) {
     const win = windows.get(tab.windowId);
+    if (win && options.handoffFirst && win.tabIds.length === 1) await handOffKey(win);
     if (win) win.tabIds = win.tabIds.filter((tid) => tid !== tab.id);
     tabs.delete(tab.id);
     record("tabs.remove", { tabId: tab.id });
@@ -294,12 +391,16 @@ export function createChrome(options = {}) {
   }
 
   async function createWindow(opts = {}) {
+    if (rejectsFile(opts.url)) return fileRejection();
     if (rejectWindowCreate(opts)) return Promise.reject(new Error("windows.create failed"));
     if (typeof opts.tabId === "number" && !tabs.has(opts.tabId)) {
       return rejectMissing("tab", opts.tabId);
     }
     const id = nextWindowId++;
     const focused = opts.focused !== false;
+    // verified: Chrome 159 on macOS 27, 2026-12-16 — while the focused window is
+    // full screen, a new one is too, whatever bounds or state it asks for.
+    const fullScreen = [...windows.values()].some((w) => w.focused && w.state === "fullscreen");
     const win = {
       id,
       type: opts.type || "normal",
@@ -307,6 +408,8 @@ export function createChrome(options = {}) {
       top: opts.top ?? 0,
       width: opts.width ?? 1100,
       height: opts.height ?? 800,
+      ...(fullScreen && SCREEN),
+      state: fullScreen ? "fullscreen" : "normal",
       focused,
       incognito: !!opts.incognito,
       tabIds: [],
@@ -348,14 +451,19 @@ export function createChrome(options = {}) {
   const state = {
     journal,
     storage,
+    session,
     windows,
     tabs,
     menus,
+    pages,
     alarms,
     history,
     tabGroups,
     native,
     events,
+    setFileAccess(allowed) {
+      fileAccess = allowed;
+    },
     listWindows() {
       return [...windows.values()].map((w) => snapshotWindow(w, tabs));
     },
@@ -421,7 +529,9 @@ export function createChrome(options = {}) {
         const win = windows.get(id);
         if (!win) return rejectMissing("window", id);
         const boundsKeys = ["left", "top", "width", "height"];
-        const boundsChanged = boundsKeys.some((k) => opts[k] !== undefined);
+        const boundsChanged = opts.state === "fullscreen" || boundsKeys.some((k) => opts[k] !== undefined);
+        if (opts.state) win.state = opts.state;
+        if (opts.state === "fullscreen") Object.assign(win, SCREEN);
         if (opts.focused === true) focusExclusive(id);
         if (opts.focused === false) win.focused = false;
         for (const k of boundsKeys) {
@@ -455,6 +565,7 @@ export function createChrome(options = {}) {
       },
       async remove(id) {
         if (!windows.has(id)) return rejectMissing("window", id);
+        if (holdsWindowOpen(id)) return;
         const win = windows.get(id);
         for (const tabId of [...win.tabIds]) await removeTab(tabs.get(tabId), true);
         await closeWindow(win);
@@ -488,6 +599,7 @@ export function createChrome(options = {}) {
       async update(id, opts = {}) {
         const tab = tabs.get(id);
         if (!tab) return rejectMissing("tab", id);
+        if (rejectsFile(opts.url)) return fileRejection();
         if (rejectTabUpdate(id, opts)) return Promise.reject(new Error("tabs.update failed"));
         const changeInfo = {};
         if (opts.url !== undefined) {
@@ -516,6 +628,7 @@ export function createChrome(options = {}) {
         await closeTab(tab);
       },
       async create(opts = {}) {
+        if (rejectsFile(opts.url)) return fileRejection();
         if (rejectTabCreate(opts)) return Promise.reject(new Error("tabs.create failed"));
         const relocated = relocateTabCreate(opts);
         const windowId =
@@ -568,13 +681,20 @@ export function createChrome(options = {}) {
       async group({ tabIds, groupId }) {
         for (const id of tabIds || []) {
           const tab = tabs.get(id);
-          if (tab) tab.groupId = groupId;
+          if (!tab) continue;
+          // Chromium moves a tab into the group's window before grouping it.
+          const group = tabGroups.find((g) => g.id === groupId);
+          const dst = group && windows.get(group.windowId);
+          if (dst && dst.id !== tab.windowId) await moveTabToWindow(tab, dst);
+          tab.groupId = groupId;
         }
         record("tabs.group", { tabIds, groupId });
         return groupId;
       },
       sendMessage(id, message, callback) {
         record("tabs.sendMessage", { tabId: id, message });
+        const page = pages.get(id);
+        if (page) queueMicrotask(() => page(structuredClone(message)));
         if (typeof callback === "function") queueMicrotask(callback);
       },
       async captureVisibleTab(windowId, opts = {}) {
@@ -589,6 +709,7 @@ export function createChrome(options = {}) {
       onRemoved: events.tabs.onRemoved,
     },
     runtime: {
+      id: EXTENSION_ID,
       get lastError() {
         const err = lastError;
         lastError = undefined;
@@ -600,6 +721,7 @@ export function createChrome(options = {}) {
         return {
           postMessage(msg) {
             native.outgoing.push(structuredClone(msg));
+            queueMicrotask(() => hostReceives(msg));
           },
           onMessage: {
             addListener(fn) {
@@ -612,6 +734,9 @@ export function createChrome(options = {}) {
             },
           },
         };
+      },
+      getManifest() {
+        return { ...structuredClone(MANIFEST), ...options.manifest };
       },
       getURL(p) {
         const rel = String(p).replace(/^\//, "");
@@ -628,7 +753,7 @@ export function createChrome(options = {}) {
         // A gated read takes its snapshot first, then waits: an answer in
         // flight that later writes can outrun.
         async get(keys) {
-          const snapshot = structuredClone(readStorage(keys));
+          const snapshot = structuredClone(readStorage(storage, keys));
           const gate = storageGate();
           if (gate) await gate;
           return snapshot;
@@ -637,7 +762,19 @@ export function createChrome(options = {}) {
           Object.assign(storage, structuredClone(obj));
         },
       },
+      session: {
+        async get(keys) {
+          return structuredClone(readStorage(session, keys));
+        },
+        async set(obj) {
+          Object.assign(session, structuredClone(obj));
+        },
+        async remove(keys) {
+          for (const key of [keys].flat()) delete session[key];
+        },
+      },
     },
+    bookmarks,
     history: {
       async search({ text = "", maxResults, startTime } = {}) {
         if (rejectHistorySearch) throw new Error("history.search rejected");
@@ -653,6 +790,11 @@ export function createChrome(options = {}) {
         if (typeof maxResults === "number" && maxResults > 0) items = items.slice(0, maxResults);
         return items.map((h) => ({ ...h }));
       },
+      // Removes every visit to exactly this URL; an unknown URL is not an error.
+      async deleteUrl({ url }) {
+        if (rejectHistoryDelete(url)) throw new Error("Url is invalid.");
+        for (let i = history.length - 1; i >= 0; i--) if (history[i].url === url) history.splice(i, 1);
+      },
     },
     system: {
       display: {
@@ -664,6 +806,9 @@ export function createChrome(options = {}) {
     extension: {
       async isAllowedIncognitoAccess() {
         return incognitoAllowed;
+      },
+      async isAllowedFileSchemeAccess() {
+        return fileAccess;
       },
     },
     alarms: {
@@ -711,14 +856,14 @@ export function createChrome(options = {}) {
     },
     scripting: scriptingAvailable
       ? {
-          async executeScript({ target = {}, func, args = [] } = {}) {
+          async executeScript({ target = {}, func, files, args = [] } = {}) {
             const tabId = target.tabId;
             const tab = tabs.get(tabId);
             if (!tab) return rejectMissing("tab", tabId);
             if (rejectScripting(tabId)) {
               return Promise.reject(new Error("scripting.executeScript blocked"));
             }
-            record("scripting.executeScript", { tabId, args: [...args] });
+            record("scripting.executeScript", { tabId, args: [...args], ...(files && { files, target }) });
             if (typeof func !== "function") return [];
 
             const changeInfo = {};
@@ -770,6 +915,7 @@ export function createChrome(options = {}) {
     },
     webNavigation: {
       onCreatedNavigationTarget: events.webNavigation.onCreatedNavigationTarget,
+      onCommitted: events.webNavigation.onCommitted,
     },
   };
 

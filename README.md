@@ -37,6 +37,8 @@ flowchart TB
 - Lils are real browser tabs: video, audio, Slack, and dev tools all work.
 - Lils parked for days **survive browser restarts**, and they reopen at the same size and position.
 
+Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly (PopClip, for example) stay in that browser, because Lil Chromium never sees the event. PopClip doesn't currently recognize Chrome Beta, so its actions there fall back to the system default browser.
+
 ## Install (~3 minutes)
 
 Requires: macOS 13+ (Liquid Glass UI on macOS 26+), Xcode Command Line Tools, and at least one Chromium-family browser.
@@ -52,39 +54,47 @@ make install        # builds the app, installs to /Applications, and writes nati
 2. ID must read `oofeehjoocddelicpmnpbafmbalaakge`.
 
 **Activate:**
-1. Launch `/Applications/LilChromium.app` → Settings opens on first run: pick your **primary browser**, palette position, link behavior.
-2. Menu bar icon → **Set as Default Browser…** → confirm.
+1. Launch `/Applications/LilChromium.app` → the **Welcome** window opens on first run: pick your **primary browser**, check that the extension connects, and open a test lil.
+2. Click **Set as Default…** in Welcome (or menu bar icon → **Set as Default Browser…**) → confirm.
 
 ## Use
 
 | Action | How |
 |---|---|
 | Open link from any app | Click it; a lil opens at your cursor |
-| Summon palette | **⌘⌥N** for fuzzy history search (type-ahead completes domains), a URL, or a search with your chosen engine; ↵ opens a lil |
-| Address bar in a lil | Move the cursor to the top edge and the bar unfolds; **⌘L** focuses it. Edit the URL, ↵ navigates. Typing offers history suggestions |
+| Summon palette | **⌘⌥N** for history ranked by how often and how recently you visit (type-ahead completes domains), a URL, or a search with your chosen engine; ↵ opens a lil, **⌘K** lists actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove) |
+| Hoverbar in a lil | Move the cursor to the top edge and the bar unfolds; **⌘L** focuses the address field. Edit the URL, ↵ navigates. Typing offers history suggestions |
 | Promote to your browser | **Open in {Browser}** button or **⌘O**; moves the live tab, no reload |
 | Promote into a tab group / other browser | **▾** caret next to the button |
 | Links inside a lil | Open in a **new lil** (default) · **⌘-click** flips that · right-click menu has both (configurable in Settings, and sign-in popups are always left alone) |
 | Send a normal tab to a lil | Right-click the page → **Send to lil** |
 | Incognito lil | **⌘-Enter** in the palette, or right-click a link → **Open in incognito lil**; needs the extension's "Allow in Incognito" toggle |
-| Sleep a lil to free its memory | ▾ menu or right-click → **Sleep this lil**; you get a screenshot and the sleeping mascot, and a click wakes it. Auto-sleep is configurable in Settings |
+| Let a lil nap to free its memory | ▾ menu or right-click → **Let This Lil Nap**; you get a screenshot and the napping mascot, and a click wakes it. Auto-nap is configurable in Settings → **Lil Nap** |
 | Keep or expire a lil | ▾ menu → **Keep**: forever, 6h, 12h, 24h, or until quit (default in Settings) |
-| Reload or copy the URL | Buttons in the hover bar |
-| Close a lil | **⌘W**; gone, no trace |
-| Go back | Two-finger swipe, **⌘[**, or the ← in the hover bar |
+| Bookmark, reload, or copy the URL | Buttons in the hoverbar (or **⌘D** to bookmark) |
+| Close a lil | **⌘W**; gone, no trace, and you're back where you came from |
+| Go back | Two-finger swipe, **⌘[**, or **←** in the hoverbar (hold or right-click **←** for back history) |
 
-The palette closes only on **Esc**, **⌘⌥N**, **X**, or opening a result, so you can hop to Raycast or your clipboard manager and find it still open.
+The palette closes only on **Esc**, your palette shortcut (**⌘⌥N**), **X**, opening a result, or opening Settings, so you can hop to Raycast or your clipboard manager and find it still open.
 
 ## Settings
 
-Menu bar → **Settings…**: primary browser (button label + promote target + palette history source), fallback browser, palette position (centered near top / top right), new-window link behavior, lil lifetime default, sleep (idle minutes, audio guard, form guard, overlay tint, and the never-sleep whitelist), search engine (Startpage, Google, DuckDuckGo, Bing, Kagi, or a custom template), hover bar style (Glass or Solid) with an optional tint, and launch at login. Stored at `~/.lilchromium/config.json`.
+Menu bar → **Settings…** (or the palette gear, or a lil's ▾ menu), across five panes:
+
+- **General**: primary browser (button label, promote target, palette history source, and live connection status), search engine (Startpage, Google, DuckDuckGo, Bing, Kagi, or a custom template), default browser, and open at login.
+- **Palette**: shortcut recorder, position (centered near top / top right), rows shown (4–12), what shows before you type, Search row placement, word matching, and history window.
+- **Lils**: new-window link behavior, automatic close lifetime, hoverbar style (Glass or Solid), optional tint, and reveal zone height.
+- **Lil Nap**: on/off, idle minutes, overlay tint, and never-nap guards (audio, unsaved forms, local files and localhost, plus your site whitelist).
+- **About**: version info, Welcome window, and GitHub links.
+
+Stored at `~/.lilchromium/config.json`.
 
 ## Troubleshooting
 
-- **Links open as normal tabs instead of lils** → the relay is down. Confirm the extension is loaded in your primary browser, then check `~/.lilchromium/host-<browser>.log`. Reloading the extension relaunches the host.
+- **Links open as normal tabs instead of lils** → the relay is down. Check the connection status in the menu bar (it offers a one-click fix), confirm the extension is loaded in your primary browser, or look at `~/.lilchromium/host-<browser>.log`. Reloading the extension relaunches the host.
 - **Palette has no history** → same relay check; palette still handles URLs + search.
-- **⌘⌥N does nothing** → another app owns the hotkey (Arc uses the same one).
-- **No hover bar on a page** → error pages/PDFs block content scripts; use **⌘⇧O** to promote.
+- **⌘⌥N does nothing** → another app owns the hotkey (Arc uses the same one). Record a different shortcut in Settings → **Palette**.
+- **No hoverbar on a page** → error pages/PDFs block content scripts; use **⌘⇧O** to promote. Local files need the extension's "Allow access to file URLs" toggle (opening one while it's off shows an **Allow Access** button).
 - **Helium specifics** → Helium reads only its own manifest dir (`~/Library/Application Support/net.imput.helium/NativeMessagingHosts`); `make install-host` writes it when Helium is installed.
 
 ## Known limits

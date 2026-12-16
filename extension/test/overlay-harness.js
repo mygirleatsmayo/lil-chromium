@@ -1,5 +1,5 @@
 /**
- * Load production overlay.js against a page document.
+ * Load the production content scripts against a page document.
  * Linkedom builds the tree; this harness supplies Chromium-like composed
  * keyboard dispatch, focus, and a callback-style chrome.runtime so tests
  * observe the overlay/page event boundary without product hooks.
@@ -109,6 +109,9 @@ class MouseEvent extends DOMEvent {
     this.clientX = init.clientX || 0;
     this.clientY = init.clientY || 0;
     this.metaKey = !!init.metaKey;
+    this.ctrlKey = !!init.ctrlKey;
+    this.button = init.button || 0;
+    this.detail = init.detail || 0;
   }
 }
 
@@ -137,7 +140,10 @@ function installComposedDispatch(window) {
 
   function wrap(target) {
     target.addEventListener = function (type, fn, options) {
-      listenersOf(this).push({ type, fn, capture: captureFlag(options) });
+      const signal = options && options.signal;
+      if (signal && signal.aborted) return;
+      listenersOf(this).push({ type, fn, capture: captureFlag(options), once: !!options?.once });
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, options));
     };
     target.removeEventListener = function (type, fn, options) {
       const capture = captureFlag(options);
@@ -164,7 +170,8 @@ function installComposedDispatch(window) {
             : capture
               ? event.CAPTURING_PHASE || 1
               : event.BUBBLING_PHASE || 3;
-        for (const { fn } of list) {
+        for (const { fn, once, capture: captured } of list) {
+          if (once) node.removeEventListener(event.type, fn, captured);
           fn.call(node, event);
           if (event._stopImmediatePropagationFlag) break;
         }
@@ -172,7 +179,7 @@ function installComposedDispatch(window) {
 
       for (let i = path.length - 1; i >= 0; i--) invoke(path[i], true);
       if (!event.cancelBubble) {
-        for (let i = 0; i < path.length; i++) invoke(path[i], false);
+        for (let i = 0; i < (event.bubbles ? path.length : 1); i++) invoke(path[i], false);
       }
       event.eventPhase = event.NONE || 0;
       return !event.defaultPrevented;
@@ -183,16 +190,20 @@ function installComposedDispatch(window) {
   // Linkedom lazily creates window's EventTarget on first listener access.
   void window.addEventListener;
   wrap(window);
+  return (node) => listenersOf(node).length;
 }
 
 function installFocus(window) {
   let active = null;
   const proto = window.HTMLElement.prototype;
   proto.focus = function focus() {
+    if (active !== this) active?.blur();
     active = this;
   };
   proto.blur = function blur() {
-    if (active === this) active = null;
+    if (active !== this) return;
+    active = null;
+    this.dispatchEvent(new DOMEvent("blur"));
   };
   proto.select = function select() {};
   Object.defineProperty(window.ShadowRoot.prototype, "activeElement", {
@@ -215,7 +226,6 @@ function defaultContext() {
     browserName: "Chrome",
     primaryBrowser: "helium",
     primaryBrowserName: "Helium",
-    fallbackBrowser: "chrome",
     linkBehavior: "new-lil",
     ephemeralDefault: "never",
     sleep: { whitelist: [] },
@@ -267,6 +277,11 @@ function createChrome(options = {}) {
       },
       sendMessage(msg, cb) {
         messages.push(msg);
+        if (msg.action === "loadHoverbar") options.loadHoverbar(); // the worker's injection
+        if (sendToWorker) {
+          sendToWorker(msg).then((reply) => cb && cb(reply));
+          return;
+        }
         queueMicrotask(() => {
           if (!cb) return;
           if (msg.action === "isEphemeral") cb({ ephemeral: options.ephemeral !== false });
@@ -276,21 +291,35 @@ function createChrome(options = {}) {
             if (options.holdOmnibox) heldOmnibox.push(reply);
             else reply();
           }
-          else cb({});
+          else if (options.replies && msg.action in options.replies) {
+            const reply = options.replies[msg.action];
+            cb(structuredClone(typeof reply === "function" ? reply(msg) : reply));
+          } else cb({});
         });
       },
       onMessage: {
         addListener(fn) {
           runtimeListeners.push(fn);
         },
+        removeListener(fn) {
+          runtimeListeners.splice(runtimeListeners.indexOf(fn), 1);
+        },
       },
     },
+    runtimeListeners,
     pushContext(next) {
       Object.assign(context, next);
       const msg = { action: "contextUpdate", context };
       for (const fn of runtimeListeners) fn(msg);
     },
   };
+  // `worker: {env, tabId}` answers from a booted worker (harness.js) as that
+  // tab, in place of the canned replies above.
+  const sendToWorker =
+    options.worker &&
+    options.worker.env.connectPage(options.worker.tabId, (msg) => {
+      for (const fn of [...runtimeListeners]) fn(msg);
+    });
   return chrome;
 }
 
@@ -310,24 +339,35 @@ function patternTest(pattern) {
   return test;
 }
 
+const CONTENT_SCRIPT = MANIFEST.content_scripts.find((cs) => cs.js.includes("overlay.js"));
+
 /**
- * Would the browser inject overlay.js into this page? Models the
+ * Would the browser inject the overlay into this page? Models the
  * per-extension "Allow access to file URLs" toggle too: when it is off, the
  * browser skips file:// pages even if the manifest matches them.
  */
 function overlayInjects(url, { fileAccess = true } = {}) {
   // Resolve every pattern before testing any, so an unsupported one throws
   // even when an earlier pattern matches or file access is off.
-  const tests = MANIFEST.content_scripts
-    .filter((cs) => cs.js.includes("overlay.js"))
-    .flatMap((cs) => cs.matches.map(patternTest));
+  const tests = CONTENT_SCRIPT.matches.map(patternTest);
   if (!fileAccess && url.protocol === "file:") return false;
   return tests.some((test) => test(url));
 }
 
+/** window.navigation, reduced to what the history report reads. */
+function createNavigation(href, EventTarget) {
+  const navigation = new EventTarget();
+  const list = [{ key: "k0", url: href, index: 0 }];
+  navigation.entries = () => list;
+  navigation.currentEntry = list[0];
+  return navigation;
+}
+
 /**
  * Mount the production overlay in a fresh page. Returns the closed shadow
- * via a harness-only attachShadow stash — overlay.js still requests closed.
+ * via a harness-only attachShadow stash; production still requests closed.
+ * The hoverbar is built when first needed: the pointer reaches the top edge
+ * once, unless `reveal: false`.
  */
 export async function mountOverlay(options = {}) {
   delete globalThis.__lilChromiumOverlayLoaded;
@@ -343,7 +383,9 @@ export async function mountOverlay(options = {}) {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, media: "" });
   window.KeyboardEvent = KeyboardEvent;
   window.MouseEvent = MouseEvent;
-  window.history = { back() {}, length: 1 };
+  const traversals = [];
+  window.history = { back: () => traversals.push(-1), go: (n) => traversals.push(n), length: 1 };
+  Object.assign(window, { innerWidth: 900, innerHeight: 600 });
 
   const shadows = new WeakMap();
   const nativeAttach = window.Element.prototype.attachShadow;
@@ -353,10 +395,16 @@ export async function mountOverlay(options = {}) {
     return root;
   };
 
-  installComposedDispatch(window);
+  const listenerCount = installComposedDispatch(window);
   installFocus(window);
+  window.navigation = createNavigation(href, window.EventTarget);
+  // No layout here: a test says what the pointer is over.
+  let underPointer = null;
+  window.ShadowRoot.prototype.elementFromPoint = () => underPointer;
+  window.Element.prototype.scrollIntoView = () => {};
+  const intervals = new Set();
 
-  const chrome = createChrome(options);
+  const chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
   const clipboard = createClipboard(options);
   const navigator = Object.create(window.navigator, {
     clipboard: { value: clipboard, configurable: true },
@@ -371,9 +419,17 @@ export async function mountOverlay(options = {}) {
     console: quietConsole,
     setTimeout: clock ? clock.setTimeout : unrefTimeout,
     clearTimeout: clock ? clock.clearTimeout : clearTimeout,
-    setInterval: unrefInterval,
-    clearInterval,
+    setInterval(fn, ms) {
+      const id = unrefInterval(fn, ms);
+      intervals.add(id);
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id);
+      clearInterval(id);
+    },
     queueMicrotask,
+    AbortController,
     Event: DOMEvent,
     KeyboardEvent,
     MouseEvent,
@@ -404,30 +460,83 @@ export async function mountOverlay(options = {}) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  const runFile = (name) => {
+    const file = path.resolve(path.dirname(OVERLAY_PATH), name);
+    vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
+  };
+  const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
   // The browser decides injection from the manifest; a page it skips gets no overlay at all.
-  if (overlayInjects(u, options)) vm.runInContext(fs.readFileSync(OVERLAY_PATH, "utf8"), sandbox, { filename: OVERLAY_PATH });
+  if (overlayInjects(u, options)) {
+    CONTENT_SCRIPT.js.forEach(runFile);
+  }
   await flush();
+  // Past the 80 ms the pointer must stay in the reveal zone.
+  async function reveal() {
+    for (const clientY of [300, 4]) {
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, clientY }));
+    }
+    if (clock) await clock.advance(80);
+    else await new Promise((resolve) => setTimeout(resolve, 90));
+    await flush();
+  }
+  if (options.reveal !== false) await reveal();
 
-  const host = [...document.documentElement.children].find((el) => shadows.has(el)) || null;
-  const root = host ? shadows.get(host) : null;
+  // Every mounted hoverbar: moving the tab can mount or remove one later.
+  const hosts = () => [...document.documentElement.children].filter((el) => shadows.has(el));
+  const root = () => shadows.get(hosts()[0]) || null;
+  const find = (selector) => root()?.querySelector(selector) ?? null;
   return {
     window,
     document,
     chrome,
     clipboard,
-    host,
-    root,
+    traversals,
+    get host() {
+      return hosts()[0] || null;
+    },
+    get root() {
+      return root();
+    },
     overlayPath: OVERLAY_PATH,
     clock,
-    addr: root ? root.querySelector(".addr") : null,
-    omni: root ? root.querySelector(".omni") : null,
-    bar: root ? root.querySelector(".bar") : null,
-    urlDisplay: root ? root.querySelector(".url") : null,
-    /** Pointer press + release, so handlers that guard mousedown are exercised. */
-    click(target) {
-      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    reveal,
+    /** What the overlay costs the page right now. */
+    footprint: () => ({
+      hoverbars: hosts().length,
+      pageListeners: listenerCount(window) + listenerCount(document) + listenerCount(window.navigation),
+      workerListeners: chrome.runtimeListeners.length,
+      intervals: intervals.size,
+    }),
+    get addr() {
+      return find(".addr");
+    },
+    get omni() {
+      return find(".omni");
+    },
+    get bar() {
+      return find(".bar");
+    },
+    get urlDisplay() {
+      return find(".url");
+    },
+    /** The rows of the open menu, by label. */
+    rows: () => [...root().querySelectorAll(".menu.open .item")],
+    press(target, init = {}) {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1, ...init });
       target.dispatchEvent(down);
-      target.dispatchEvent(new DOMEvent("click", { bubbles: true, cancelable: true }));
+      return down;
+    },
+    /** Let go over `target`. */
+    release(target, init = {}) {
+      underPointer = target;
+      target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, detail: 1, ...init }));
+      underPointer = null;
+    },
+    /** Press and release on one element, which the browser turns into a click. */
+    click(target, init = {}) {
+      const down = this.press(target, init);
+      this.release(target, init);
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, ...init }));
       return down;
     },
     key(target, key, init = {}) {

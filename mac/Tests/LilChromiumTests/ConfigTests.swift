@@ -29,7 +29,6 @@ struct ConfigDecodingTests {
 
         // Absent from the legacy file: documented defaults. searchEngine is
         // Startpage (issue #10); every other missing field follows PROTOCOL.md.
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.ephemeralDefault == "never")
         #expect(cfg.sleep.enabled == false)
         #expect(cfg.sleep.afterMinutes == 30)
@@ -53,7 +52,6 @@ struct ConfigDecodingTests {
 
         #expect(cfg.version == 2)
         #expect(cfg.primaryBrowser == "helium")
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.ephemeralDefault == "6h")
         #expect(cfg.sleep.enabled)
         #expect(cfg.sleep.afterMinutes == 45)
@@ -74,11 +72,48 @@ struct ConfigDecodingTests {
 
         #expect(cfg.version == 3)
         #expect(cfg.primaryBrowser == "helium")
-        #expect(cfg.fallbackBrowser == "chrome")
         #expect(cfg.searchEngine.provider == "kagi")
         #expect(cfg.sleep.localGuard == false)
         #expect(cfg.hoverBar.revealHeight == 24)
         #expect(cfg.knownBrowsers.map(\.slug) == ["helium", "chrome", "vivaldi"])
+    }
+}
+
+/// The palette's own shortcut: absent means the channel's default.
+struct PaletteShortcutTests {
+
+    @Test func theRecordedShortcutDecodesAndRoundTrips() throws {
+        let cfg = try Fixture.decode(LilConfig.self, from: "config-v3-complete")
+        #expect(cfg.paletteShortcut == KeyShortcut(keyCode: 40, modifiers: [.control, .command]))
+
+        let again = try LilCodec.decode(LilConfig.self, from: LilCodec.encode(cfg))
+        #expect(again.paletteShortcut == cfg.paletteShortcut)
+    }
+
+    /// A shortcut with no real modifier would swallow a letter in every app, so
+    /// a hand-edited one is ignored, and the rest of the file still loads.
+    @Test(arguments: [
+        #"{"keyCode":45,"modifiers":[]}"#,
+        #"{"keyCode":45,"modifiers":["shift"]}"#,
+        #"{"keyCode":45,"modifiers":["hyper"]}"#,
+        #"{"modifiers":["command"]}"#,
+        #""cmd+n""#,
+    ])
+    func anUnusableShortcutFallsBackToTheDefault(json: String) throws {
+        let file = #"{"primaryBrowser":"brave","paletteShortcut":\#(json)}"#
+        let cfg = try LilCodec.decode(LilConfig.self, from: Data(file.utf8))
+
+        #expect(cfg.paletteShortcut == nil)
+        #expect(cfg.primaryBrowser == "brave")
+    }
+
+    @Test func bothBuildsHaveTheirOwnDefault() {
+        let stable = LilChannel(name: nil).defaultPaletteShortcut
+        let next = LilChannel(name: "next").defaultPaletteShortcut
+
+        #expect(stable.modifiers == [.option, .command])
+        #expect(next.modifiers == [.control, .option, .command])
+        #expect(stable.keyCode == next.keyCode)
     }
 }
 
@@ -166,6 +201,8 @@ struct PaletteSettingsTests {
             #expect(cfg.history.windowDays == 90)
             #expect(cfg.palette.maxResults == 8)
             #expect(cfg.palette.wordMatch == .anyOrder)
+            #expect(cfg.palette.opening == .frecent)
+            #expect(cfg.palette.searchRow == .first)
         }
     }
 
@@ -175,6 +212,8 @@ struct PaletteSettingsTests {
         #expect(cfg.history.windowDays == 30)
         #expect(cfg.palette.maxResults == 10)
         #expect(cfg.palette.wordMatch == .phrase)
+        #expect(cfg.palette.opening == .recent)
+        #expect(cfg.palette.searchRow == .last)
     }
 
     /// Bytes on disk the model cannot honor fall back field by field: a
@@ -223,12 +262,16 @@ struct PaletteSettingsTests {
         cfg.history.windowDays = 0
         cfg.palette.maxResults = 12
         cfg.palette.wordMatch = .phrase
+        cfg.palette.opening = .mostVisited
+        cfg.palette.searchRow = .last
 
         let decoded = try LilCodec.decode(LilConfig.self, from: LilCodec.encode(cfg))
 
         #expect(decoded.history.windowDays == 0)
         #expect(decoded.palette.maxResults == 12)
         #expect(decoded.palette.wordMatch == .phrase)
+        #expect(decoded.palette.opening == .mostVisited)
+        #expect(decoded.palette.searchRow == .last)
     }
 
     /// The wire spelling is the contract all three components read.

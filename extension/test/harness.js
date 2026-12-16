@@ -39,9 +39,9 @@ function createClock() {
   const timers = new Map();
   const clock = {
     now: () => now,
-    setTimeout(fn, ms = 0) {
+    setTimeout(fn, ms = 0, ...args) {
       const id = ++seq;
-      timers.set(id, { at: now + Math.max(0, ms), fn });
+      timers.set(id, { at: now + Math.max(0, ms), fn: () => fn(...args) });
       return id;
     },
     clearTimeout(id) {
@@ -143,10 +143,13 @@ export async function boot(options = {}) {
     }
   };
 
-  // The only fetch the worker makes is the LILFOCUS diagnostic post, so the
-  // stub records requests instead of pretending to be a network.
+  // The worker fetches the browser's own icon cache, and posts LILFOCUS
+  // diagnostics, which the stub records instead of pretending to be a network.
   const posts = [];
   context.fetch = async (url, init = {}) => {
+    if (url.startsWith(chrome.runtime.getURL("_favicon/"))) {
+      return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("icon").buffer };
+    }
     posts.push({ url, init });
     if (options.fetchFails) throw new Error("collector unreachable");
     return { ok: true, status: 204 };
@@ -163,6 +166,7 @@ export async function boot(options = {}) {
     posts: () => posts,
     traced: () => posts.map((p) => JSON.parse(p.init.body)),
     journal: () => state.journal,
+    session: () => state.session,
     registry() {
       return state.storage.ephemeralWindows || {};
     },
@@ -174,6 +178,9 @@ export async function boot(options = {}) {
     },
     windows() {
       return state.listWindows();
+    },
+    setFileAccess(allowed) {
+      state.setFileAccess(allowed);
     },
     async blurBrowser() {
       await state.blurBrowser();
@@ -210,7 +217,7 @@ export async function boot(options = {}) {
     async message(msg, sender = {}) {
       const reply = await state.sendRuntimeMessage(msg, sender);
       await flush();
-      return reply;
+      return structuredClone(reply); // a reply crosses processes, so it is a copy
     },
     // Send a runtime message without awaiting the reply, so a test can drive
     // the manual clock while the worker's handler is still pending.
@@ -235,6 +242,17 @@ export async function boot(options = {}) {
     },
     async clickMenu(menuItemId, tab, info = {}) {
       await state.events.contextMenus.onClicked.fire({ menuItemId, ...info }, tab);
+      await flush();
+    },
+    // Wire a page's content script to one tab: the worker's tabs.sendMessage
+    // reaches `receive`, and the returned function sends as that tab, from
+    // whichever window holds it at that moment.
+    connectPage(tabId, receive) {
+      state.pages.set(tabId, receive);
+      return (msg) => state.sendRuntimeMessage(msg, { tab: { ...state.tabs.get(tabId) } });
+    },
+    async committed(details) {
+      await state.events.webNavigation.onCommitted.fire({ frameId: 0, transitionQualifiers: [], ...details });
       await flush();
     },
     async createdNavigationTarget(details) {

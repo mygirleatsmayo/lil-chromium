@@ -2,9 +2,11 @@
 #
 # bundle-app.sh — build LilChromium and assemble a .app bundle WITHOUT Xcode.
 #
-# Produces:  mac/build/LilChromium.app
+# Produces:  mac/build/LilChromium.app  (LIL_CHANNEL=next: Lil Chromium Next.app)
 # Contains:  Contents/MacOS/LilChromiumApp    (menu-bar agent, CFBundleExecutable)
 #            Contents/MacOS/lilchromium-host  (native messaging host)
+#            Contents/Resources/extension     (the extension this build speaks to)
+#            Contents/Resources/Assets.car    (the app icon)
 #            Contents/Info.plist, Contents/PkgInfo
 #
 # Requirements: a Swift toolchain (swift build) on macOS. Run from anywhere.
@@ -15,15 +17,18 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 MAC_DIR="$(cd -- "${SCRIPT_DIR}/../mac" >/dev/null 2>&1 && pwd)"
 
-APP_NAME="LilChromium"
+# shellcheck source=scripts/channel.sh
+source "${SCRIPT_DIR}/channel.sh"
+
 APP_EXECUTABLE="LilChromiumApp"
 HOST_EXECUTABLE="lilchromium-host"
-BUNDLE_ID="com.lilchromium.app"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd)"
-VERSION="$(git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null || true)"
-if [[ -z "${VERSION}" ]]; then
-  VERSION="0.0.0+unknown"
-fi
+# App and extension ship as one product, so they share one version: the
+# extension manifest's. The build number is the commit count, which macOS and
+# any updater can compare; the commit says exactly what was built.
+VERSION="$(plutil -extract version raw "${REPO_ROOT}/extension/manifest.json")"
+BUILD="$(git -C "${REPO_ROOT}" rev-list --count HEAD)"
+COMMIT="$(git -C "${REPO_ROOT}" describe --always --dirty --exclude '*')"
 
 BUILD_DIR="${MAC_DIR}/build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
@@ -32,7 +37,7 @@ MACOS_DIR="${CONTENTS}/MacOS"
 RESOURCES_DIR="${CONTENTS}/Resources"
 
 # --- Build -------------------------------------------------------------------
-echo "==> Version ${VERSION}"
+echo "==> Version ${VERSION} (${BUILD}, ${COMMIT})"
 echo "==> Building (swift build -c release) in ${MAC_DIR}"
 ( cd "${MAC_DIR}" && swift build -c release )
 
@@ -58,10 +63,47 @@ cp "${APP_BIN}" "${MACOS_DIR}/${APP_EXECUTABLE}"
 cp "${HOST_BIN}" "${MACOS_DIR}/${HOST_EXECUTABLE}"
 chmod +x "${MACOS_DIR}/${APP_EXECUTABLE}" "${MACOS_DIR}/${HOST_EXECUTABLE}"
 
+# The extension, less its tests. A channel build takes the channel's name and
+# key; the key fixes the extension ID the host manifest allows.
+EXTENSION_DIR="${RESOURCES_DIR}/extension"
+cp -R "${REPO_ROOT}/extension" "${EXTENSION_DIR}"
+rm -rf "${EXTENSION_DIR}/test"
+if [[ -n "${LIL_CHANNEL}" ]]; then
+  plutil -replace name -string "${DISPLAY_NAME}" "${EXTENSION_DIR}/manifest.json"
+  plutil -replace key -string "${EXTENSION_KEY}" "${EXTENSION_DIR}/manifest.json"
+fi
+
+# --- Icons -------------------------------------------------------------------
+# A channel build takes the same artwork in the channel's colors. The app icon
+# compiles to Assets.car for macOS 26 and later and an .icns for older ones.
+# actool ships with Xcode, not with the command-line tools, and takes absolute
+# paths only.
+ICON="${BUILD_DIR}/AppIcon.icon"
+rm -rf "${ICON}"
+cp -R "${REPO_ROOT}/brand/AppIcon.icon" "${ICON}"
+if [[ -n "${LIL_CHANNEL}" ]]; then
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/icon.json" "${ICON}/"
+  cp "${REPO_ROOT}/brand/${LIL_CHANNEL}/"icon-*.png "${EXTENSION_DIR}/assets/"
+fi
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool "${ICON}" --app-icon AppIcon \
+    --compile "${RESOURCES_DIR}" --platform macosx --target-device mac \
+    --minimum-deployment-target 13.0 \
+    --output-partial-info-plist "${BUILD_DIR}/icon.plist" --errors --warnings >/dev/null
+else
+  echo "warning: no Xcode, so this build has no app icon" >&2
+fi
+rm -rf "${ICON}" "${BUILD_DIR}/icon.plist"
+
 # --- Info.plist --------------------------------------------------------------
 # CFBundleURLTypes (http+https) + CFBundleDocumentTypes (public.html/xhtml) are
 # what make macOS list the app in the default-browser picker (verified: both
 # are required on Big Sur+).
+CHANNEL_PLIST=""
+if [[ -n "${LIL_CHANNEL}" ]]; then
+  CHANNEL_PLIST="	<key>LilChannel</key>
+	<string>${LIL_CHANNEL}</string>"
+fi
 cat > "${CONTENTS}/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,6 +115,11 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 	<string>${APP_NAME}</string>
 	<key>CFBundleDisplayName</key>
 	<string>${APP_NAME}</string>
+${CHANNEL_PLIST}
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>${APP_EXECUTABLE}</string>
 	<key>CFBundlePackageType</key>
@@ -80,7 +127,9 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>${VERSION}</string>
+	<string>${BUILD}</string>
+	<key>LilCommit</key>
+	<string>${COMMIT}</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
@@ -113,7 +162,7 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 			<string>Viewer</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>lilchromium</string>
+				<string>${SETTINGS_SCHEME}</string>
 			</array>
 		</dict>
 	</array>
@@ -155,23 +204,5 @@ printf 'APPL????' > "${CONTENTS}/PkgInfo"
 echo "==> Codesigning (ad-hoc)"
 codesign --force --deep --sign - "${APP_BUNDLE}"
 
-# --- Register with Launch Services so it appears in the browser picker -------
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [[ -x "${LSREGISTER}" ]]; then
-  echo "==> Registering with Launch Services"
-  "${LSREGISTER}" -f "${APP_BUNDLE}" || true
-fi
-
 echo ""
 echo "Done: ${APP_BUNDLE}"
-echo ""
-echo "Hint: for the default-browser picker to reliably show LilChromium, copy it"
-echo "      to /Applications and register it there:"
-echo ""
-echo "        cp -R \"${APP_BUNDLE}\" /Applications/"
-echo "        \"${LSREGISTER}\" -f /Applications/${APP_NAME}.app"
-echo ""
-echo "      Then install the native-messaging host manifest:"
-echo ""
-echo "        scripts/install-host.sh"
-echo ""

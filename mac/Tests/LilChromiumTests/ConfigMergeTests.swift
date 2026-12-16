@@ -18,10 +18,40 @@ struct ConfigMergeTests {
         #expect(out["version"] as? Int == 3)
         #expect(out["primaryBrowser"] as? String == "brave")
         #expect(out["defaultBrowser"] as? String == "helium")
-        #expect(out["fallbackBrowser"] as? String == "chrome")
 
         let reloaded = try JSONDecoder().decode(LilConfig.self, from: merged)
         #expect(reloaded.primaryBrowser == "brave", "canonical Primary wins over the preserved legacy key")
+    }
+
+    /// Reset writes no shortcut at all, so the stored one has to leave the file;
+    /// a merge that only overlays present keys would bring it back.
+    @Test func resettingThePaletteShortcutRemovesItFromDisk() throws {
+        let existing = try Fixture.data("config-v3-complete")
+        var cfg = try JSONDecoder().decode(LilConfig.self, from: existing)
+
+        let kept = try #require(ConfigMerge.mergedJSONData(existing: existing, applying: cfg))
+        #expect(try jsonObject(kept)["paletteShortcut"] != nil)
+
+        cfg.paletteShortcut = nil
+        let reset = try #require(ConfigMerge.mergedJSONData(existing: kept, applying: cfg))
+        #expect(try jsonObject(reset)["paletteShortcut"] == nil)
+    }
+
+    /// The Fallback browser setting is gone, but a value a user already saved is
+    /// now just another unknown key: the model never emits it, and neither an
+    /// app save nor a host whitelist edit deletes or rewrites it.
+    @Test(.bug(id: 27)) func savedFallbackBrowserIsIgnoredAndPreserved() throws {
+        let existing = try Fixture.data("config-v2-complete")
+        let cfg = try JSONDecoder().decode(LilConfig.self, from: existing)
+
+        let saved = try #require(ConfigMerge.mergedJSONData(existing: existing, applying: cfg))
+        #expect(try jsonObject(saved)["fallbackBrowser"] as? String == "chrome")
+
+        let edited = try #require(ConfigMerge.applyWhitelistOp(existing: saved, op: "add", domain: "example.com"))
+        #expect(try jsonObject(edited)["fallbackBrowser"] as? String == "chrome")
+
+        let fresh = try #require(ConfigMerge.mergedJSONData(existing: nil, applying: cfg))
+        #expect(try jsonObject(fresh)["fallbackBrowser"] == nil)
     }
 
     /// A v0.4 writer may add top-level sections (here: `unknownSectionProbe`)
@@ -128,7 +158,7 @@ struct ConfigMergeTests {
         #expect(first == second, "an unchanged save must be byte-identical")
 
         let text = try #require(String(data: first, encoding: .utf8))
-        let keyOrder = ["ephemeralDefault", "fallbackBrowser", "history", "hoverBar", "knownBrowsers",
+        let keyOrder = ["ephemeralDefault", "history", "hoverBar", "knownBrowsers",
                         "linkBehavior", "palette", "paletteAnchor", "primaryBrowser", "searchEngine",
                         "sleep", "unknownSectionProbe", "version"]
         let offsets = keyOrder.compactMap { text.range(of: "\"\($0)\"")?.lowerBound }

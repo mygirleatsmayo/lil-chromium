@@ -12,6 +12,9 @@ public enum MessageType: String, Codable, Sendable {
     case open
     case historyQuery = "history-query"
     case historyResult = "history-result"
+    // Issue #57: the palette's Remove from History.
+    case historyDelete = "history-delete"
+    case historyDeleted = "history-deleted"
     case ping
     case pong
     // v2: extension <-> host direct messages (never forwarded to the app).
@@ -19,6 +22,11 @@ public enum MessageType: String, Codable, Sendable {
     case context
     case openExternal = "open-external"
     case restoreFocus = "restore-focus"
+    // Bring a new lil forward without its browser's other windows (ADR-0006).
+    case frontLil = "front-lil"
+    case focusLil = "focus-lil"
+    // The user holds down, or lets go of, a browser window's close button (ADR-0006).
+    case closeButton = "close-button"
     // v3: extension -> host, edits sleep.whitelist in config.json.
     case whitelistOp = "whitelist-op"
     // v4: extension -> host, open native Settings (never forwarded).
@@ -166,6 +174,78 @@ public struct RestoreFocusMessage: Codable, Sendable {
     }
 }
 
+/// A browser window's frame, in Chrome screen coordinates, which CoreGraphics
+/// shares.
+public struct WindowBounds: Codable, Equatable, Sendable {
+    public let left: Int
+    public let top: Int
+    public let width: Int
+    public let height: Int
+
+    public init(left: Int, top: Int, width: Int, height: Int) {
+        self.left = left
+        self.top = top
+        self.width = width
+        self.height = height
+    }
+}
+
+/// extension -> host: a lil opened while the browser was in the background;
+/// get macOS ready to focus it alone. Answered by one `focus-lil` (ADR-0006).
+public struct FrontLilMessage: Codable, Sendable {
+    public let type: String
+    public let id: String
+    public let bounds: WindowBounds
+    /// The lil was focused and did not become active: raise it now.
+    public let raise: Bool?
+
+    public init(id: String, bounds: WindowBounds, raise: Bool? = nil) {
+        self.type = MessageType.frontLil.rawValue
+        self.id = id
+        self.bounds = bounds
+        self.raise = raise
+    }
+}
+
+/// host -> extension: focus the lil now. With `via`, move it there first and
+/// back once it has focus.
+public struct FocusLilMessage: Codable, Equatable, Sendable {
+    /// A window's top left corner, in Chrome screen coordinates.
+    public struct Origin: Codable, Equatable, Sendable {
+        public let left: Int
+        public let top: Int
+
+        public init(left: Int, top: Int) {
+            self.left = left
+            self.top = top
+        }
+    }
+
+    public let type: String
+    public let id: String
+    public let via: Origin?
+
+    public init(id: String, via: Origin? = nil) {
+        self.type = MessageType.focusLil.rawValue
+        self.id = id
+        self.via = via
+    }
+}
+
+/// app -> extension: the user pressed (`pressed`) or let go of the close button
+/// of the window with these bounds.
+public struct CloseButtonMessage: Codable, Equatable, Sendable {
+    public let type: String
+    public let pressed: Bool
+    public let bounds: WindowBounds
+
+    public init(pressed: Bool, bounds: WindowBounds) {
+        self.type = MessageType.closeButton.rawValue
+        self.pressed = pressed
+        self.bounds = bounds
+    }
+}
+
 /// app -> extension: ask the extension to search Chrome history.
 public struct HistoryQueryMessage: Codable, Sendable {
     public let type: String
@@ -250,6 +330,41 @@ public struct HistoryResultMessage: Codable, Sendable {
     }
 }
 
+/// app -> extension: delete every visit to these URLs (issue #57). Each is a
+/// URL as a history-result reported it.
+public struct HistoryDeleteMessage: Codable, Sendable {
+    public let type: String
+    public let id: String
+    public let urls: [String]
+
+    public init(id: String, urls: [String]) {
+        self.type = MessageType.historyDelete.rawValue
+        self.id = id
+        self.urls = urls
+    }
+}
+
+/// Why a history-delete did not delete everything. Present only on failure.
+public enum HistoryDeleteError: String, Codable, Sendable {
+    /// The host had no extension port to ask.
+    case extensionDisconnected = "extension-disconnected"
+    /// The browser refused at least one URL.
+    case historyDeleteFailed = "history-delete-failed"
+}
+
+/// extension -> app: reply to a history-delete, matched by `id`.
+public struct HistoryDeletedMessage: Codable, Sendable {
+    public let type: String
+    public let id: String
+    public let error: HistoryDeleteError?
+
+    public init(id: String, error: HistoryDeleteError? = nil) {
+        self.type = MessageType.historyDeleted.rawValue
+        self.id = id
+        self.error = error
+    }
+}
+
 /// app -> host (never forwarded): liveness probe.
 public struct PingMessage: Codable, Sendable {
     public let type: String
@@ -326,9 +441,10 @@ public struct ContextMessage: Codable, Sendable {
     public let id: String
     public let browser: String
     public let browserName: String
+    /// Lets the extension tell its own browser from an external app in `open`.
+    public let browserPid: Int32?
     public let primaryBrowser: String
     public let primaryBrowserName: String
-    public let fallbackBrowser: String
     public let linkBehavior: String
     public let ephemeralDefault: String
     public let sleep: SleepConfig
@@ -342,9 +458,9 @@ public struct ContextMessage: Codable, Sendable {
         id: String,
         browser: String,
         browserName: String,
+        browserPid: Int32? = nil,
         primaryBrowser: String,
         primaryBrowserName: String,
-        fallbackBrowser: String,
         linkBehavior: String,
         ephemeralDefault: String,
         sleep: SleepConfig,
@@ -358,9 +474,9 @@ public struct ContextMessage: Codable, Sendable {
         self.id = id
         self.browser = browser
         self.browserName = browserName
+        self.browserPid = browserPid
         self.primaryBrowser = primaryBrowser
         self.primaryBrowserName = primaryBrowserName
-        self.fallbackBrowser = fallbackBrowser
         self.linkBehavior = linkBehavior
         self.ephemeralDefault = ephemeralDefault
         self.sleep = sleep
@@ -373,14 +489,14 @@ public struct ContextMessage: Codable, Sendable {
 
     /// Fresh-read reconnect reply: host identity plus the same ContextPayload
     /// mapping `config-update` uses, so the two wires cannot drift.
-    public init(id: String, browser: String, config: LilConfig) {
+    public init(id: String, browser: String, browserPid: Int32? = nil, config: LilConfig) {
         self.init(
             id: id,
             browser: browser,
             browserName: BrowserTable.name(forSlug: browser),
+            browserPid: browserPid,
             primaryBrowser: config.primaryBrowser,
             primaryBrowserName: ContextPayload.displayName(forSlug: config.primaryBrowser, in: config),
-            fallbackBrowser: config.fallbackBrowser,
             linkBehavior: config.linkBehavior,
             ephemeralDefault: config.ephemeralDefault,
             sleep: config.sleep,
@@ -434,7 +550,6 @@ public struct ConfigUpdateMessage: Codable, Sendable {
     public let type: String
     public let primaryBrowser: String
     public let primaryBrowserName: String
-    public let fallbackBrowser: String
     public let linkBehavior: String
     public let ephemeralDefault: String
     public let sleep: SleepConfig
@@ -450,7 +565,6 @@ public struct ConfigUpdateMessage: Codable, Sendable {
         self.type = MessageType.configUpdate.rawValue
         self.primaryBrowser = config.primaryBrowser
         self.primaryBrowserName = ContextPayload.displayName(forSlug: config.primaryBrowser, in: config)
-        self.fallbackBrowser = config.fallbackBrowser
         self.linkBehavior = config.linkBehavior
         self.ephemeralDefault = config.ephemeralDefault
         self.sleep = config.sleep

@@ -49,7 +49,7 @@ enum BrowserCatalog {
     }
 
     /// Scan and merge results into `config.knownBrowsers`, preserving the
-    /// user's chosen Primary/Fallback/anchor/linkBehavior. Returns the updated
+    /// user's chosen Primary/anchor/linkBehavior. Returns the updated
     /// config (not yet saved — the caller decides when to persist).
     static func merged(
         into config: LilConfig,
@@ -60,16 +60,25 @@ enum BrowserCatalog {
         return updated
     }
 
-    /// Installations the user may pick as Primary / Fallback browser — the
-    /// catalog minus anything Launch Services could not resolve.
+    /// Installations the user may pick as Primary browser — the catalog
+    /// minus anything Launch Services could not resolve.
     static func installedChoices(from known: [KnownBrowser]) -> [KnownBrowser] {
         known.filter(\.installed)
     }
 
-    /// Installed choices valid for Fallback. Identity is the installation slug,
-    /// so a sibling channel remains available while Primary itself is excluded.
-    static func fallbackChoices(from known: [KnownBrowser], primaryBrowser: String) -> [KnownBrowser] {
-        installedChoices(from: known).filter { $0.slug != primaryBrowser }
+    /// The Primary browser for someone who has never chosen: the default browser
+    /// they already use if it is a catalogued one, else the built-in default,
+    /// else the first one installed. Nil when there is none.
+    static func suggestedPrimary(
+        from known: [KnownBrowser],
+        defaultBrowserBundleId: String?
+    ) -> String? {
+        let installed = installedChoices(from: known)
+        let preferred = [defaultBrowserBundleId, BrowserTable.bundleId(forSlug: LilConfig.defaults.primaryBrowser)]
+        for bundleId in preferred {
+            if let match = installed.first(where: { $0.bundleId == bundleId }) { return match.slug }
+        }
+        return installed.first?.slug
     }
 
     /// True when `slug` resolves to an installed browser in `config`.

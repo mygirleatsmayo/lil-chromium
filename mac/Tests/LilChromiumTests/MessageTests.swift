@@ -60,6 +60,28 @@ struct MessageTests {
         #expect(msg.priorContext == .externalApp(pid: nil, bundleId: nil))
     }
 
+    @Test func frontLilNamesTheWindowByItsBounds() throws {
+        let msg = try Fixture.decode(FrontLilMessage.self, from: "message-front-lil")
+
+        #expect(msg.id == "lil-1")
+        #expect(msg.bounds == .init(left: 120, top: 80, width: 1100, height: 800))
+        #expect(msg.raise == nil)
+    }
+
+    @Test func closeButtonMatchesTheSharedFixture() throws {
+        let sent = CloseButtonMessage(pressed: true, bounds: .init(left: 120, top: 80, width: 1100, height: 800))
+        let wire = try jsonObject(Fixture.data("message-close-button"))
+
+        #expect(try jsonObject(LilCodec.encode(sent)) as NSDictionary == wire as NSDictionary)
+    }
+
+    @Test func focusLilMatchesTheSharedFixture() throws {
+        let out = try jsonObject(LilCodec.encode(FocusLilMessage(id: "lil-1", via: .init(left: -1220, top: 330))))
+        let wire = try jsonObject(Fixture.data("message-focus-lil"))
+
+        #expect(out as NSDictionary == wire as NSDictionary)
+    }
+
     @Test(arguments: [
         PriorContext.lil(windowId: 17),
         PriorContext.normalWindow(windowId: 23),
@@ -96,7 +118,7 @@ struct MessageTests {
         let ctx = try Fixture.decode(ContextMessage.self, from: "message-context")
 
         #expect(wire.keys.sorted() == [
-            "browser", "browserName", "ephemeralDefault", "fallbackBrowser",
+            "browser", "browserName", "ephemeralDefault",
             "history", "hoverBar", "id", "knownBrowsers", "linkBehavior", "palette",
             "primaryBrowser", "primaryBrowserName", "searchEngine", "sleep", "type",
         ])
@@ -108,7 +130,6 @@ struct MessageTests {
         // Routing targets come from the config.
         #expect(ctx.primaryBrowser == "helium")
         #expect(ctx.primaryBrowserName == "Helium")
-        #expect(ctx.fallbackBrowser == "chrome")
         #expect(ctx.linkBehavior == "new-lil")
         // Config sections arrive whole.
         #expect(ctx.ephemeralDefault == "6h")
@@ -160,7 +181,6 @@ struct MessageTests {
         #expect(ctx.primaryBrowserName == "Helium")
         #expect(ctx.primaryBrowser == update.primaryBrowser)
         #expect(ctx.primaryBrowserName == update.primaryBrowserName)
-        #expect(ctx.fallbackBrowser == update.fallbackBrowser)
         #expect(ctx.linkBehavior == update.linkBehavior)
         #expect(ctx.ephemeralDefault == update.ephemeralDefault)
         #expect(ctx.sleep.whitelist == update.sleep.whitelist)
@@ -195,14 +215,13 @@ struct MessageTests {
         let msg = try Fixture.decode(ConfigUpdateMessage.self, from: "message-config-update")
 
         #expect(wire.keys.sorted() == [
-            "ephemeralDefault", "fallbackBrowser", "history", "hoverBar", "knownBrowsers",
+            "ephemeralDefault", "history", "hoverBar", "knownBrowsers",
             "linkBehavior", "palette", "primaryBrowser", "primaryBrowserName", "searchEngine",
             "sleep", "type",
         ])
         #expect(msg.type == "config-update")
         #expect(msg.primaryBrowser == "vivaldi")
         #expect(msg.primaryBrowserName == "Vivaldi")
-        #expect(msg.fallbackBrowser == "chrome")
         #expect(msg.linkBehavior == "same-lil")
         #expect(msg.ephemeralDefault == "12h")
         #expect(msg.sleep.afterMinutes == 60)
@@ -234,7 +253,6 @@ struct MessageTests {
         #expect(msg.type == "config-update")
         #expect(msg.primaryBrowser == "helium")
         #expect(msg.primaryBrowserName == "Helium")
-        #expect(msg.fallbackBrowser == "chrome")
         #expect(msg.linkBehavior == "new-lil")
         #expect(msg.ephemeralDefault == "6h")
         #expect(msg.sleep.afterMinutes == 45)
@@ -299,6 +317,17 @@ struct MessageTests {
 
     /// The host validates rather than trusts: a malformed edit degrades to empty
     /// fields, which its handler drops.
+    /// Both sides of Remove from History match the shared fixtures (issue #57).
+    @Test(.bug(id: 57)) func historyDeleteMatchesTheSharedFixtures() throws {
+        func matches(_ message: some Encodable, _ fixture: String) throws -> Bool {
+            try jsonObject(LilCodec.encode(message)) as NSDictionary == jsonObject(Fixture.data(fixture)) as NSDictionary
+        }
+        let urls = ["http://example.com/pricing", "https://www.example.com/pricing"]
+        #expect(try matches(HistoryDeleteMessage(id: "d-1", urls: urls), "message-history-delete"))
+        #expect(try matches(HistoryDeletedMessage(id: "d-1"), "message-history-deleted"))
+        #expect(try matches(HistoryDeletedMessage(id: "d-1", error: .historyDeleteFailed), "message-history-deleted-failed"))
+    }
+
     @Test func whitelistOpDecodesDefensively() throws {
         let msg = try LilCodec.decode(WhitelistOpMessage.self, from: Data(#"{"type":"whitelist-op"}"#.utf8))
 
@@ -318,7 +347,7 @@ struct MessageTests {
     @Test(arguments: [
         ("https://example.com/docs", true),
         ("HTTP://localhost:5173/", true),
-        ("file:///Users/luke/index.html", true),
+        ("file:///Users/me/index.html", true),
         ("chrome://settings/", false),
         ("javascript:alert(1)", false),
         ("", false),
