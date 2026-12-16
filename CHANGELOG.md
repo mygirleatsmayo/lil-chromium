@@ -27,9 +27,10 @@
 
 ### App
 - **New icons** for the app, the extension, and the menu bar, drawn from the napping lil.
-- **Welcome window** on first run walks through each setup step and shows its live status.
-- **Five Settings panes** (General, Palette, Lils, Lil Nap, and About). The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
-- **The Fallback browser setting is gone.** When no browser relay is available, links open as normal tabs in your primary browser.
+- A **Welcome** window opens on first run and shows each setup step with its live status.
+- **Five Settings panes**: General, Palette, Lils, Lil Nap, and About.
+- The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
+- **The Fallback browser setting is gone.** If no browser relay is up, links open as normal tabs in your primary browser.
 - Local files blocked by the browser's extension settings now open a page with an **Allow Access** button.
 
 ### Extension permissions
@@ -37,7 +38,7 @@
 
 ### Known limits
 - **Full screen**: open a lil from a full-screen window of an app that also has a desktop window, and closing the lil drops you on the desktop. While your browser's front window is full screen, Chromium opens new lils in full screen too.
-- **Two displays, keyboard only**: open lils back-to-back on a display other than your browser's without clicking, and the new lil flashes on the browser's display before landing in place.
+- **Two displays, keyboard only**: if you open lils back-to-back on a display other than your browser's without clicking, the new lil flashes on the browser's display before moving into place.
 
 ---
 

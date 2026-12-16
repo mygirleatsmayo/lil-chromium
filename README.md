@@ -54,7 +54,7 @@ make install        # builds the app, installs to /Applications, and writes nati
 2. ID must read `oofeehjoocddelicpmnpbafmbalaakge`.
 
 **Activate:**
-1. Launch `/Applications/LilChromium.app` → the **Welcome** window opens on first run: pick your **primary browser**, verify the extension is connected, and open a test lil.
+1. Launch `/Applications/LilChromium.app` → the **Welcome** window opens on first run: pick your **primary browser**, check that the extension connects, and open a test lil.
 2. Click **Set as Default…** in Welcome (or menu bar icon → **Set as Default Browser…**) → confirm.
 
 ## Use
@@ -62,7 +62,7 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Action | How |
 |---|---|
 | Open link from any app | Click it; a lil opens at your cursor |
-| Summon palette | **⌘⌥N** (configurable) to search history ranked by how often and how recently you visit (type-ahead completes origins), open a URL, or search with your chosen engine; ↵ opens a lil, **⌘K** lists row actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove from history) |
+| Summon palette | **⌘⌥N** for history ranked by how often and how recently you visit (type-ahead completes origins), a URL, or a search with your chosen engine; ↵ opens a lil, **⌘K** lists actions (**⌘O** primary browser, **⌘C** copy URL, **⌃X** remove) |
 | Hoverbar in a lil | Move the cursor to the top edge and the bar unfolds; **⌘L** focuses the address field. Edit the URL, ↵ navigates. Typing offers history suggestions |
 | Promote to your browser | **Open in {Browser}** button or **⌘O**; moves the live tab, no reload |
 | Promote into a tab group / other browser | **▾** caret next to the button |
@@ -91,7 +91,7 @@ Stored at `~/.lilchromium/config.json`.
 
 ## Troubleshooting
 
-- **Links open as normal tabs instead of lils** → the relay is down. Check the connection status in the menu bar icon (it offers a one-click fix), confirm the extension is loaded in your primary browser, or check `~/.lilchromium/host-<browser>.log`. Reloading the extension relaunches the host.
+- **Links open as normal tabs instead of lils** → the relay is down. Check the connection status in the menu bar (it offers a one-click fix), confirm the extension is loaded in your primary browser, or look at `~/.lilchromium/host-<browser>.log`. Reloading the extension relaunches the host.
 - **Palette has no history** → same relay check; palette still handles URLs + search.
 - **⌘⌥N does nothing** → another app owns the hotkey (Arc uses the same one). Record a different shortcut in Settings → **Palette**.
 - **No hoverbar on a page** → error pages/PDFs block content scripts; use **⌘⇧O** to promote. Local files need the extension's "Allow access to file URLs" toggle (opening one while it's off shows an **Allow Access** button).
