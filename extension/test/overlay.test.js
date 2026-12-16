@@ -333,7 +333,7 @@ test("a lil on a local dev server gets the hoverbar", async () => {
 });
 
 test("a lil showing a local file gets the hoverbar and reports activity", async () => {
-  const page = await mountOverlay({ url: "file:///Users/luke/Notes/index.html", clock: true });
+  const page = await mountOverlay({ url: "file:///Users/me/Notes/index.html", clock: true });
   assert.ok(page.bar, "file pages carry the hoverbar");
   assert.ok(page.chrome.messages.some((m) => m.action === "interaction"));
 
@@ -346,9 +346,9 @@ test("a lil showing a local file gets the hoverbar and reports activity", async 
 });
 
 test("a local file shows its decoded path, and the full URL when focused", async () => {
-  const href = "file:///Users/luke/My%20Notes/index.html";
+  const href = "file:///Users/me/My%20Notes/index.html";
   const page = await mountOverlay({ url: href });
-  assert.equal(page.urlDisplay.textContent, "/Users/luke/My Notes/index.html");
+  assert.equal(page.urlDisplay.textContent, "/Users/me/My Notes/index.html");
   assert.equal(page.urlDisplay.querySelector(".strong").textContent, "index.html");
 
   page.key(page.window, "l", { metaKey: true });
@@ -356,7 +356,7 @@ test("a local file shows its decoded path, and the full URL when focused", async
 });
 
 test("a local file lil gets no hoverbar when the browser denies file access", async () => {
-  const page = await mountOverlay({ url: "file:///Users/luke/index.html", fileAccess: false });
+  const page = await mountOverlay({ url: "file:///Users/me/index.html", fileAccess: false });
   assert.equal(page.host, null);
   assert.deepEqual(page.chrome.messages, []);
 });

@@ -694,7 +694,7 @@ test("a page that loads before its lil is registered still learns it is a lil", 
     assert.equal(env.registry()[tab.windowId], undefined, "asked before registration");
     asked = env.messageLater({ action: "isEphemeral" }, { tab });
   });
-  await env.deliver({ type: "open", url: "file:///Users/luke/index.html", left: 10, top: 10 });
+  await env.deliver({ type: "open", url: "file:///Users/me/index.html", left: 10, top: 10 });
   assert.equal((await asked).ephemeral, true);
 });
 
@@ -773,7 +773,7 @@ test("a normal window stops waiting once a pending creation turns out to be anot
 test("an early page stops waiting once its own lil registers", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
-  const FILE = "file:///Users/luke/index.html";
+  const FILE = "file:///Users/me/index.html";
   // Another lil stays held before its window id is known throughout.
   let releaseOther;
   const other = new Promise((r) => (releaseOther = r));
@@ -815,16 +815,16 @@ test("an early page stops waiting once its own lil registers", async () => {
 
 test("promoting a file lil to another browser carries the file URL", async () => {
   const env = await boot();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.message({ action: "promote" }, sender(lil));
   const ext = env.outgoing().find((m) => m.type === "open-external");
-  assert.equal(ext.url, "file:///Users/luke/index.html");
+  assert.equal(ext.url, "file:///Users/me/index.html");
   assert.equal(env.windows().length, 0);
 });
 
 test("promote keeps the lil open when the handoff cannot reach the host", async () => {
   const env = await boot();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.disconnect();
   await env.message({ action: "promote" }, sender(lil));
   assert.equal(env.outgoing().some((m) => m.type === "open-external"), false);
@@ -4015,7 +4015,7 @@ test("suite runs without a live profile or the repo as cwd", async () => {
 test("a lil on a page with no host offers no per-site nap item", async () => {
   const env = await boot();
   await env.installed();
-  const lil = await openTitledLil(env, { url: "file:///Users/luke/index.html" });
+  const lil = await openTitledLil(env, { url: "file:///Users/me/index.html" });
   await env.chrome.windows.update(lil.id, { focused: true });
   await env.flush();
   const item = env.menus().find((m) => m.id === "toggle-whitelist");

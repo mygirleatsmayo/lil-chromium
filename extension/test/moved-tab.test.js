@@ -57,7 +57,7 @@ const formReports = (page) => page.chrome.messages.filter((m) => m.action === "f
 for (const [url, menuItem] of [
   ["https://move.example/", "send-to-lil"],
   ["http://localhost:5173/", "send-tab-to-lil"],
-  ["file:///Users/luke/index.html", "send-to-lil"],
+  ["file:///Users/me/index.html", "send-to-lil"],
 ]) {
   test(`${url} gets the hoverbar and its reports when ${menuItem} moves it`, async () => {
     const t = await pageInNormalWindow({ url });
