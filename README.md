@@ -71,7 +71,7 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Incognito lil | **⌘-Enter** in the palette, or right-click a link → **Open in incognito lil**; needs the extension's "Allow in Incognito" toggle |
 | Let a lil nap to free its memory | ▾ menu or right-click → **Let This Lil Nap**; you get a screenshot and the napping mascot, and a click wakes it. Auto-nap is configurable in Settings → **Lil Nap** |
 | Keep or expire a lil | ▾ menu → **Keep**: forever, 6h, 12h, 24h, or until quit (default in Settings) |
-| Bookmark, reload, or copy the URL | Buttons in the hoverbar |
+| Bookmark, reload, or copy the URL | Buttons in the hoverbar (or **⌘D** to bookmark) |
 | Close a lil | **⌘W**; gone, no trace, and you're back where you came from |
 | Go back | Two-finger swipe, **⌘[**, or **←** in the hoverbar (hold or right-click **←** for back history) |
 
