@@ -207,17 +207,28 @@ public struct FrontLilMessage: Codable, Sendable {
     }
 }
 
-/// host -> extension: focus the lil now. `again` asks for the same `front-lil`
-/// once more after that focus.
+/// host -> extension: focus the lil now. With `via`, move it there first and
+/// back once it has focus.
 public struct FocusLilMessage: Codable, Equatable, Sendable {
+    /// A window's top left corner, in Chrome screen coordinates.
+    public struct Origin: Codable, Equatable, Sendable {
+        public let left: Int
+        public let top: Int
+
+        public init(left: Int, top: Int) {
+            self.left = left
+            self.top = top
+        }
+    }
+
     public let type: String
     public let id: String
-    public let again: Bool
+    public let via: Origin?
 
-    public init(id: String, again: Bool) {
+    public init(id: String, via: Origin? = nil) {
         self.type = MessageType.focusLil.rawValue
         self.id = id
-        self.again = again
+        self.via = via
     }
 }
 

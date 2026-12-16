@@ -16,12 +16,12 @@ import Foundation
 // a faceless process. The lil got key and no other window moved in 38/38 opens
 // with a click since the last call; in 0/7 without one.
 @MainActor
-enum WindowFocus {
+struct WindowFocus {
     /// False when the window is out of reach. True is no promise: check that
     /// its app came forward.
-    static func give(to window: CGWindowID) -> Bool {
-        guard let mainConnection, let cycleWindows, canReachNewWindows,
-              let step = step(to: window, in: onScreenWindows())
+    mutating func give(to window: CGWindowID) -> Bool {
+        guard let mainConnection = Self.mainConnection, let cycleWindows = Self.cycleWindows, canReachNewWindows,
+              let step = Self.step(to: window, in: Self.onScreenWindows())
         else { return false }
         lastUse = ProcessInfo.processInfo.systemUptime
         return cycleWindows(mainConnection(), step.from, step.forward ? 1 : 0) == .success
@@ -40,11 +40,11 @@ enum WindowFocus {
 
     // MARK: - WindowServer's list
 
-    /// System uptime at the last call.
-    private static var lastUse: TimeInterval?
+    /// System uptime at the last call. The list outlives the process that had it
+    /// made, so a host that has made no call counts from its own start.
+    private var lastUse = ProcessInfo.processInfo.systemUptime
 
-    private static var canReachNewWindows: Bool {
-        guard let lastUse else { return true }
+    private var canReachNewWindows: Bool {
         let buttons: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
         let sinceClick = buttons.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
         return sinceClick < ProcessInfo.processInfo.systemUptime - lastUse

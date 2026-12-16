@@ -1,5 +1,8 @@
 {
   "type": "focus-lil",
   "id": "lil-1",
-  "again": true
+  "via": {
+    "left": -1220,
+    "top": 330
+  }
 }

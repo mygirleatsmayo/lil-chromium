@@ -1,4 +1,5 @@
 import CoreGraphics
+import LilShared
 import Testing
 @testable import lilchromium_host
 
@@ -21,12 +22,12 @@ struct LilFronterTests {
         ]) == .sameDisplay)
     }
 
-    @Test func topWindowOnAnotherDisplayNamesTheLilToRaise() {
+    @Test func topWindowOnAnotherDisplayNamesTheLilAndThatDisplay() {
         #expect(placement([
             .init(id: 11, bounds: CGRect(x: -1800, y: 100, width: 900, height: 700)),
             .init(id: 10, bounds: CGRect(x: 100, y: 100, width: 900, height: 700)),
             .init(id: 12, bounds: lil),
-        ]) == .anotherDisplay(lil: 12))
+        ]) == .anotherDisplay(lil: 12, topDisplay: left))
     }
 
     @Test func aWindowBelongsToTheDisplayThatShowsMostOfIt() {
@@ -37,14 +38,14 @@ struct LilFronterTests {
         #expect(placement([
             .init(id: 10, bounds: CGRect(x: -600, y: 100, width: 900, height: 700)),
             .init(id: 12, bounds: lil),
-        ]) == .anotherDisplay(lil: 12))
+        ]) == .anotherDisplay(lil: 12, topDisplay: left))
     }
 
     @Test func theNewestOfTwoWindowsWithOneFrameIsTheLil() {
         let browser = CGRect(x: -1800, y: 100, width: 900, height: 700)
         #expect(placement([
             .init(id: 10, bounds: browser), .init(id: 12, bounds: lil), .init(id: 15, bounds: lil),
-        ]) == .anotherDisplay(lil: 15))
+        ]) == .anotherDisplay(lil: 15, topDisplay: left))
     }
 
     @Test func theOnlyBrowserWindowNeedsOneFocus() {
@@ -58,5 +59,11 @@ struct LilFronterTests {
     /// Links opened one after the other get the same frame.
     @Test func aLilNotYetOnScreenIsNotTakenForTheOneAlreadyThere() {
         #expect(placement([.init(id: 12, bounds: lil), .init(id: 10, bounds: main)], offScreen: [.init(id: 15, bounds: lil)]) == .missing)
+    }
+
+    /// Chromium refuses a move that leaves less than half of a window visible.
+    @Test func aLilGoesToTheMiddleOfTheOtherDisplay() {
+        let bounds = WindowBounds(left: 700, top: 400, width: 520, height: 420)
+        #expect(LilFronter.origin(centering: bounds, on: left) == .init(left: -1220, top: 330))
     }
 }

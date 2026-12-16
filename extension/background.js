@@ -476,9 +476,9 @@ function focusReported(isReached, ms) {
 }
 
 // Bring a new lil forward when the browser is in the background. Focusing it
-// from here alone would also raise the browser window the user last used, if
-// that is on another display; the host knows which case this is and prepares
-// macOS for each focus (ADR-0006). Without an answer the lil is still focused.
+// where it is would raise the browser window the user last used instead, if the
+// browser's top window is on another display. The host knows which case this is
+// (ADR-0006); without an answer the lil is still focused.
 const FRONT_REPLY_MS = 400;
 const frontReplies = new Map(); // front-lil id -> resolve
 let lilsComingForward = 0; // focus changes during one are not the user's
@@ -498,16 +498,30 @@ function askToFront(win, extra) {
 async function bringLilForward(win) {
   lilsComingForward += 1;
   try {
-    const first = await askToFront(win);
-    await focusWindow(win.id);
-    if (first?.again) {
-      await askToFront(win);
-      await focusWindow(win.id);
-    }
+    const reply = await askToFront(win);
+    if (reply?.via && win.state === "normal") await focusByWayOf(reply.via, win);
+    else await focusWindow(win.id);
   } finally {
     lilsComingForward -= 1;
   }
   setTimeout(confirmKey, KEY_CHECK_MS, win.id);
+}
+
+// Focus a lil on the display of the browser's top window, where macOS gives it
+// key, and put it back. It keeps key across the move, but only once its window
+// is active: Chromium reports the focus change before macOS has acted on it.
+// verified: Chrome 159 on macOS 27, 2026-12-16 — the report came 13 ms before
+// the browser was in front, and the window was active 45 ms after that.
+const VIA_ACTIVE_MS = 300;
+async function focusByWayOf({ left, top }, win) {
+  const home = { left: win.left, top: win.top, width: win.width, height: win.height };
+  await safe(chrome.windows.update(win.id, { left, top }), "windows.update via");
+  await focusWindow(win.id);
+  const deadline = Date.now() + VIA_ACTIVE_MS;
+  while (Date.now() < deadline && !(await safe(chrome.windows.get(win.id), "windows.get via"))?.focused) {
+    await new Promise((resolve) => setTimeout(resolve, 4));
+  }
+  await safe(chrome.windows.update(win.id, home), "windows.update home");
 }
 
 // Chromium can report a lil focused, and nothing since, while its window is not

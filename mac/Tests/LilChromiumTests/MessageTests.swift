@@ -76,7 +76,7 @@ struct MessageTests {
     }
 
     @Test func focusLilMatchesTheSharedFixture() throws {
-        let out = try jsonObject(LilCodec.encode(FocusLilMessage(id: "lil-1", again: true)))
+        let out = try jsonObject(LilCodec.encode(FocusLilMessage(id: "lil-1", via: .init(left: -1220, top: 330))))
         let wire = try jsonObject(Fixture.data("message-focus-lil"))
 
         #expect(out as NSDictionary == wire as NSDictionary)

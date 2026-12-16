@@ -49,15 +49,55 @@ test("a lil opened from another app stays unfocused until the host has prepared 
   assert.equal(lil.focused, true);
 });
 
-test("a lil on another display than the browser's top window is focused twice and keeps its prior context", async () => {
-  const env = await bootInBackground({ lilOnAnotherDisplay: true });
+test("a lil on another display than the browser's top window takes focus there and comes back", async () => {
+  const { via } = fixture("message-focus-lil");
+  const env = await bootInBackground({ via });
   await env.deliver(fixture("message-open-prior-context"));
 
   const lil = lilAt(env, "https://example.com/from-mail");
-  assert.equal(requests(env, "front-lil").length, 2);
-  assert.equal(focusCalls(env, lil.id), 2);
+  const home = fixture("message-front-lil").bounds;
+  const updates = env.journal().filter((e) => e.op === "windows.update" && e.windowId === lil.id);
+  assert.deepEqual(updates.map((e) => e.update), [via, { focused: true }, home]);
   assert.equal(lil.focused, true);
+  assert.deepEqual(env.registry()[String(lil.id)].bounds, home);
   assert.deepEqual(priorContext(env, lil), fixture("message-open-prior-context").priorContext);
+});
+
+test("a lil stays on the other display until its window is active, not just reported focused", async () => {
+  const { via } = fixture("message-focus-lil");
+  const env = await bootInBackground({ via, clock: true });
+  let active = false;
+  const { get } = env.chrome.windows;
+  env.chrome.windows.get = async (id) => ({ ...(await get(id)), focused: active });
+  const at = () => {
+    const { left, top } = lilAt(env, "https://example.com/from-mail");
+    return { left, top };
+  };
+
+  const opening = env.deliver(fixture("message-open-prior-context"));
+  await env.flush();
+  await env.clock.advance(40);
+  assert.deepEqual(at(), via);
+
+  active = true;
+  await env.clock.advance(4);
+  await opening;
+  const { left, top } = fixture("message-front-lil").bounds;
+  assert.deepEqual(at(), { left, top });
+});
+
+test("a lil that never becomes active on the other display still comes back", async () => {
+  const env = await bootInBackground({ via: fixture("message-focus-lil").via, clock: true });
+  const { get } = env.chrome.windows;
+  env.chrome.windows.get = async (id) => ({ ...(await get(id)), focused: false });
+  const opening = env.deliver(fixture("message-open-prior-context"));
+  await env.flush();
+  for (let waited = 0; waited <= 300; waited += 4) await env.clock.advance(4);
+  await opening;
+
+  const lil = lilAt(env, "https://example.com/from-mail");
+  const { left, top } = fixture("message-front-lil").bounds;
+  assert.deepEqual({ left: lil.left, top: lil.top }, { left, top });
 });
 
 test("a host that never answers delays the lil's focus, never drops it", async () => {
