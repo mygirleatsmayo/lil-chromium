@@ -1,0 +1,48 @@
+{
+  "label": "jobs123",
+  "historyCount": 40000,
+  "reps": 5,
+  "loadHoverbarBeforeReveal": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "hoverRevealMs": {
+    "n": 5,
+    "median": 98.4638671875,
+    "mean": 98.559912109375,
+    "min": 93.2568359375,
+    "max": 103.825927734375,
+    "p90": 102.157958984375,
+    "iqr": 2.05908203125
+  },
+  "cmdLRevealMs": {
+    "n": 5,
+    "median": 16.3349609375,
+    "mean": 16.719140625,
+    "min": 13.93310546875,
+    "max": 19.681884765625,
+    "p90": 18.813134765625,
+    "iqr": 1.374267578125
+  },
+  "firstSuggestionAfter200msPauseMs": {
+    "n": 5,
+    "median": 662,
+    "mean": 666.8,
+    "min": 595,
+    "max": 796,
+    "p90": 744,
+    "iqr": 51
+  },
+  "subsequentKeySuggestionMs": {
+    "n": 5,
+    "median": 16,
+    "mean": 17.6,
+    "min": 14,
+    "max": 26,
+    "p90": 22,
+    "iqr": 0
+  }
+}

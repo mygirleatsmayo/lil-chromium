@@ -1,0 +1,11 @@
+[jobs123] Seeding throwaway Chrome profile with 40000 synthetic history items...
+[jobs123] Seeded 40000 URLs into throwaway History DB.
+[jobs123] LilChromiumApp fresh launch: phys=20.0MB peak=20.0MB
+[jobs123] lilchromium-host fresh: phys=3.91MB peak=3.91MB
+[jobs123] palette#0 (cold) vis=96.2ms search=350.6ms count=40000 bytes=7084366 delta=false app=84.0MB(pk 84.0) host=3.95MB(pk 11.00)
+[jobs123] palette#1 (warm) vis=70.7ms search=359.7ms count=40000 bytes=7084366 delta=false app=104.0MB(pk 104.0) host=3.97MB(pk 11.00)
+[jobs123] palette#2 (warm) vis=39.9ms search=365.4ms count=40000 bytes=7084366 delta=false app=111.0MB(pk 111.0) host=3.97MB(pk 11.00)
+[jobs123] palette#3 (warm) vis=48.9ms search=368.5ms count=40000 bytes=7084366 delta=false app=118.0MB(pk 118.0) host=3.97MB(pk 11.00)
+[jobs123] palette#4 (warm) vis=45.9ms search=391.0ms count=40000 bytes=7084366 delta=false app=128.0MB(pk 128.0) host=3.97MB(pk 11.00)
+[jobs123] palette#5 (warm) vis=42.0ms search=386.4ms count=40000 bytes=7084366 delta=false app=132.0MB(pk 132.0) host=3.99MB(pk 11.00)
+[jobs123] Settings: open1=235.8ms reopen=97.5ms | before=132.0MB open=280.0MB closed1=169.0MB closed2=169.0MB

@@ -1,0 +1,129 @@
+{
+  "summary": {
+    "label": "set-test-lighter-combined-2",
+    "historyCount": 2000,
+    "reps": 2,
+    "shortcutToVisibleMs": {
+      "n": 2,
+      "median": 74.58872890472412,
+      "mean": 74.58872890472412,
+      "min": 43.692708015441895,
+      "max": 105.48474979400635,
+      "p90": 99.30554561614991,
+      "iqr": 30.896020889282227
+    },
+    "keystrokeToFieldMs": {
+      "n": 2,
+      "median": 48.99704158306122,
+      "mean": 48.99704158306122,
+      "min": 47.71691608428955,
+      "max": 50.277167081832886,
+      "p90": 50.021141982078554,
+      "iqr": 1.2801254987716675
+    },
+    "keystrokeToRowsLiveMs": {
+      "n": 2,
+      "median": 48.99704158306122,
+      "mean": 48.99704158306122,
+      "min": 47.71691608428955,
+      "max": 50.277167081832886,
+      "p90": 50.021141982078554,
+      "iqr": 1.2801254987716675
+    },
+    "coldRefresh": {
+      "openIdx": 0,
+      "kind": "cold",
+      "visibleMs": 105.48474979400635,
+      "histSearchMs": 22.5,
+      "histSerMs": 0.40000009536743164,
+      "histCount": 2000,
+      "histBytes": 350464,
+      "delta": false,
+      "rowsSettledMs": 220.093017578125,
+      "appPhysMB": 35,
+      "appPeakMB": 35,
+      "hostPhysMB": 3.91,
+      "hostPeakMB": 4.28
+    },
+    "warmRefresh": {
+      "searchMs": {
+        "n": 1,
+        "median": 25.799999952316284,
+        "mean": 25.799999952316284,
+        "min": 25.799999952316284,
+        "max": 25.799999952316284,
+        "p90": 25.799999952316284,
+        "iqr": 0
+      },
+      "replyBytes": {
+        "n": 1,
+        "median": 350464,
+        "mean": 350464,
+        "min": 350464,
+        "max": 350464,
+        "p90": 350464,
+        "iqr": 0
+      },
+      "rowsSettledMs": {
+        "n": 1,
+        "median": 54.80615234375,
+        "mean": 54.80615234375,
+        "min": 54.80615234375,
+        "max": 54.80615234375,
+        "p90": 54.80615234375,
+        "iqr": 0
+      },
+      "deltaCount": 0
+    },
+    "memory": {
+      "appFreshMB": 19,
+      "appAfterColdMB": 35,
+      "appAfterWarmMB": 38,
+      "appPeakMB": 254,
+      "appBeforeSettingsMB": 37,
+      "appSettingsOpenMB": 254,
+      "appSettingsClosed1MB": 75,
+      "appSettingsClosed2MB": 75,
+      "hostFreshMB": 3.88,
+      "hostAfterColdMB": 3.91,
+      "hostAfterWarmMB": 3.92,
+      "hostPeakMB": 4.28
+    },
+    "settingsLatency": {
+      "firstOpenMs": 181,
+      "reopenMs": 89.7
+    }
+  },
+  "refreshLogs": [
+    {
+      "openIdx": 0,
+      "kind": "cold",
+      "visibleMs": 105.48474979400635,
+      "histSearchMs": 22.5,
+      "histSerMs": 0.40000009536743164,
+      "histCount": 2000,
+      "histBytes": 350464,
+      "delta": false,
+      "rowsSettledMs": 220.093017578125,
+      "appPhysMB": 35,
+      "appPeakMB": 35,
+      "hostPhysMB": 3.91,
+      "hostPeakMB": 4.28
+    },
+    {
+      "openIdx": 1,
+      "kind": "warm",
+      "visibleMs": 43.692708015441895,
+      "histSearchMs": 25.799999952316284,
+      "histSerMs": 0.5,
+      "histCount": 2000,
+      "histBytes": 350464,
+      "delta": false,
+      "rowsSettledMs": 54.80615234375,
+      "appPhysMB": 38,
+      "appPeakMB": 38,
+      "hostPhysMB": 3.92,
+      "hostPeakMB": 4.28
+    }
+  ]
+}
