@@ -36,7 +36,7 @@ struct PrimaryBrowserPicker<Label: View>: View {
         } label: {
             label
         }
-        .onChange(of: store.config.primaryBrowser) { _ in ConnectionMonitor.shared.refresh() }
+        .onChange(of: store.config.primaryBrowser) { ConnectionMonitor.shared.refresh() }
     }
 }
 

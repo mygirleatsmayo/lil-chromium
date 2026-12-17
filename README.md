@@ -41,7 +41,7 @@ Lil Chromium catches links other apps send to the system default browser and ope
 
 ## Install (~3 minutes)
 
-Requires: macOS 13+ (Liquid Glass UI on macOS 26+), Xcode Command Line Tools, and at least one Chromium-family browser.
+Requires: macOS 26+, Xcode Command Line Tools, and at least one Chromium-family browser.
 
 ```bash
 git clone https://github.com/mygirleatsmayo/lil-chromium && cd lil-chromium
