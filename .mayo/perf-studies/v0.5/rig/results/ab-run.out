@@ -1,0 +1,517 @@
+{
+  "roundsRequested": 4,
+  "repsPerRound": 3,
+  "aborted": null,
+  "base": {
+    "blocksCompleted": 4,
+    "totalTrials": 0,
+    "openPassTotal": 0,
+    "closePassTotal": 0,
+    "byLayout": {
+      "near": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "far-click": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "far-kbd": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    },
+    "byClose": {
+      "cmdw": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "red": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "hover": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    }
+  },
+  "combined": {
+    "blocksCompleted": 4,
+    "totalTrials": 0,
+    "openPassTotal": 0,
+    "closePassTotal": 0,
+    "byLayout": {
+      "near": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "far-click": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "far-kbd": {
+        "n": 0,
+        "openPass": 0,
+        "closePass": 0,
+        "viaUsed": 0,
+        "visAndTypeableMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "pageKeydownMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "wsVisibleMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "toSWMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "swPreCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "winCreateMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "frontRoundTripMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    },
+    "byClose": {
+      "cmdw": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "red": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      },
+      "hover": {
+        "n": 0,
+        "pass": 0,
+        "closeToKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    }
+  }
+}

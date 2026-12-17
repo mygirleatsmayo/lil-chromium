@@ -1,0 +1,48 @@
+{
+  "label": "baseline-v2",
+  "historyCount": 40000,
+  "reps": 5,
+  "loadHoverbarBeforeReveal": [
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "hoverRevealMs": {
+    "n": 5,
+    "median": 96.06689453125,
+    "mean": 96.725048828125,
+    "min": 89.30078125,
+    "max": 103.725830078125,
+    "p90": 102.879052734375,
+    "iqr": 8.68603515625
+  },
+  "cmdLRevealMs": {
+    "n": 5,
+    "median": 0.296142578125,
+    "mean": 0.6263671875,
+    "min": 0.06982421875,
+    "max": 1.988037109375,
+    "p90": 1.3955566406250002,
+    "iqr": 0.23583984375
+  },
+  "firstSuggestionAfter200msPauseMs": {
+    "n": 5,
+    "median": 1109,
+    "mean": 1105.6,
+    "min": 980,
+    "max": 1212,
+    "p90": 1180.8,
+    "iqr": 41
+  },
+  "subsequentKeySuggestionMs": {
+    "n": 5,
+    "median": 142,
+    "mean": 140.2,
+    "min": 135,
+    "max": 144,
+    "p90": 143.6,
+    "iqr": 6
+  }
+}

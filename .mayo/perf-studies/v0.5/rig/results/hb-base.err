@@ -1,0 +1,7 @@
+[ab-base] Seeded 40000 URLs for hoverbar test.
+[ab-base] hb#0 preLoadHB=1 hoverReveal=96.311279296875ms cmdL=16.126953125ms firstSug(+200ms human)=1147ms nextKeySug=144ms
+[ab-base] hb#1 preLoadHB=1 hoverReveal=104.84619140625ms cmdL=15.72119140625ms firstSug(+200ms human)=1187ms nextKeySug=138ms
+[ab-base] hb#2 preLoadHB=1 hoverReveal=102.219970703125ms cmdL=16.406005859375ms firstSug(+200ms human)=1123ms nextKeySug=140ms
+[ab-base] hb#3 preLoadHB=1 hoverReveal=98.06201171875ms cmdL=14.799072265625ms firstSug(+200ms human)=1042ms nextKeySug=136ms
+[ab-base] hb#4 preLoadHB=1 hoverReveal=98.8857421875ms cmdL=12.823974609375ms firstSug(+200ms human)=1275ms nextKeySug=136ms
+[ab-base] hb#5 preLoadHB=1 hoverReveal=95.26513671875ms cmdL=17.029052734375ms firstSug(+200ms human)=1262ms nextKeySug=132ms

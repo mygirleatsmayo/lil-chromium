@@ -1,0 +1,8 @@
+[all-jsondecoder] Built headless-driver in 19804ms; 40000 items (~6.76 MB JSON)
+[all-jsondecoder] Fresh: driver=8.3916015625MB (heap 2.08MB) host=3.9384765625MB (heap 0.39MB)
+[all-jsondecoder] open#0 (cold) ms=203.7 wire=7084408B(40000 items, delta=false) driver=75.0MB(pk 75.0) host=3.95MB(pk 11.00)
+[all-jsondecoder] open#1 (warm) ms=1.9 wire=288B(1 items, delta=true) driver=75.0MB(pk 75.0) host=3.95MB(pk 11.00)
+[all-jsondecoder] open#2 (warm) ms=0.6 wire=288B(1 items, delta=true) driver=75.0MB(pk 75.0) host=3.95MB(pk 11.00)
+[all-jsondecoder] open#3 (warm+5new) ms=1.8 wire=1088B(6 items, delta=true) driver=75.0MB(pk 75.0) host=3.95MB(pk 11.00)
+[all-jsondecoder] open#4 (warm) ms=0.7 wire=920B(5 items, delta=true) driver=75.0MB(pk 75.0) host=3.99MB(pk 11.00)
+[all-jsondecoder] open#5 (warm) ms=0.5 wire=920B(5 items, delta=true) driver=75.0MB(pk 75.0) host=3.99MB(pk 11.00)

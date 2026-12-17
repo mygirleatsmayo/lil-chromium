@@ -1,0 +1,876 @@
+{
+  "summary": {
+    "label": "ab-r1-base",
+    "reps": 3,
+    "open": {
+      "near": {
+        "pass": "3/3",
+        "keyAccepted": "3/3",
+        "visibleAndTypeable": {
+          "n": 3,
+          "median": 108.17958283424377,
+          "mean": 120.90148591995239,
+          "min": 94.9195830821991,
+          "max": 159.6052918434143,
+          "p90": 149.3201500415802,
+          "iqr": 32.342854380607605
+        },
+        "visibleSettled": {
+          "n": 3,
+          "median": 108.17958283424377,
+          "mean": 120.90148591995239,
+          "min": 94.9195830821991,
+          "max": 159.6052918434143,
+          "p90": 149.3201500415802,
+          "iqr": 32.342854380607605
+        },
+        "domFocus": {
+          "n": 3,
+          "median": 99.823974609375,
+          "mean": 115.17635091145833,
+          "min": 91.47314453125,
+          "max": 154.23193359375,
+          "p90": 143.350341796875,
+          "iqr": 31.37939453125
+        },
+        "preCreate": {
+          "n": 3,
+          "median": 1,
+          "mean": 1.3333333333333333,
+          "min": 1,
+          "max": 2,
+          "p90": 1.8,
+          "iqr": 0.5
+        },
+        "winCreate": {
+          "n": 3,
+          "median": 22,
+          "mean": 23,
+          "min": 20,
+          "max": 27,
+          "p90": 26,
+          "iqr": 3.5
+        },
+        "frontRoundTrip": {
+          "n": 3,
+          "median": 38,
+          "mean": 35.666666666666664,
+          "min": 31,
+          "max": 38,
+          "p90": 38,
+          "iqr": 3.5
+        },
+        "viaCount": 0,
+        "raiseCount": 0
+      },
+      "far-click": {
+        "pass": "3/3",
+        "keyAccepted": "3/3",
+        "visibleAndTypeable": {
+          "n": 3,
+          "median": 124.781005859375,
+          "mean": 123.15182161331177,
+          "min": 119.06512498855591,
+          "max": 125.6093339920044,
+          "p90": 125.44366836547852,
+          "iqr": 3.272104501724243
+        },
+        "visibleSettled": {
+          "n": 3,
+          "median": 119.06512498855591,
+          "mean": 121.11651436487834,
+          "min": 118.6750841140747,
+          "max": 125.6093339920044,
+          "p90": 124.3004921913147,
+          "iqr": 3.4671249389648438
+        },
+        "domFocus": {
+          "n": 3,
+          "median": 119.680908203125,
+          "mean": 119.2822265625,
+          "min": 114.384765625,
+          "max": 123.781005859375,
+          "p90": 122.960986328125,
+          "iqr": 4.6981201171875
+        },
+        "preCreate": {
+          "n": 3,
+          "median": 2,
+          "mean": 2,
+          "min": 1,
+          "max": 3,
+          "p90": 2.8,
+          "iqr": 1
+        },
+        "winCreate": {
+          "n": 3,
+          "median": 29,
+          "mean": 28.666666666666668,
+          "min": 25,
+          "max": 32,
+          "p90": 31.4,
+          "iqr": 3.5
+        },
+        "frontRoundTrip": {
+          "n": 3,
+          "median": 63,
+          "mean": 65.66666666666667,
+          "min": 52,
+          "max": 82,
+          "p90": 78.2,
+          "iqr": 15
+        },
+        "viaCount": 0,
+        "raiseCount": 0
+      },
+      "far-kbd": {
+        "pass": "3/3",
+        "keyAccepted": "3/3",
+        "visibleAndTypeable": {
+          "n": 3,
+          "median": 128.6388750076294,
+          "mean": 137.76618067423502,
+          "min": 123.83700013160706,
+          "max": 160.82266688346863,
+          "p90": 154.3859085083008,
+          "iqr": 18.492833375930786
+        },
+        "visibleSettled": {
+          "n": 3,
+          "median": 128.6388750076294,
+          "mean": 137.76618067423502,
+          "min": 123.83700013160706,
+          "max": 160.82266688346863,
+          "p90": 154.3859085083008,
+          "iqr": 18.492833375930786
+        },
+        "domFocus": {
+          "n": 3,
+          "median": 123.16796875,
+          "mean": 132.265869140625,
+          "min": 115.118896484375,
+          "max": 158.5107421875,
+          "p90": 151.4421875,
+          "iqr": 21.6959228515625
+        },
+        "preCreate": {
+          "n": 3,
+          "median": 2,
+          "mean": 1.6666666666666667,
+          "min": 1,
+          "max": 2,
+          "p90": 2,
+          "iqr": 0.5
+        },
+        "winCreate": {
+          "n": 3,
+          "median": 24,
+          "mean": 22.333333333333332,
+          "min": 16,
+          "max": 27,
+          "p90": 26.4,
+          "iqr": 5.5
+        },
+        "frontRoundTrip": {
+          "n": 3,
+          "median": 40,
+          "mean": 40,
+          "min": 39,
+          "max": 41,
+          "p90": 40.8,
+          "iqr": 1
+        },
+        "viaCount": 3,
+        "raiseCount": 0
+      }
+    },
+    "close": {
+      "cmdw": {
+        "pass": "4/4",
+        "priorKeyAccepted": "4/4",
+        "priorKeyMs": {
+          "n": 4,
+          "median": 15.1629638671875,
+          "mean": 16.0103759765625,
+          "min": 13.74365234375,
+          "max": 19.971923828125,
+          "p90": 18.8505126953125,
+          "iqr": 3.1634521484375
+        },
+        "settledMs": {
+          "n": 4,
+          "median": 316.8275624513626,
+          "mean": 317.4218854904175,
+          "min": 306.52612495422363,
+          "max": 329.50629210472107,
+          "p90": 325.7622794389725,
+          "iqr": 6.043072938919067
+        }
+      },
+      "red": {
+        "pass": "2/2",
+        "priorKeyAccepted": "2/2",
+        "priorKeyMs": {
+          "n": 2,
+          "median": 23.5518798828125,
+          "mean": 23.5518798828125,
+          "min": 21.89501953125,
+          "max": 25.208740234375,
+          "p90": 24.8773681640625,
+          "iqr": 1.6568603515625
+        },
+        "settledMs": {
+          "n": 2,
+          "median": 390.9468539953232,
+          "mean": 390.9468539953232,
+          "min": 384.3552498817444,
+          "max": 397.538458108902,
+          "p90": 396.22013728618623,
+          "iqr": 6.591604113578796
+        }
+      },
+      "hover": {
+        "pass": "3/3",
+        "priorKeyAccepted": "3/3",
+        "priorKeyMs": {
+          "n": 3,
+          "median": 9.8310546875,
+          "mean": 10.0283203125,
+          "min": 9.7919921875,
+          "max": 10.4619140625,
+          "p90": 10.3357421875,
+          "iqr": 0.3349609375
+        },
+        "settledMs": {
+          "n": 3,
+          "median": 306.87145805358887,
+          "mean": 307.43791667620343,
+          "min": 297.9050838947296,
+          "max": 317.53720808029175,
+          "p90": 315.4040580749512,
+          "iqr": 9.816062092781067
+        }
+      }
+    }
+  },
+  "results": {
+    "label": "ab-r1-base",
+    "reps": 3,
+    "open": {
+      "near": [
+        {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 159.6052918434143,
+          "tVisibleSettledMs": 159.6052918434143,
+          "tRafMs": 122.23193359375,
+          "tDomFocusMs": 154.23193359375,
+          "tVisibleAndTypeableMs": 159.6052918434143,
+          "hops": {
+            "toSwOpenMs": 71.23193359375,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 38,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "near",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 94.9195830821991,
+          "tVisibleSettledMs": 94.9195830821991,
+          "tRafMs": 66.47314453125,
+          "tDomFocusMs": 91.47314453125,
+          "tVisibleAndTypeableMs": 94.9195830821991,
+          "hops": {
+            "toSwOpenMs": 24.47314453125,
+            "preCreateMs": 1,
+            "winCreateMs": 22,
+            "frontRoundTripMs": 31,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "near",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 108.17958283424377,
+          "tVisibleSettledMs": 108.17958283424377,
+          "tRafMs": 65.823974609375,
+          "tDomFocusMs": 99.823974609375,
+          "tVisibleAndTypeableMs": 108.17958283424377,
+          "hops": {
+            "toSwOpenMs": 24.823974609375,
+            "preCreateMs": 2,
+            "winCreateMs": 20,
+            "frontRoundTripMs": 38,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        }
+      ],
+      "far-click": [
+        {
+          "layout": "far-click",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 119.06512498855591,
+          "tVisibleSettledMs": 119.06512498855591,
+          "tRafMs": 78.384765625,
+          "tDomFocusMs": 114.384765625,
+          "tVisibleAndTypeableMs": 119.06512498855591,
+          "hops": {
+            "toSwOpenMs": 29.384765625,
+            "preCreateMs": 1,
+            "winCreateMs": 25,
+            "frontRoundTripMs": 82,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "far-click",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 125.6093339920044,
+          "tVisibleSettledMs": 125.6093339920044,
+          "tRafMs": 92.680908203125,
+          "tDomFocusMs": 119.680908203125,
+          "tVisibleAndTypeableMs": 125.6093339920044,
+          "hops": {
+            "toSwOpenMs": 30.680908203125,
+            "preCreateMs": 3,
+            "winCreateMs": 29,
+            "frontRoundTripMs": 63,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "far-click",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 118.6750841140747,
+          "tVisibleSettledMs": 118.6750841140747,
+          "tRafMs": 124.781005859375,
+          "tDomFocusMs": 123.781005859375,
+          "tVisibleAndTypeableMs": 124.781005859375,
+          "hops": {
+            "toSwOpenMs": 27.781005859375,
+            "preCreateMs": 2,
+            "winCreateMs": 32,
+            "frontRoundTripMs": 52,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        }
+      ],
+      "far-kbd": [
+        {
+          "layout": "far-kbd",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 160.82266688346863,
+          "tVisibleSettledMs": 160.82266688346863,
+          "tRafMs": 114.5107421875,
+          "tDomFocusMs": 158.5107421875,
+          "tVisibleAndTypeableMs": 160.82266688346863,
+          "hops": {
+            "toSwOpenMs": 81.5107421875,
+            "preCreateMs": 2,
+            "winCreateMs": 16,
+            "frontRoundTripMs": 39,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "far-kbd",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 123.83700013160706,
+          "tVisibleSettledMs": 123.83700013160706,
+          "tRafMs": 79.118896484375,
+          "tDomFocusMs": 115.118896484375,
+          "tVisibleAndTypeableMs": 123.83700013160706,
+          "hops": {
+            "toSwOpenMs": 29.118896484375,
+            "preCreateMs": 1,
+            "winCreateMs": 24,
+            "frontRoundTripMs": 41,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        },
+        {
+          "layout": "far-kbd",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 128.6388750076294,
+          "tVisibleSettledMs": 128.6388750076294,
+          "tRafMs": 82.16796875,
+          "tDomFocusMs": 123.16796875,
+          "tVisibleAndTypeableMs": 128.6388750076294,
+          "hops": {
+            "toSwOpenMs": 36.16796875,
+            "preCreateMs": 2,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 40,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        }
+      ]
+    },
+    "close": {
+      "cmdw": [
+        {
+          "layout": "near",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 19.971923828125,
+          "tPriorActiveMs": 20.738037109375,
+          "tSettledMs": 329.50629210472107
+        },
+        {
+          "layout": "far-click",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 13.74365234375,
+          "tPriorActiveMs": 15.598876953125,
+          "tSettledMs": 317.0262498855591
+        },
+        {
+          "layout": "far-kbd",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 16.23388671875,
+          "tPriorActiveMs": 16.803955078125,
+          "tSettledMs": 316.62887501716614
+        },
+        {
+          "layout": "far-kbd",
+          "closeMethod": "cmdw",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 14.092041015625,
+          "tPriorActiveMs": 15.191162109375,
+          "tSettledMs": 306.52612495422363
+        }
+      ],
+      "red": [
+        {
+          "layout": "near",
+          "closeMethod": "red",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 21.89501953125,
+          "tPriorActiveMs": 26.60205078125,
+          "tSettledMs": 384.3552498817444,
+          "tFromReleaseMs": -63.925048828125
+        },
+        {
+          "layout": "far-click",
+          "closeMethod": "red",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 25.208740234375,
+          "tPriorActiveMs": 25.765869140625,
+          "tSettledMs": 397.538458108902,
+          "tFromReleaseMs": -62.48291015625
+        }
+      ],
+      "hover": [
+        {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 9.8310546875,
+          "tPriorActiveMs": 10.39501953125,
+          "tSettledMs": 297.9050838947296
+        },
+        {
+          "layout": "far-click",
+          "closeMethod": "hover",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 10.4619140625,
+          "tPriorActiveMs": 11.239013671875,
+          "tSettledMs": 306.87145805358887
+        },
+        {
+          "layout": "far-kbd",
+          "closeMethod": "hover",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 9.7919921875,
+          "tPriorActiveMs": 10.342041015625,
+          "tSettledMs": 317.53720808029175
+        }
+      ]
+    },
+    "rawRuns": [
+      {
+        "open": {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 159.6052918434143,
+          "tVisibleSettledMs": 159.6052918434143,
+          "tRafMs": 122.23193359375,
+          "tDomFocusMs": 154.23193359375,
+          "tVisibleAndTypeableMs": 159.6052918434143,
+          "hops": {
+            "toSwOpenMs": 71.23193359375,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 38,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "near",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 19.971923828125,
+          "tPriorActiveMs": 20.738037109375,
+          "tSettledMs": 329.50629210472107
+        }
+      },
+      {
+        "open": {
+          "layout": "near",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 94.9195830821991,
+          "tVisibleSettledMs": 94.9195830821991,
+          "tRafMs": 66.47314453125,
+          "tDomFocusMs": 91.47314453125,
+          "tVisibleAndTypeableMs": 94.9195830821991,
+          "hops": {
+            "toSwOpenMs": 24.47314453125,
+            "preCreateMs": 1,
+            "winCreateMs": 22,
+            "frontRoundTripMs": 31,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "near",
+          "closeMethod": "red",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 21.89501953125,
+          "tPriorActiveMs": 26.60205078125,
+          "tSettledMs": 384.3552498817444,
+          "tFromReleaseMs": -63.925048828125
+        }
+      },
+      {
+        "open": {
+          "layout": "near",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 108.17958283424377,
+          "tVisibleSettledMs": 108.17958283424377,
+          "tRafMs": 65.823974609375,
+          "tDomFocusMs": 99.823974609375,
+          "tVisibleAndTypeableMs": 108.17958283424377,
+          "hops": {
+            "toSwOpenMs": 24.823974609375,
+            "preCreateMs": 2,
+            "winCreateMs": 20,
+            "frontRoundTripMs": 38,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 9.8310546875,
+          "tPriorActiveMs": 10.39501953125,
+          "tSettledMs": 297.9050838947296
+        }
+      },
+      {
+        "open": {
+          "layout": "far-click",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 119.06512498855591,
+          "tVisibleSettledMs": 119.06512498855591,
+          "tRafMs": 78.384765625,
+          "tDomFocusMs": 114.384765625,
+          "tVisibleAndTypeableMs": 119.06512498855591,
+          "hops": {
+            "toSwOpenMs": 29.384765625,
+            "preCreateMs": 1,
+            "winCreateMs": 25,
+            "frontRoundTripMs": 82,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-click",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 13.74365234375,
+          "tPriorActiveMs": 15.598876953125,
+          "tSettledMs": 317.0262498855591
+        }
+      },
+      {
+        "open": {
+          "layout": "far-click",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 125.6093339920044,
+          "tVisibleSettledMs": 125.6093339920044,
+          "tRafMs": 92.680908203125,
+          "tDomFocusMs": 119.680908203125,
+          "tVisibleAndTypeableMs": 125.6093339920044,
+          "hops": {
+            "toSwOpenMs": 30.680908203125,
+            "preCreateMs": 3,
+            "winCreateMs": 29,
+            "frontRoundTripMs": 63,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-click",
+          "closeMethod": "red",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 25.208740234375,
+          "tPriorActiveMs": 25.765869140625,
+          "tSettledMs": 397.538458108902,
+          "tFromReleaseMs": -62.48291015625
+        }
+      },
+      {
+        "open": {
+          "layout": "far-click",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 118.6750841140747,
+          "tVisibleSettledMs": 118.6750841140747,
+          "tRafMs": 124.781005859375,
+          "tDomFocusMs": 123.781005859375,
+          "tVisibleAndTypeableMs": 124.781005859375,
+          "hops": {
+            "toSwOpenMs": 27.781005859375,
+            "preCreateMs": 2,
+            "winCreateMs": 32,
+            "frontRoundTripMs": 52,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-click",
+          "closeMethod": "hover",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 10.4619140625,
+          "tPriorActiveMs": 11.239013671875,
+          "tSettledMs": 306.87145805358887
+        }
+      },
+      {
+        "open": {
+          "layout": "far-kbd",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 160.82266688346863,
+          "tVisibleSettledMs": 160.82266688346863,
+          "tRafMs": 114.5107421875,
+          "tDomFocusMs": 158.5107421875,
+          "tVisibleAndTypeableMs": 160.82266688346863,
+          "hops": {
+            "toSwOpenMs": 81.5107421875,
+            "preCreateMs": 2,
+            "winCreateMs": 16,
+            "frontRoundTripMs": 39,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-kbd",
+          "closeMethod": "cmdw",
+          "i": 0,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 16.23388671875,
+          "tPriorActiveMs": 16.803955078125,
+          "tSettledMs": 316.62887501716614
+        }
+      },
+      {
+        "open": {
+          "layout": "far-kbd",
+          "i": 1,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 123.83700013160706,
+          "tVisibleSettledMs": 123.83700013160706,
+          "tRafMs": 79.118896484375,
+          "tDomFocusMs": 115.118896484375,
+          "tVisibleAndTypeableMs": 123.83700013160706,
+          "hops": {
+            "toSwOpenMs": 29.118896484375,
+            "preCreateMs": 1,
+            "winCreateMs": 24,
+            "frontRoundTripMs": 41,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-kbd",
+          "closeMethod": "hover",
+          "i": 1,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 9.7919921875,
+          "tPriorActiveMs": 10.342041015625,
+          "tSettledMs": 317.53720808029175
+        }
+      },
+      {
+        "open": {
+          "layout": "far-kbd",
+          "i": 2,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 128.6388750076294,
+          "tVisibleSettledMs": 128.6388750076294,
+          "tRafMs": 82.16796875,
+          "tDomFocusMs": 123.16796875,
+          "tVisibleAndTypeableMs": 128.6388750076294,
+          "hops": {
+            "toSwOpenMs": 36.16796875,
+            "preCreateMs": 2,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 40,
+            "usedVia": true,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "far-kbd",
+          "closeMethod": "cmdw",
+          "i": 2,
+          "closeFocusPass": true,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 14.092041015625,
+          "tPriorActiveMs": 15.191162109375,
+          "tSettledMs": 306.52612495422363
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "label": "idea-3",
+  "itemCount": 40000,
+  "opens": 6,
+  "fullJsonBytes": 7084366,
+  "fresh": {
+    "driverPhysMB": 8.5,
+    "driverLiveHeapMB": 2.08,
+    "hostPhysMB": 3.97,
+    "hostLiveHeapMB": 0.39
+  },
+  "cold": {
+    "openIdx": 0,
+    "kind": "cold",
+    "ok": true,
+    "refreshMs": 227.75,
+    "originCount": 1500,
+    "wireBytes": 7084408,
+    "wireItems": 40000,
+    "delta": false,
+    "driverPhysMB": 90,
+    "driverPeakMB": 90,
+    "hostPhysMB": 19,
+    "hostPeakMB": 21
+  },
+  "warm": {
+    "refreshMs": {
+      "n": 5,
+      "median": 0.66,
+      "mean": 0.8640000000000001,
+      "min": 0.61,
+      "max": 1.42,
+      "p90": 1.248,
+      "iqr": 0.35
+    },
+    "wireBytes": {
+      "n": 5,
+      "median": 920,
+      "mean": 700.8,
+      "min": 288,
+      "max": 1088,
+      "p90": 1020.8,
+      "iqr": 632
+    },
+    "deltaCount": 5,
+    "driverFinalPhysMB": 90,
+    "driverPeakMB": 90,
+    "driverLiveHeapMB": 45.85,
+    "driverLiveNodes": 206258,
+    "driverAfterPressureReliefMB": 90,
+    "hostFinalPhysMB": 19,
+    "hostPeakMB": 21,
+    "hostLiveHeapMB": 0.39,
+    "hostLiveNodes": 2720
+  },
+  "deltaFoundAfterOpen3": true,
+  "ranking40k": {
+    "oneWordMeanMs": 1.675,
+    "oneWordMaxMs": 2.374,
+    "multiWordMeanMs": 1.977,
+    "multiWordMaxMs": 2.371,
+    "queryMs": {
+      "periscope": 2.3745,
+      "zyzzyva review": 1.82675,
+      "marzipan": 2.031333,
+      "gizmo": 2.0575,
+      "delta-site-0": 2.274083,
+      "review the marzipan": 2.030833,
+      "gizmo release": 2.05275,
+      "git zyzzyva": 1.703042,
+      "fix periscope": 2.371333,
+      "zyzzyva": 1.701125,
+      "quokka": 1.825,
+      "quokka gizmo": 1.87925,
+      "git": 0.058042
+    }
+  },
+  "micro": {
+    "browserCatalogScanMedianMs": 0.06,
+    "sendOpenMedianMs": 0.093,
+    "pingMedianMs": 0.121
+  },
+  "refreshLogs": [
+    {
+      "openIdx": 0,
+      "kind": "cold",
+      "ok": true,
+      "refreshMs": 227.75,
+      "originCount": 1500,
+      "wireBytes": 7084408,
+      "wireItems": 40000,
+      "delta": false,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    },
+    {
+      "openIdx": 1,
+      "kind": "warm",
+      "ok": true,
+      "refreshMs": 0.99,
+      "originCount": 1500,
+      "wireBytes": 288,
+      "wireItems": 1,
+      "delta": true,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    },
+    {
+      "openIdx": 2,
+      "kind": "warm",
+      "ok": true,
+      "refreshMs": 0.66,
+      "originCount": 1500,
+      "wireBytes": 288,
+      "wireItems": 1,
+      "delta": true,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    },
+    {
+      "openIdx": 3,
+      "kind": "warm+5new",
+      "ok": true,
+      "refreshMs": 1.42,
+      "originCount": 1505,
+      "wireBytes": 1088,
+      "wireItems": 6,
+      "delta": true,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    },
+    {
+      "openIdx": 4,
+      "kind": "warm",
+      "ok": true,
+      "refreshMs": 0.64,
+      "originCount": 1505,
+      "wireBytes": 920,
+      "wireItems": 5,
+      "delta": true,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    },
+    {
+      "openIdx": 5,
+      "kind": "warm",
+      "ok": true,
+      "refreshMs": 0.61,
+      "originCount": 1505,
+      "wireBytes": 920,
+      "wireItems": 5,
+      "delta": true,
+      "driverPhysMB": 90,
+      "driverPeakMB": 90,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    }
+  ]
+}

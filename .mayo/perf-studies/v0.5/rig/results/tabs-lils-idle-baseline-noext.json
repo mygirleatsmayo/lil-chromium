@@ -1,0 +1,26 @@
+{
+  "label": "baseline",
+  "noExt": true,
+  "ordinaryTabs": {
+    "tabCount": 20,
+    "before": {
+      "rendererCount": 4,
+      "rendererPhysMB": 133.19,
+      "extRendererPhysMB": 47.99,
+      "gpuPhysMB": 177.5,
+      "browserPhysMB": 85.85,
+      "totalPhysMB": 499.31
+    },
+    "after": {
+      "rendererCount": 24,
+      "rendererPhysMB": 535.11,
+      "perRendererAvgMB": 22.3,
+      "extRendererPhysMB": 86.01,
+      "gpuPhysMB": 162.92,
+      "browserPhysMB": 122.14,
+      "totalPhysMB": 967.57
+    },
+    "deltaTotalMB": 468.26,
+    "deltaRendererMB": 401.92
+  }
+}

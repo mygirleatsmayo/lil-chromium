@@ -1,0 +1,166 @@
+{
+  "summary": {
+    "label": "smoke",
+    "reps": 1,
+    "open": {
+      "near": {
+        "pass": "1/1",
+        "keyAccepted": "1/1",
+        "visibleAndTypeable": {
+          "n": 1,
+          "median": 192.3145830631256,
+          "mean": 192.3145830631256,
+          "min": 192.3145830631256,
+          "max": 192.3145830631256,
+          "p90": 192.3145830631256,
+          "iqr": 0
+        },
+        "visibleSettled": {
+          "n": 1,
+          "median": 192.3145830631256,
+          "mean": 192.3145830631256,
+          "min": 192.3145830631256,
+          "max": 192.3145830631256,
+          "p90": 192.3145830631256,
+          "iqr": 0
+        },
+        "domFocus": {
+          "n": 1,
+          "median": 186,
+          "mean": 186,
+          "min": 186,
+          "max": 186,
+          "p90": 186,
+          "iqr": 0
+        },
+        "preCreate": {
+          "n": 1,
+          "median": 1,
+          "mean": 1,
+          "min": 1,
+          "max": 1,
+          "p90": 1,
+          "iqr": 0
+        },
+        "winCreate": {
+          "n": 1,
+          "median": 27,
+          "mean": 27,
+          "min": 27,
+          "max": 27,
+          "p90": 27,
+          "iqr": 0
+        },
+        "frontRoundTrip": {
+          "n": 1,
+          "median": 43,
+          "mean": 43,
+          "min": 43,
+          "max": 43,
+          "p90": 43,
+          "iqr": 0
+        },
+        "viaCount": 0,
+        "raiseCount": 0
+      }
+    },
+    "close": {
+      "hover": {
+        "pass": "0/1",
+        "priorKeyAccepted": "1/1",
+        "priorKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "settledMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    }
+  },
+  "results": {
+    "label": "smoke",
+    "reps": 1,
+    "open": {
+      "near": [
+        {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 192.3145830631256,
+          "tVisibleSettledMs": 192.3145830631256,
+          "tRafMs": 147,
+          "tDomFocusMs": 186,
+          "tVisibleAndTypeableMs": 192.3145830631256,
+          "hops": {
+            "toSwOpenMs": 97,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 43,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        }
+      ]
+    },
+    "close": {
+      "hover": [
+        {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 0,
+          "closeFocusPass": false,
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 15.76708984375,
+          "tPriorActiveMs": 16.906005859375,
+          "tSettledMs": 29.27500009536743
+        }
+      ]
+    },
+    "rawRuns": [
+      {
+        "open": {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 192.3145830631256,
+          "tVisibleSettledMs": 192.3145830631256,
+          "tRafMs": 147,
+          "tDomFocusMs": 186,
+          "tVisibleAndTypeableMs": 192.3145830631256,
+          "hops": {
+            "toSwOpenMs": 97,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 43,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 0,
+          "closeFocusPass": false,
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 15.76708984375,
+          "tPriorActiveMs": 16.906005859375,
+          "tSettledMs": 29.27500009536743
+        }
+      }
+    ]
+  }
+}

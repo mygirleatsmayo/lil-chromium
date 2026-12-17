@@ -1,0 +1,13 @@
+==> Building release binaries in /private/tmp/claude-501/-Users-mygirleatsmayo-projects-t3-worktrees-lil-chromium-t3-428be854-6cb3738ec42e9089/c4b384cd-5f4d-4352-8d6d-539574c6bd15/scratchpad/perf-rig/variants/mac
+Building for production...
+[2 / 6] LilShared
+[4 / 7] LilShared
+[11 / 16] lilchromium-host-product
+[13 / 18] lilchromium-host-product
+[15 / 18] lilchromium-host-product
+[16 / 18] lilchromium-host-product
+[18 / 21] LilChromiumApp-product
+[20 / 21] LilChromiumApp-product
+[21 / 21] LilChromiumApp-product
+Build complete! (11.02 sec)
+Installed /Applications/Lil Chromium Perf.app (ext=njpmommekaecjfcjnoibdopflbelpaic, commit=3b88a3c)

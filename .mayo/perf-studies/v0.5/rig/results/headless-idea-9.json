@@ -1,0 +1,99 @@
+{
+  "label": "idea-9",
+  "itemCount": 40000,
+  "opens": 1,
+  "fullJsonBytes": 7084366,
+  "fresh": {
+    "driverPhysMB": 8.34,
+    "driverLiveHeapMB": 2.08,
+    "hostPhysMB": 3.86,
+    "hostLiveHeapMB": 0.39
+  },
+  "cold": {
+    "openIdx": 0,
+    "kind": "cold",
+    "ok": true,
+    "refreshMs": 260.15,
+    "originCount": 1500,
+    "wireBytes": 7084366,
+    "wireItems": 40000,
+    "delta": false,
+    "driverPhysMB": 89,
+    "driverPeakMB": 89,
+    "hostPhysMB": 19,
+    "hostPeakMB": 21
+  },
+  "warm": {
+    "refreshMs": {
+      "n": 0,
+      "median": null,
+      "mean": null,
+      "min": null,
+      "max": null,
+      "p90": null,
+      "iqr": null
+    },
+    "wireBytes": {
+      "n": 0,
+      "median": null,
+      "mean": null,
+      "min": null,
+      "max": null,
+      "p90": null,
+      "iqr": null
+    },
+    "deltaCount": 0,
+    "driverFinalPhysMB": 89,
+    "driverPeakMB": 89,
+    "driverLiveHeapMB": 44.35,
+    "driverLiveNodes": 206123,
+    "driverAfterPressureReliefMB": 90,
+    "hostFinalPhysMB": 19,
+    "hostPeakMB": 21,
+    "hostLiveHeapMB": 0.39,
+    "hostLiveNodes": 2719
+  },
+  "deltaFoundAfterOpen3": true,
+  "ranking40k": {
+    "oneWordMeanMs": 0.564,
+    "oneWordMaxMs": 0.88,
+    "multiWordMeanMs": 0.499,
+    "multiWordMaxMs": 0.543,
+    "queryMs": {
+      "gizmo": 0.490834,
+      "git": 0.879667,
+      "review the marzipan": 0.4955,
+      "delta-site-0": 0.491875,
+      "fix periscope": 0.542667,
+      "quokka": 0.489417,
+      "gizmo release": 0.494834,
+      "zyzzyva review": 0.486,
+      "periscope": 0.545,
+      "quokka gizmo": 0.489458,
+      "git zyzzyva": 0.483625,
+      "marzipan": 0.494333,
+      "zyzzyva": 0.482834
+    }
+  },
+  "micro": {
+    "browserCatalogScanMedianMs": 0.06,
+    "sendOpenMedianMs": 0.094,
+    "pingMedianMs": 0.12
+  },
+  "refreshLogs": [
+    {
+      "openIdx": 0,
+      "kind": "cold",
+      "ok": true,
+      "refreshMs": 260.15,
+      "originCount": 1500,
+      "wireBytes": 7084366,
+      "wireItems": 40000,
+      "delta": false,
+      "driverPhysMB": 89,
+      "driverPeakMB": 89,
+      "hostPhysMB": 19,
+      "hostPeakMB": 21
+    }
+  ]
+}

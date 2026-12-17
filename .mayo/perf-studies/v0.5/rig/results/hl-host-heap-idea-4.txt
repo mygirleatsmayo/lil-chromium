@@ -1,0 +1,187 @@
+Process:         lilchromium-host [39621]
+Path:            /Applications/Lil Chromium Perf.app/Contents/MacOS/lilchromium-host
+Load Address:    0x102558000
+Identifier:      lilchromium-host
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  node [37672]
+Target Type:     live task
+
+Date/Time:       2026-12-16 16:40:54.945 -0500
+Launch Time:     2026-12-16 16:40:46.636 -0500
+OS Version:      macOS 27.0.1 (26A434)
+Report Version:  7
+Analysis Tool:   /usr/bin/heap
+
+Physical footprint:         12.4M
+Physical footprint (peak):  12.4M
+Idle exit:                  untracked
+----
+
+Process 39621: 2 zones
+
+All zones: 2733 nodes malloced - Sizes: 20KB[1] 12KB[2] 10KB[2] 5KB[7] 4KB[5] 3KB[17] 2.5KB[9] 2KB[3] 1.5KB[3] 1.25KB[5] 1KB[9] 896[2] 768[5] 640[3] 512[10] 448[5] 384[6] 320[15] 256[29] 224[10] 192[26] 160[124] 128[209] 112[102] 96[76] 80[116] 64[397] 48[267] 32[762] 16[506] 
+
+Found:  222 ObjC classes  109 Swift classes  19 C++ classes  80 CFTypes
+Type names for non-objects could be derived from allocation backtraces if the process used MallocStackLogging
+
+-----------------------------------------------------------------------
+All zones: 2733 nodes (405456 bytes)
+
+   COUNT      BYTES       AVG   CLASS_NAME                                        TYPE    BINARY
+   =====      =====       ===   ==========                                        ====    ======
+     773     190400     246.3   non-object                                                
+     304      38192     125.6   xpc_dictionary_t (Storage)                        C       libxpc.dylib
+       3      15360    5120.0   icu::number::impl::DecimalFormatFields            C++     libicucore.A.dylib
+       3      12288    4096.0   @autoreleasepool content                          C       libobjc.A.dylib
+      31      11536     372.1   NSMutableDictionary (Storage)                     C       CoreFoundation
+     136      11488      84.5   Class.methodCache._buckets (bucket_t)             C       libobjc.A.dylib
+     168      10816      64.4   CFString                                          ObjC    CoreFoundation
+     320      10240      32.0   Metaclass.data (metaclass_rw_v2_t)                C       libobjc.A.dylib
+       9       7712     856.9   CFDictionary (Value Storage)                      C       CoreFoundation
+       3       7680    2560.0   icu::DecimalFormatSymbols                         C++     libicucore.A.dylib
+     320       5120      16.0   Class.data (class_rw_v2_t)                        C       libobjc.A.dylib
+       1       5120    5120.0   Swift._DictionaryStorage<Swift.String, Swift.String>  Swift   libswiftCore.dylib
+       7       4608     658.3   CFDictionary (Key Storage)                        C       CoreFoundation
+      38       3648      96.0   xpc_dictionary_t                                  ObjC    libxpc.dylib
+       2       3104    1552.0   CFDictionary (Weak Key Storage)                   C       CoreFoundation
+      37       3088      83.5   CFData                                            ObjC    CoreFoundation
+       1       3072    3072.0   CFRunLoop                                         CFType  CoreFoundation
+      41       2880      70.2   Swift.StringStorage                               Swift   libswiftCore.dylib
+      35       2800      80.0   Class.data.readonly (class_ro_t)                  C       libobjc.A.dylib
+       2       2560    1280.0   Class.data.methods.lists (method_list_t)          C       libobjc.A.dylib
+       8       2496     312.0   icu::UVector (Storage)                            C       libicucore.A.dylib
+      17       2272     133.6   Class.data.methods (method_array_t)               C       libobjc.A.dylib
+       1       2048    2048.0   Swift._ContiguousArrayStorage<LilShared.BrowserTable.Entry>  Swift   libswiftCore.dylib
+       5       1600     320.0   xpc_connection_t                                  ObjC    libxpc.dylib
+      24       1552      64.7   Swift._ContiguousArrayStorage<Swift.String>       Swift   libswiftCore.dylib
+       2       1536     768.0   _LocaleICU                                        Swift   Foundation
+       1       1536    1536.0   Swift._ContiguousArrayStorage<Swift.Int64>        Swift   libswiftCore.dylib
+       1       1536    1536.0   llvm::DenseMap<TypeNameCacheKey, std::pair<const char *, size_t>>  C++     libswiftCore.dylib
+      10       1280     128.0   dispatch_queue_t (serial)                         ObjC    libdispatch.dylib
+       4       1280     320.0   icu::number::impl::ConstantMultiFieldModifier     C++     libicucore.A.dylib
+      19       1216      64.0   OS_os_log                                         ObjC    libsystem_trace.dylib
+       6       1200     200.0   xpc_string_t (Storage)                            C       libxpc.dylib
+      23       1104      48.0   Class.data.extended (class_rw_ext_t)              C       libobjc.A.dylib
+      16       1088      68.0   NSMutableArray (Storage)                          C       CoreFoundation
+      33       1056      32.0   NSMutableDictionary                               ObjC    CoreFoundation
+       3       1024     341.3   ColorSyncProfile                                  CFType  ColorSync
+       1       1024    1024.0   NSConcreteData (Bytes Storage)                    C       Foundation
+       1       1024    1024.0   icu::DateFormatSymbols                            C++     libicucore.A.dylib
+       1       1024    1024.0   icu::TimeZoneFormat                               C++     libicucore.A.dylib
+      10        960      96.0   NSLock                                            ObjC    Foundation
+       6        960     160.0   CFPrefsPlistSource                                ObjC    CoreFoundation
+       6        960     160.0   dispatch_mach_t                                   ObjC    libdispatch.dylib
+       3        960     320.0   icu::GregorianCalendar                            C++     libicucore.A.dylib
+      19        912      48.0   NSMutableArray                                    ObjC    CoreFoundation
+       4        896     224.0   icu::OlsonTimeZone                                C++     libicucore.A.dylib
+      16        816      51.0   __NSMallocBlock__                                 ObjC    libsystem_blocks.dylib
+      10        768      76.8   NSDictionary                                      ObjC    CoreFoundation
+      10        640      64.0   CFDictionary                                      ObjC    CoreFoundation
+       5        640     128.0   dispatch_source_t                                 ObjC    libdispatch.dylib
+       1        640     640.0   CFDateFormatter                                   CFType  CoreFoundation
+       7        560      80.0   xpc_array_t (Storage)                             C       libxpc.dylib
+       2        512     256.0   SCClientSession                                   C++     CarbonCore
+       1        512     512.0   NSOperationQueue                                  ObjC    Foundation
+       6        480      80.0   NSURL                                             ObjC    CoreFoundation
+       3        480     160.0   CFPrefsManagedSource                              ObjC    CoreFoundation
+       3        480     160.0   _CalendarGregorian                                Swift   Foundation
+       3        480     160.0   icu::DecimalFormat                                C++     libicucore.A.dylib
+       3        480     160.0   icu::SimpleTimeZone                               C++     libicucore.A.dylib
+       8        464      58.0   CFArray                                           ObjC    CoreFoundation
+       7        464      66.3   CFSet (Value Storage)                             C       CoreFoundation
+       1        448     448.0   NSWorkspaceNotificationCenter                     ObjC    AppKit
+       1        448     448.0   icu::SimpleDateFormat                             C++     libicucore.A.dylib
+       5        432      86.4   Swift._ContiguousArrayStorage<Swift.UInt8>        Swift   libswiftCore.dylib
+       4        416     104.0   CGColor                                           CFType  CoreGraphics
+       5        400      80.0   NSHashTable                                       ObjC    Foundation
+       8        384      48.0   icu::UVector                                      C++     libicucore.A.dylib
+       8        384      48.0   xpc_array_t                                       ObjC    libxpc.dylib
+       4        384      96.0   CGColorSpace                                      CFType  CoreGraphics
+       2        384     192.0   CFXNotificationRegistrar                          CFType  CoreFoundation
+       7        336      48.0   CFSet                                             ObjC    CoreFoundation
+       2        320     160.0   CFPrefsSuiteSearchListSource                      ObjC    CoreFoundation
+       2        320     160.0   LSNotificationReceiverRef                         CFType  LaunchServices
+       9        288      32.0   NSDictionary                                      ObjC    CoreFoundation
+       6        288      48.0   xpc_string_t                                      ObjC    libxpc.dylib
+       2        256     128.0   NSMapTable                                        ObjC    Foundation
+       7        224      32.0   NSNumber                                          ObjC    CoreFoundation
+       1        224     224.0   CFBundle                                          CFType  CoreFoundation
+       1        224     224.0   CFRunLoopMode                                     CFType  CoreFoundation
+       6        192      32.0   Closure context                                   Swift   <unknown>
+       4        192      48.0   _NSStateMarker                                    ObjC    AppKit
+       2        192      96.0   icu::NumberingSystem                              C++     libicucore.A.dylib
+       1        192     192.0   _NSThreadData                                     ObjC    Foundation
+       5        160      32.0   NSHashTable (Weak Object Storage)                 C       Foundation
+       2        160      80.0   CFPrefsSource                                     ObjC    CoreFoundation
+       2        160      80.0   NSPointerArray                                    ObjC    Foundation
+       2        160      80.0   xpc_pipe_t                                        ObjC    libxpc.dylib
+       1        160     160.0   CFPrefsSearchListSource                           ObjC    CoreFoundation
+       1        160     160.0   ICU.ResourceBundle.lockedBundle.value._rawLayout (malloc)          Foundation
+       1        160     160.0   Relay                                             Swift   lilchromium-host
+       1        160     160.0   Swift._DictionaryStorage<Swift.String, Foundation._LocaleProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        160     160.0   Swift._DictionaryStorage<Swift.String, Foundation._TimeZoneProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        160     160.0   _NSSwiftProcessInfo                               Swift   Foundation
+       1        160     160.0   _TimeZoneSingleDSTRule                            Swift   Foundation
+       4        128      32.0   LSASN                                             CFType  LaunchServices
+       4        128      32.0   Swift weak reference storage                      C       libswiftCore.dylib
+       1        128     128.0   NSRunningApplication                              ObjC    AppKit
+       1        128     128.0   OS_dispatch_queue_runloop                         ObjC    libdispatch.dylib
+       1        128     128.0   Swift._DictionaryStorage<Swift.Int, Foundation._TimeZoneProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        128     128.0   Swift._DictionaryStorage<Swift.String, Foundation._NSSwiftLocale>  Swift   libswiftCore.dylib
+       1        128     128.0   dispatch_queue_t (concurrent)                     ObjC    libdispatch.dylib
+       1        112     112.0   SocketServer                                      Swift   lilchromium-host
+       1        112     112.0   Swift._DictionaryStorage<Foundation.Calendar.Identifier, Foundation._CalendarProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<Swift.Int, Foundation._NSSwiftTimeZone>  Swift   libswiftCore.dylib
+       1        112     112.0   _CFXPreferences                                   ObjC    CoreFoundation
+       6         96      16.0   NSMutableDictionary.cow (struct __cow_state_t)    C       CoreFoundation
+       2         96      48.0   CFNotificationCenter                              CFType  CoreFoundation
+       2         96      48.0   _NSSwiftTimeZone                                  Swift   Foundation
+       2         96      48.0   _TimeZoneGMTICU                                   Swift   Foundation
+       1         96      96.0   NSPathStore2                                      ObjC    Foundation
+       1         80      80.0   NSBundle                                          ObjC    Foundation
+       1         80      80.0   NativeMessaging                                   Swift   lilchromium-host
+       1         80      80.0   Swift._ContiguousArrayStorage<(rawOffset: Swift.Int, dstSavings: Swift.Int)>  Swift   libswiftCore.dylib
+       1         80      80.0   _ProcessInfo                                      Swift   Foundation
+       1         80      80.0   _TimeZoneICU                                      Swift   Foundation
+       1         80      80.0   _TimeZoneICUResource                              Swift   Foundation
+       2         64      32.0   NSConcreteValue                                   ObjC    Foundation
+       2         64      32.0   NSMapTable (Key Storage)                          C       Foundation
+       2         64      32.0   NSMapTable (Weak Value Storage)                   C       Foundation
+       2         64      32.0   NSPointerArray (Object Storage)                   C       Foundation
+       2         64      32.0   _NSSwiftLocale                                    Swift   Foundation
+       2         64      32.0   __NSObserver                                      ObjC    Foundation
+       2         64      32.0   icu::SharedCalendar                               C++     libicucore.A.dylib
+       2         64      32.0   icu::SharedNumberFormat                           C++     libicucore.A.dylib
+       1         64      64.0   CFBag                                             CFType  CoreFoundation
+       1         64      64.0   LSSharedMemoryRef                                 CFType  LaunchServices
+       1         64      64.0   NSRunLoop                                         ObjC    CoreFoundation
+       1         64      64.0   NSWorkspaceApplicationKVOHelper                   ObjC    AppKit
+       1         64      64.0   SCService                                         C++     CarbonCore
+       1         64      64.0   Swift._ContiguousArrayStorage<Swift.Array<Swift.UInt8>>  Swift   libswiftCore.dylib
+       1         64      64.0   _CFXPreferencesHandle                             ObjC    CoreFoundation
+       1         64      64.0   _NSMainThread                                     ObjC    Foundation
+       1         64      64.0   __NSBundleTables                                  ObjC    Foundation
+       1         64      64.0   icu::UnifiedCache                                 C++     libicucore.A.dylib
+       3         48      16.0   NSArray                                           ObjC    CoreFoundation
+       1         48      48.0   HostLog                                           Swift   lilchromium-host
+       1         48      48.0   icu::Locale                                       C++     libicucore.A.dylib
+       1         48      48.0   icu::number::impl::AdoptingSignumModifierStore    C++     libicucore.A.dylib
+       1         32      32.0   ActivationHistory                                 Swift   lilchromium-host
+       1         32      32.0   CFMainExecutor                                    Swift   libswift_Concurrency.dylib
+       1         32      32.0   ICU.ResourceBundle                                Swift   Foundation
+       1         32      32.0   LilFronter                                        Swift   lilchromium-host
+       1         32      32.0   NSConcreteData                                    ObjC    Foundation
+       1         32      32.0   NSConcreteValue.typeInfo (malloc)                 C       Foundation
+       1         32      32.0   NSFileManager                                     ObjC    Foundation
+       1         32      32.0   NSISO8601DateFormatter                            ObjC    Foundation
+       1         32      32.0   Swift.SwiftDeferredNSArray                        Swift   libswiftCore.dylib
+       1         32      32.0   _NSSwiftCalendar                                  Swift   Foundation
+       1         32      32.0   __NSExactBlockVariable__                          ObjC    libsystem_blocks.dylib
+       1         32      32.0   icu::SharedObject                                 C++     libicucore.A.dylib
+       1         16      16.0   CFTaskExecutor                                    Swift   libswift_Concurrency.dylib
+       1         16      16.0   NSCountedSet                                      ObjC    Foundation
+       1         16      16.0   NSWorkspace                                       ObjC    AppKit
+       1         16      16.0   _NSFileManagerBridge                              Swift   Foundation
+

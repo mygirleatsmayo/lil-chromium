@@ -1,0 +1,88 @@
+
+=== [AB] round 1/4: base (3 reps/layout) ===
+[ab-r0-base] near#0 open=PASS(key=true) vis+type=152ms (toSW=53.199951171875ms swPre=6ms create=28ms front=41ms via=false) | close:cmdw=PASS(key=true) priorKey=30ms
+[ab-r0-base] near#1 open=PASS(key=true) vis+type=128ms (toSW=34.712890625ms swPre=2ms create=29ms front=43ms via=false) | close:red=PASS(key=true) priorKey=30ms
+[ab-r0-base] near#2 open=PASS(key=true) vis+type=111ms (toSW=23.744140625ms swPre=4ms create=26ms front=33ms via=false) | close:hover=PASS(key=true) priorKey=12ms
+[ab-r0-base] far-click#0 open=PASS(key=true) vis+type=147ms (toSW=31.986083984375ms swPre=1ms create=32ms front=68ms via=false) | close:cmdw=PASS(key=true) priorKey=16ms
+[ab-r0-base] far-click#1 open=PASS(key=true) vis+type=125ms (toSW=34.60595703125ms swPre=2ms create=31ms front=63ms via=false) | close:red=PASS(key=true) priorKey=23ms
+[ab-r0-base] far-click#2 open=PASS(key=true) vis+type=123ms (toSW=30.406005859375ms swPre=4ms create=29ms front=47ms via=false) | close:hover=PASS(key=true) priorKey=11ms
+[ab-r0-base] far-kbd#0 open=PASS(key=true) vis+type=124ms (toSW=34.10302734375ms swPre=1ms create=30ms front=33ms via=true) | close:cmdw=PASS(key=true) priorKey=14ms
+[ab-r0-base] far-kbd#1 open=PASS(key=true) vis+type=117ms (toSW=32.02001953125ms swPre=1ms create=27ms front=35ms via=true) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r0-base] far-kbd#2 open=PASS(key=true) vis+type=137ms (toSW=30.22412109375ms swPre=1ms create=31ms front=41ms via=true) | close:cmdw=PASS(key=true) priorKey=13ms
+
+=== [AB] round 1/4: combined (3 reps/layout) ===
+[ab-r0-combined] near#0 open=PASS(key=true) vis+type=157ms (toSW=70.532958984375ms swPre=1ms create=27ms front=42ms via=false) | close:cmdw=PASS(key=true) priorKey=18ms
+[ab-r0-combined] near#1 open=PASS(key=true) vis+type=125ms (toSW=31.176025390625ms swPre=0ms create=30ms front=38ms via=false) | close:red=PASS(key=true) priorKey=29ms
+[ab-r0-combined] near#2 open=PASS(key=true) vis+type=91ms (toSW=25.229248046875ms swPre=0ms create=19ms front=29ms via=false) | close:hover=PASS(key=true) priorKey=9ms
+[ab-r0-combined] far-click#0 open=PASS(key=true) vis+type=141ms (toSW=30.113037109375ms swPre=0ms create=32ms front=60ms via=false) | close:cmdw=PASS(key=true) priorKey=14ms
+[ab-r0-combined] far-click#1 open=PASS(key=true) vis+type=89ms (toSW=16.494873046875ms swPre=0ms create=18ms front=98ms via=false) | close:red=PASS(key=true) priorKey=20ms
+[ab-r0-combined] far-click#2 open=PASS(key=true) vis+type=121ms (toSW=30.7861328125ms swPre=0ms create=29ms front=52ms via=false) | close:hover=PASS(key=true) priorKey=11ms
+[ab-r0-combined] far-kbd#0 open=PASS(key=true) vis+type=126ms (toSW=33.059814453125ms swPre=1ms create=26ms front=36ms via=true) | close:cmdw=PASS(key=true) priorKey=16ms
+[ab-r0-combined] far-kbd#1 open=PASS(key=true) vis+type=112ms (toSW=26.572021484375ms swPre=0ms create=24ms front=37ms via=true) | close:hover=PASS(key=true) priorKey=13ms
+[ab-r0-combined] far-kbd#2 open=PASS(key=true) vis+type=123ms (toSW=37.507080078125ms swPre=0ms create=29ms front=34ms via=true) | close:cmdw=PASS(key=true) priorKey=15ms
+
+=== [AB] round 2/4: combined (3 reps/layout) ===
+[ab-r1-combined] near#0 open=PASS(key=true) vis+type=132ms (toSW=44.4990234375ms swPre=1ms create=29ms front=40ms via=false) | close:cmdw=PASS(key=true) priorKey=20ms
+[ab-r1-combined] near#1 open=PASS(key=true) vis+type=123ms (toSW=30.119140625ms swPre=0ms create=35ms front=38ms via=false) | close:red=PASS(key=true) priorKey=28ms
+[ab-r1-combined] near#2 open=PASS(key=true) vis+type=101ms (toSW=25.10791015625ms swPre=0ms create=21ms front=32ms via=false) | close:hover=PASS(key=true) priorKey=12ms
+[ab-r1-combined] far-click#0 open=PASS(key=true) vis+type=125ms (toSW=29.774169921875ms swPre=1ms create=31ms front=49ms via=false) | close:cmdw=PASS(key=true) priorKey=15ms
+[ab-r1-combined] far-click#1 open=PASS(key=true) vis+type=122ms (toSW=33.72509765625ms swPre=0ms create=31ms front=49ms via=false) | close:red=PASS(key=true) priorKey=21ms
+[ab-r1-combined] far-click#2 open=PASS(key=true) vis+type=129ms (toSW=35.552978515625ms swPre=1ms create=31ms front=58ms via=false) | close:hover=PASS(key=true) priorKey=15ms
+[ab-r1-combined] far-kbd#0 open=PASS(key=true) vis+type=118ms (toSW=28.89599609375ms swPre=0ms create=27ms front=36ms via=true) | close:cmdw=PASS(key=true) priorKey=13ms
+[ab-r1-combined] far-kbd#1 open=PASS(key=true) vis+type=135ms (toSW=35.251953125ms swPre=0ms create=30ms front=37ms via=true) | close:hover=PASS(key=true) priorKey=11ms
+[ab-r1-combined] far-kbd#2 open=PASS(key=true) vis+type=138ms (toSW=33.13525390625ms swPre=0ms create=31ms front=49ms via=true) | close:cmdw=PASS(key=true) priorKey=14ms
+
+=== [AB] round 2/4: base (3 reps/layout) ===
+[ab-r1-base] near#0 open=PASS(key=true) vis+type=160ms (toSW=71.23193359375ms swPre=1ms create=27ms front=38ms via=false) | close:cmdw=PASS(key=true) priorKey=20ms
+[ab-r1-base] near#1 open=PASS(key=true) vis+type=95ms (toSW=24.47314453125ms swPre=1ms create=22ms front=31ms via=false) | close:red=PASS(key=true) priorKey=22ms
+[ab-r1-base] near#2 open=PASS(key=true) vis+type=108ms (toSW=24.823974609375ms swPre=2ms create=20ms front=38ms via=false) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r1-base] far-click#0 open=PASS(key=true) vis+type=119ms (toSW=29.384765625ms swPre=1ms create=25ms front=82ms via=false) | close:cmdw=PASS(key=true) priorKey=14ms
+[ab-r1-base] far-click#1 open=PASS(key=true) vis+type=126ms (toSW=30.680908203125ms swPre=3ms create=29ms front=63ms via=false) | close:red=PASS(key=true) priorKey=25ms
+[ab-r1-base] far-click#2 open=PASS(key=true) vis+type=125ms (toSW=27.781005859375ms swPre=2ms create=32ms front=52ms via=false) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r1-base] far-kbd#0 open=PASS(key=true) vis+type=161ms (toSW=81.5107421875ms swPre=2ms create=16ms front=39ms via=true) | close:cmdw=PASS(key=true) priorKey=16ms
+[ab-r1-base] far-kbd#1 open=PASS(key=true) vis+type=124ms (toSW=29.118896484375ms swPre=1ms create=24ms front=41ms via=true) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r1-base] far-kbd#2 open=PASS(key=true) vis+type=129ms (toSW=36.16796875ms swPre=2ms create=27ms front=40ms via=true) | close:cmdw=PASS(key=true) priorKey=14ms
+
+=== [AB] round 3/4: base (3 reps/layout) ===
+[ab-r2-base] near#0 open=PASS(key=true) vis+type=141ms (toSW=53.2138671875ms swPre=2ms create=26ms front=36ms via=false) | close:cmdw=PASS(key=true) priorKey=25ms
+[ab-r2-base] near#1 open=PASS(key=true) vis+type=116ms (toSW=34.056884765625ms swPre=2ms create=29ms front=36ms via=false) | close:red=PASS(key=true) priorKey=27ms
+[ab-r2-base] near#2 open=PASS(key=true) vis+type=99ms (toSW=23.760009765625ms swPre=5ms create=18ms front=30ms via=false) | close:hover=PASS(key=true) priorKey=12ms
+[ab-r2-base] far-click#0 open=PASS(key=true) vis+type=135ms (toSW=42.873046875ms swPre=3ms create=27ms front=104ms via=false) | close:cmdw=PASS(key=true) priorKey=14ms
+[ab-r2-base] far-click#1 open=PASS(key=true) vis+type=99ms (toSW=19.446044921875ms swPre=1ms create=18ms front=68ms via=false) | close:red=PASS(key=true) priorKey=23ms
+[ab-r2-base] far-click#2 open=PASS(key=true) vis+type=129ms (toSW=22.35107421875ms swPre=1ms create=35ms front=54ms via=false) | close:hover=PASS(key=true) priorKey=14ms
+[ab-r2-base] far-kbd#0 open=PASS(key=true) vis+type=126ms (toSW=29.079833984375ms swPre=3ms create=34ms front=36ms via=true) | close:cmdw=PASS(key=true) priorKey=13ms
+[ab-r2-base] far-kbd#1 open=PASS(key=true) vis+type=119ms (toSW=28.110107421875ms swPre=1ms create=29ms front=34ms via=true) | close:hover=PASS(key=true) priorKey=9ms
+[ab-r2-base] far-kbd#2 open=PASS(key=true) vis+type=130ms (toSW=47.70703125ms swPre=3ms create=25ms front=32ms via=true) | close:cmdw=PASS(key=true) priorKey=21ms
+
+=== [AB] round 3/4: combined (3 reps/layout) ===
+[ab-r2-combined] near#0 open=PASS(key=true) vis+type=150ms (toSW=63.794921875ms swPre=1ms create=27ms front=42ms via=false) | close:cmdw=PASS(key=true) priorKey=18ms
+[ab-r2-combined] near#1 open=PASS(key=true) vis+type=125ms (toSW=34.9970703125ms swPre=0ms create=27ms front=45ms via=false) | close:red=PASS(key=true) priorKey=29ms
+[ab-r2-combined] near#2 open=PASS(key=true) vis+type=91ms (toSW=24.64111328125ms swPre=1ms create=19ms front=28ms via=false) | close:hover=PASS(key=true) priorKey=9ms
+[ab-r2-combined] far-click#0 open=PASS(key=true) vis+type=132ms (toSW=27.876953125ms swPre=0ms create=34ms front=57ms via=false) | close:cmdw=PASS(key=true) priorKey=14ms
+[ab-r2-combined] far-click#1 open=PASS(key=true) vis+type=141ms (toSW=50.3359375ms swPre=1ms create=26ms front=70ms via=false) | close:red=PASS(key=true) priorKey=20ms
+[ab-r2-combined] far-click#2 open=PASS(key=true) vis+type=122ms (toSW=28.809814453125ms swPre=0ms create=32ms front=47ms via=false) | close:hover=PASS(key=true) priorKey=15ms
+[ab-r2-combined] far-kbd#0 open=PASS(key=true) vis+type=107ms (toSW=25.628173828125ms swPre=1ms create=22ms front=35ms via=true) | close:cmdw=PASS(key=true) priorKey=15ms
+[ab-r2-combined] far-kbd#1 open=PASS(key=true) vis+type=114ms (toSW=29.2080078125ms swPre=0ms create=26ms front=29ms via=true) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r2-combined] far-kbd#2 open=PASS(key=true) vis+type=120ms (toSW=32.52197265625ms swPre=0ms create=35ms front=31ms via=true) | close:cmdw=PASS(key=true) priorKey=13ms
+
+=== [AB] round 4/4: combined (3 reps/layout) ===
+[ab-r3-combined] near#0 open=PASS(key=true) vis+type=126ms (toSW=47.466064453125ms swPre=1ms create=26ms front=32ms via=false) | close:cmdw=PASS(key=true) priorKey=20ms
+[ab-r3-combined] near#1 open=PASS(key=true) vis+type=120ms (toSW=33.09326171875ms swPre=1ms create=30ms front=39ms via=false) | close:red=PASS(key=true) priorKey=29ms
+[ab-r3-combined] near#2 open=PASS(key=true) vis+type=108ms (toSW=30.333984375ms swPre=0ms create=22ms front=28ms via=false) | close:hover=PASS(key=true) priorKey=9ms
+[ab-r3-combined] far-click#0 open=PASS(key=true) vis+type=118ms (toSW=34.47998046875ms swPre=0ms create=25ms front=45ms via=false) | close:cmdw=PASS(key=true) priorKey=12ms
+[ab-r3-combined] far-click#1 open=PASS(key=true) vis+type=108ms (toSW=26.113037109375ms swPre=0ms create=26ms front=62ms via=false) | close:red=PASS(key=true) priorKey=16ms
+[ab-r3-combined] far-click#2 open=PASS(key=true) vis+type=122ms (toSW=29.31298828125ms swPre=0ms create=32ms front=52ms via=false) | close:hover=PASS(key=true) priorKey=12ms
+[ab-r3-combined] far-kbd#0 open=PASS(key=true) vis+type=124ms (toSW=37.178955078125ms swPre=0ms create=25ms front=41ms via=true) | close:cmdw=PASS(key=true) priorKey=12ms
+[ab-r3-combined] far-kbd#1 open=PASS(key=true) vis+type=122ms (toSW=30.40087890625ms swPre=0ms create=27ms front=42ms via=true) | close:hover=PASS(key=true) priorKey=10ms
+[ab-r3-combined] far-kbd#2 open=PASS(key=true) vis+type=117ms (toSW=27.052978515625ms swPre=0ms create=33ms front=30ms via=true) | close:cmdw=PASS(key=true) priorKey=15ms
+
+=== [AB] round 4/4: base (3 reps/layout) ===
+[ab-r3-base] near#0 open=PASS(key=true) vis+type=136ms (toSW=58.307861328125ms swPre=1ms create=25ms front=36ms via=false) | close:cmdw=PASS(key=true) priorKey=18ms
+[ab-r3-base] near#1 open=PASS(key=true) vis+type=124ms (toSW=33.705078125ms swPre=8ms create=26ms front=35ms via=false) | close:red=PASS(key=true) priorKey=26ms
+[ab-r3-base] near#2 open=PASS(key=true) vis+type=105ms (toSW=21.9580078125ms swPre=5ms create=23ms front=32ms via=false) | close:hover=PASS(key=true) priorKey=15ms
+[ab-r3-base] far-click#0 open=PASS(key=true) vis+type=116ms (toSW=29.89404296875ms swPre=2ms create=19ms front=50ms via=false) | close:cmdw=PASS(key=true) priorKey=17ms
+[ab-r3-base] far-click#1 open=PASS(key=true) vis+type=133ms (toSW=29.299072265625ms swPre=1ms create=34ms front=63ms via=false) | close:red=PASS(key=true) priorKey=20ms
+[ab-r3-base] far-click#2 open=PASS(key=true) vis+type=131ms (toSW=33.916015625ms swPre=6ms create=26ms front=57ms via=false) | close:hover=PASS(key=true) priorKey=11ms
+[ab-r3-base] far-kbd#0 open=PASS(key=true) vis+type=117ms (toSW=26.931884765625ms swPre=4ms create=25ms front=35ms via=true) | close:cmdw=PASS(key=true) priorKey=19ms
+[ab-r3-base] far-kbd#1 open=PASS(key=true) vis+type=125ms (toSW=30.50390625ms swPre=2ms create=27ms front=37ms via=true) | close:hover=PASS(key=true) priorKey=9ms
+[ab-r3-base] far-kbd#2 open=PASS(key=true) vis+type=135ms (toSW=31.715087890625ms swPre=13ms create=26ms front=34ms via=true) | close:cmdw=PASS(key=true) priorKey=13ms

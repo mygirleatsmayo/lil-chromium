@@ -1,0 +1,72 @@
+Process:         headless-driver [52948]
+Path:            /Applications/Lil Chromium Perf.app/Contents/MacOS/headless-driver
+Load Address:    0x100dec000
+Identifier:      headless-driver
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  node [52330]
+Target Type:     live task
+
+Date/Time:       2026-12-16 16:49:05.343 -0500
+Launch Time:     2026-12-16 16:48:59.273 -0500
+OS Version:      macOS 27.0.1 (26A434)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+
+Physical footprint:         111.6M
+Physical footprint (peak):  119.4M
+Idle exit:                  untracked
+----
+
+ReadOnly portion of Libraries: Total=2.3G resident=358.6M(15%) swapped_out_or_unallocated=1.9G(85%)
+Writable regions: Total=225.9M written=92.6M(41%) resident=109.2M(48%) swapped_out=0K(0%) unallocated=116.7M(52%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+Activity Tracing                   256K      32K      32K       0K       0K      32K       0K        1 
+Deferred Reclaim                  64.0M      16K      16K       0K       0K       0K       0K        1 
+Guard                            385.0G       0K       0K       0K       0K       0K       0K        1 
+Malloc Guard Page                 3840K       0K       0K       0K       0K       0K       0K        4         see MALLOC ZONE table below
+Malloc Large                      18.5M    16.5M    16.5M       0K       0K       0K       0K        3         see MALLOC ZONE table below
+Malloc Large (empty)              38.7M    35.7M    35.7M       0K       0K       0K       0K        7         see MALLOC ZONE table below
+Malloc Metadata                    512K     512K     512K       0K       0K       0K       0K        5         see MALLOC ZONE table below
+Malloc Metadata metadata          1216K     736K     736K       0K       0K       0K       0K        2         see MALLOC ZONE table below
+Malloc Nano metadata                32K      16K      16K       0K       0K       0K       0K        1         see MALLOC ZONE table below
+Malloc Small                      76.0M    50.5M    50.5M       0K       0K       0K       0K       27         see MALLOC ZONE table below
+Malloc Small (empty)              12.0M    4192K    4192K       0K       0K       0K       0K        5         see MALLOC ZONE table below
+Malloc Tiny                       4096K     224K     224K       0K       0K       0K       0K        1         see MALLOC ZONE table below
+OS Alloc Once                       32K      16K      16K       0K       0K       0K       0K        1 
+Stack                             10.1M     240K     240K       0K       0K       0K       0K        5 
+Stack Guard                       56.1M       0K       0K       0K       0K       0K       0K        5 
+Untagged                            16K      16K      16K       0K       0K       0K       0K        1 
+__AUTH                            3816K    3447K     127K       0K       0K       0K       0K      359 
+__AUTH_CONST                      57.9M    33.5M       0K       0K       0K       0K       0K      600 
+__CTF                               824      824       0K       0K       0K       0K       0K        1 
+__DATA                            20.4M    7318K     522K       0K       0K       0K       0K      606 
+__DATA_CONST                      28.2M    13.1M       0K       0K       0K       0K       0K      600 
+__DATA_DIRTY                      4366K    3908K    1003K       0K       0K       0K       0K      532 
+__FONT_DATA                        2352     2352       0K       0K       0K       0K       0K        1 
+__LINKEDIT                         1.6G    42.9M       0K       0K       0K       0K       0K        2 
+__OBJC_RO                        118.0M    58.2M       0K       0K       0K       0K       0K        1 
+__OBJC_RW                         2735K    2143K      47K       0K       0K       0K       0K        1 
+__TEXT                           745.2M   315.7M       0K       0K       0K       0K       0K      678 
+__TPRO_CONST                       132K     132K      64K       0K       0K       0K       0K        4 
+mapped file                       67.3M    3088K     272K       0K       0K       0K       0K       10 
+page table in kernel               545K     545K     545K       0K       0K       0K       0K        1 
+shared memory                     1392K     256K     256K       0K       0K       0K       0K       15 
+unused but dirty shlib __DATA      238K     238K     238K       0K       0K       0K       0K      178 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                            387.9G   592.6M   111.6M       0K       0K      32K       0K     3659 
+
+                                  VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                          SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                       =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x1013dc000      111.6M      71.9M      71.9M         0K     205007      39.0M      32.9M     46%      33
+LSBindingEvaluator_0x109ef0000        64K        64K        64K         0K          0         0K        64K    100%       2
+objc-class_rw_t_0x101490000           64K        64K        64K         0K       1206        28K        36K     56%       3
+QuartzCore_0x107e84000                16K        16K        16K         0K          1        384        16K     98%       1
+===========                       =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                              111.7M      72.1M      72.1M         0K     206214      39.0M      33.0M     46%      39
+

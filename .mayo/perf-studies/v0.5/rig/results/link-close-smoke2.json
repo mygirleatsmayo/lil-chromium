@@ -1,0 +1,172 @@
+{
+  "summary": {
+    "label": "smoke2",
+    "reps": 1,
+    "open": {
+      "near": {
+        "pass": "1/1",
+        "keyAccepted": "1/1",
+        "visibleAndTypeable": {
+          "n": 1,
+          "median": 127.5048828125,
+          "mean": 127.5048828125,
+          "min": 127.5048828125,
+          "max": 127.5048828125,
+          "p90": 127.5048828125,
+          "iqr": 0
+        },
+        "visibleSettled": {
+          "n": 1,
+          "median": 126.36908292770386,
+          "mean": 126.36908292770386,
+          "min": 126.36908292770386,
+          "max": 126.36908292770386,
+          "p90": 126.36908292770386,
+          "iqr": 0
+        },
+        "domFocus": {
+          "n": 1,
+          "median": 127.5048828125,
+          "mean": 127.5048828125,
+          "min": 127.5048828125,
+          "max": 127.5048828125,
+          "p90": 127.5048828125,
+          "iqr": 0
+        },
+        "preCreate": {
+          "n": 1,
+          "median": 1,
+          "mean": 1,
+          "min": 1,
+          "max": 1,
+          "p90": 1,
+          "iqr": 0
+        },
+        "winCreate": {
+          "n": 1,
+          "median": 27,
+          "mean": 27,
+          "min": 27,
+          "max": 27,
+          "p90": 27,
+          "iqr": 0
+        },
+        "frontRoundTrip": {
+          "n": 1,
+          "median": 44,
+          "mean": 44,
+          "min": 44,
+          "max": 44,
+          "p90": 44,
+          "iqr": 0
+        },
+        "viaCount": 0,
+        "raiseCount": 0
+      }
+    },
+    "close": {
+      "hover": {
+        "pass": "0/1",
+        "priorKeyAccepted": "1/1",
+        "priorKeyMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        },
+        "settledMs": {
+          "n": 0,
+          "median": null,
+          "mean": null,
+          "min": null,
+          "max": null,
+          "p90": null,
+          "iqr": null
+        }
+      }
+    }
+  },
+  "results": {
+    "label": "smoke2",
+    "reps": 1,
+    "open": {
+      "near": [
+        {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 126.36908292770386,
+          "tVisibleSettledMs": 126.36908292770386,
+          "tRafMs": 84.5048828125,
+          "tDomFocusMs": 127.5048828125,
+          "tVisibleAndTypeableMs": 127.5048828125,
+          "hops": {
+            "toSwOpenMs": 37.5048828125,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 44,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        }
+      ]
+    },
+    "close": {
+      "hover": [
+        {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 0,
+          "closeFocusPass": false,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E LIL E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 19.799072265625,
+          "tPriorActiveMs": 20.617919921875,
+          "tSettledMs": 32.0237500667572
+        }
+      ]
+    },
+    "rawRuns": [
+      {
+        "open": {
+          "layout": "near",
+          "i": 0,
+          "openFocusPass": true,
+          "keyAccepted": true,
+          "tFirstVisibleMs": 126.36908292770386,
+          "tVisibleSettledMs": 126.36908292770386,
+          "tRafMs": 84.5048828125,
+          "tDomFocusMs": 127.5048828125,
+          "tVisibleAndTypeableMs": 127.5048828125,
+          "hops": {
+            "toSwOpenMs": 37.5048828125,
+            "preCreateMs": 1,
+            "winCreateMs": 27,
+            "frontRoundTripMs": 44,
+            "usedVia": false,
+            "usedRaise": false
+          }
+        },
+        "close": {
+          "layout": "near",
+          "closeMethod": "hover",
+          "i": 0,
+          "closeFocusPass": false,
+          "beforeCloseOrder": "LIL E E2 X N1 N0",
+          "afterCloseOrder": "E LIL E2 X N1 N0",
+          "expectedAfterClose": "E E2 X N1 N0",
+          "priorKeyAccepted": true,
+          "tPriorKeyMs": 19.799072265625,
+          "tPriorActiveMs": 20.617919921875,
+          "tSettledMs": 32.0237500667572
+        }
+      }
+    ]
+  }
+}

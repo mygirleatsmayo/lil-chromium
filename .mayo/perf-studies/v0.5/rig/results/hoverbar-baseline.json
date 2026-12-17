@@ -1,0 +1,48 @@
+{
+  "label": "baseline",
+  "historyCount": 40000,
+  "reps": 5,
+  "loadHoverbarBeforeReveal": [
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "hoverRevealMs": {
+    "n": 0,
+    "median": null,
+    "mean": null,
+    "min": null,
+    "max": null,
+    "p90": null,
+    "iqr": null
+  },
+  "cmdLRevealMs": {
+    "n": 5,
+    "median": 603,
+    "mean": 605.8,
+    "min": 591,
+    "max": 630,
+    "p90": 619.2,
+    "iqr": 1
+  },
+  "firstSuggestionAfter200msPauseMs": {
+    "n": 5,
+    "median": 1203,
+    "mean": 1198.2,
+    "min": 1149,
+    "max": 1241,
+    "p90": 1230.2,
+    "iqr": 30
+  },
+  "subsequentKeySuggestionMs": {
+    "n": 5,
+    "median": 140,
+    "mean": 139.2,
+    "min": 137,
+    "max": 141,
+    "p90": 140.6,
+    "iqr": 2
+  }
+}

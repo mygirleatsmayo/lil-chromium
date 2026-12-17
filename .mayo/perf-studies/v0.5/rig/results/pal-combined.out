@@ -1,0 +1,95 @@
+{
+  "label": "ab-combined",
+  "historyCount": 40000,
+  "reps": 6,
+  "shortcutToVisibleMs": {
+    "n": 6,
+    "median": 47.883167147636414,
+    "mean": 46.71577791372935,
+    "min": 25.097666025161743,
+    "max": 79.16008400917053,
+    "p90": 65.83252108097076,
+    "iqr": 19.499458372592926
+  },
+  "keystrokeToFieldMs": {
+    "n": 6,
+    "median": 47.439104080200195,
+    "mean": 48.268909533818565,
+    "min": 42.92791700363159,
+    "max": 58.02020812034607,
+    "p90": 54.13656198978424,
+    "iqr": 5.813978850841522
+  },
+  "keystrokeToRowsLiveMs": {
+    "n": 6,
+    "median": 47.439104080200195,
+    "mean": 48.268909533818565,
+    "min": 42.92791700363159,
+    "max": 58.02020812034607,
+    "p90": 54.13656198978424,
+    "iqr": 5.813978850841522
+  },
+  "coldRefresh": {
+    "openIdx": 0,
+    "kind": "cold",
+    "visibleMs": 79.16008400917053,
+    "histSearchMs": 523.2000000476837,
+    "histSerMs": 60.799999952316284,
+    "histCount": 40000,
+    "histBytes": 7084408,
+    "delta": false,
+    "rowsSettledMs": 937.9609375,
+    "appPhysMB": 90,
+    "appPeakMB": 90,
+    "hostPhysMB": 4.02,
+    "hostPeakMB": 11
+  },
+  "warmRefresh": {
+    "searchMs": {
+      "n": 5,
+      "median": 0.7999999523162842,
+      "mean": 1.0000000476837159,
+      "min": 0.5,
+      "max": 2.200000047683716,
+      "p90": 1.6800000667572021,
+      "iqr": 0.2999999523162842
+    },
+    "replyBytes": {
+      "n": 5,
+      "median": 288,
+      "mean": 288,
+      "min": 288,
+      "max": 288,
+      "p90": 288,
+      "iqr": 0
+    },
+    "rowsSettledMs": {
+      "n": 5,
+      "median": 26.630126953125,
+      "mean": 26.439990234375,
+      "min": 17.015869140625,
+      "max": 41.1181640625,
+      "p90": 35.50166015625,
+      "iqr": 6.718017578125
+    },
+    "deltaCount": 5
+  },
+  "memory": {
+    "appFreshMB": 18,
+    "appAfterColdMB": 90,
+    "appAfterWarmMB": 90,
+    "appPeakMB": 113,
+    "appBeforeSettingsMB": 90,
+    "appSettingsOpenMB": 111,
+    "appSettingsClosed1MB": 110,
+    "appSettingsClosed2MB": 110,
+    "hostFreshMB": 3.94,
+    "hostAfterColdMB": 4.02,
+    "hostAfterWarmMB": 4,
+    "hostPeakMB": 11
+  },
+  "settingsLatency": {
+    "firstOpenMs": 266.1,
+    "reopenMs": 142.4
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "label": "idea-12",
+  "noExt": false,
+  "ordinaryTabsIpc": {
+    "storageLocalGet": 142,
+    "storageLocalSet": 0,
+    "storageSessionGet": 40,
+    "storageSessionSet": 0,
+    "contextMenusUpdate": 14,
+    "isEphemeral": 20,
+    "loadHoverbar": 0,
+    "idbOpen": 0,
+    "displayGetInfo": 0
+  },
+  "ordinaryTabs": {
+    "tabCount": 20,
+    "before": {
+      "rendererCount": 4,
+      "rendererPhysMB": 135.86,
+      "extRendererPhysMB": 107.45,
+      "gpuPhysMB": 57.44,
+      "browserPhysMB": 97.2,
+      "totalPhysMB": 457.68
+    },
+    "after": {
+      "rendererCount": 24,
+      "rendererPhysMB": 502.59,
+      "perRendererAvgMB": 20.94,
+      "extRendererPhysMB": 108.62,
+      "gpuPhysMB": 65.24,
+      "browserPhysMB": 117.95,
+      "totalPhysMB": 860.04
+    },
+    "deltaTotalMB": 402.37,
+    "deltaRendererMB": 366.73
+  },
+  "openLils": {
+    "baseMB": 482.13,
+    "snapshots": {
+      "1": {
+        "rendererCount": 5,
+        "rendererPhysMB": 153.54,
+        "extRendererPhysMB": 106.46,
+        "gpuPhysMB": 60.58,
+        "totalPhysMB": 498.22,
+        "deltaTotalMB": 16.1,
+        "deltaRendererMB": 11.8,
+        "deltaGpuMB": 4.98
+      },
+      "5": {
+        "rendererCount": 9,
+        "rendererPhysMB": 224.47,
+        "extRendererPhysMB": 103.71,
+        "gpuPhysMB": 73.16,
+        "totalPhysMB": 594.65,
+        "deltaTotalMB": 112.52,
+        "deltaRendererMB": 82.73,
+        "deltaGpuMB": 17.56
+      },
+      "10": {
+        "rendererCount": 14,
+        "rendererPhysMB": 317.96,
+        "extRendererPhysMB": 82.57,
+        "gpuPhysMB": 99.13,
+        "totalPhysMB": 713.87,
+        "deltaTotalMB": 231.75,
+        "deltaRendererMB": 176.22,
+        "deltaGpuMB": 43.53
+      }
+    },
+    "ipc": {
+      "storageLocalGet": 140,
+      "storageLocalSet": 40,
+      "storageSessionGet": 30,
+      "storageSessionSet": 30,
+      "contextMenusUpdate": 210,
+      "isEphemeral": 10,
+      "loadHoverbar": 0,
+      "idbOpen": 0,
+      "displayGetInfo": 0
+    }
+  },
+  "nappingLils": {
+    "baseMB": 482.13,
+    "snapshots": {
+      "1": {
+        "rendererCount": 13,
+        "rendererPhysMB": 295.92,
+        "extRendererCount": 5,
+        "extRendererPhysMB": 97.98,
+        "gpuPhysMB": 322.78,
+        "totalPhysMB": 940.78,
+        "deltaFromBaseMB": 458.65,
+        "deltaExtMB": -10.67,
+        "deltaGpuMB": 267.19,
+        "idb": {
+          "count": 1,
+          "totalKB": 46.3,
+          "avgKB": 46.3
+        }
+      },
+      "5": {
+        "rendererCount": 9,
+        "rendererPhysMB": 214.59,
+        "extRendererCount": 5,
+        "extRendererPhysMB": 111.85,
+        "gpuPhysMB": 247.99,
+        "totalPhysMB": 798.46,
+        "deltaFromBaseMB": 316.33,
+        "deltaExtMB": 3.2,
+        "deltaGpuMB": 192.39,
+        "idb": {
+          "count": 5,
+          "totalKB": 232.2,
+          "avgKB": 46.4
+        }
+      },
+      "10": {
+        "rendererCount": 4,
+        "rendererPhysMB": 105.08,
+        "extRendererCount": 1,
+        "extRendererPhysMB": 58.67,
+        "gpuPhysMB": 362.28,
+        "totalPhysMB": 747.19,
+        "deltaFromBaseMB": 265.06,
+        "deltaExtMB": -49.98,
+        "deltaGpuMB": 306.69,
+        "idb": {
+          "count": 10,
+          "totalKB": 465.1,
+          "avgKB": 46.5
+        }
+      }
+    }
+  },
+  "dragStorm": {
+    "normalWindow30Events": {
+      "storageLocalGet": 30,
+      "storageLocalSet": 0,
+      "storageSessionGet": 0,
+      "storageSessionSet": 0,
+      "contextMenusUpdate": 0,
+      "isEphemeral": 0,
+      "loadHoverbar": 0,
+      "idbOpen": 0,
+      "displayGetInfo": 0
+    },
+    "lilWindow30Events": {
+      "storageLocalGet": 29,
+      "storageLocalSet": 58,
+      "storageSessionGet": 0,
+      "storageSessionSet": 0,
+      "contextMenusUpdate": 0,
+      "isEphemeral": 0,
+      "loadHoverbar": 0,
+      "idbOpen": 0,
+      "displayGetInfo": 0
+    },
+    "chromeDiskWriteKB": 0
+  }
+}

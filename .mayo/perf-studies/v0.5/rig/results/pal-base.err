@@ -1,0 +1,11 @@
+[ab-base] Seeding throwaway Chrome profile with 40000 synthetic history items...
+[ab-base] Seeded 40000 URLs into throwaway History DB.
+[ab-base] LilChromiumApp fresh launch: phys=18.0MB peak=18.0MB
+[ab-base] lilchromium-host fresh: phys=3.94MB peak=3.94MB
+[ab-base] palette#0 (cold) vis=92.9ms search=453.5ms count=40000 bytes=7084366 delta=false app=112.0MB(pk 112.0) host=19.00MB(pk 21.00)
+[ab-base] palette#1 (warm) vis=57.7ms search=502.7ms count=40000 bytes=7084366 delta=false app=147.0MB(pk 147.0) host=31.00MB(pk 31.00)
+[ab-base] palette#2 (warm) vis=41.7ms search=528.0ms count=40000 bytes=7084366 delta=false app=158.0MB(pk 159.0) host=31.00MB(pk 31.00)
+[ab-base] palette#3 (warm) vis=44.3ms search=539.1ms count=40000 bytes=7084366 delta=false app=169.0MB(pk 170.0) host=31.00MB(pk 31.00)
+[ab-base] palette#4 (warm) vis=48.4ms search=405.7ms count=40000 bytes=7084366 delta=false app=182.0MB(pk 183.0) host=31.00MB(pk 31.00)
+[ab-base] palette#5 (warm) vis=29.1ms search=489.1ms count=40000 bytes=7084366 delta=false app=190.0MB(pk 190.0) host=31.00MB(pk 31.00)
+[ab-base] Settings: open1=184.5ms reopen=98.6ms | before=190.0MB open=215.0MB closed1=215.0MB closed2=215.0MB

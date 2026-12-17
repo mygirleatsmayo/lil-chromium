@@ -1,0 +1,8 @@
+[all] Built headless-driver in 20270ms; 40000 items (~6.76 MB JSON)
+[all] Fresh: driver=8.3603515625MB (heap 2.08MB) host=3.6572265625MB (heap 0.33MB)
+[all] open#0 (cold) ms=140.5 wire=7084408B(40000 items, delta=false) driver=67.0MB(pk 67.0) host=3.67MB(pk 10.00)
+[all] open#1 (warm) ms=0.7 wire=288B(1 items, delta=true) driver=68.0MB(pk 68.0) host=3.67MB(pk 10.00)
+[all] open#2 (warm) ms=0.5 wire=288B(1 items, delta=true) driver=68.0MB(pk 68.0) host=3.67MB(pk 10.00)
+[all] open#3 (warm+5new) ms=1.4 wire=1088B(6 items, delta=true) driver=68.0MB(pk 68.0) host=3.67MB(pk 10.00)
+[all] open#4 (warm) ms=0.5 wire=920B(5 items, delta=true) driver=68.0MB(pk 68.0) host=3.69MB(pk 10.00)
+[all] open#5 (warm) ms=0.4 wire=920B(5 items, delta=true) driver=68.0MB(pk 68.0) host=3.69MB(pk 10.00)
