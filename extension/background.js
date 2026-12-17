@@ -452,6 +452,7 @@ const everFocused = new Set(); // window ids that have had a focus event (creati
 // The latest focus event: { from, fromPrior: the prior context `from` had,
 // displaced: Promise<Map of the prior contexts the record replaced> }.
 let lastTransfer = null;
+let historyRecorded = Promise.resolve(); // one record at a time, in the order of the focus events
 
 // Explicit focus. Used after windows.create when a lil is asked to take focus.
 // A window Chromium already reports focused raises no event for the update,
@@ -570,7 +571,9 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   const skipHistory = explicitFocus.delete(windowId) || previous === windowId || lilsComingForward > 0;
   if (skipHistory) endTransferUnlessHandoff();
   else {
-    lastTransfer = { from: previous, fromPrior: knownPriorContext(previous), displaced: recordFocusHistory(windowId, previous) };
+    const record = () => recordFocusHistory(windowId, previous);
+    historyRecorded = historyRecorded.then(record, record);
+    lastTransfer = { from: previous, fromPrior: knownPriorContext(previous), displaced: historyRecorded };
   }
   const win = await safe(chrome.windows.get(windowId), "windows.get last-normal");
   focusTrace("focus-changed", async () => ({

@@ -248,6 +248,33 @@ test("a closing lil whose key macOS hands to an older lil leaves the history as 
   assert.deepEqual(priorContext(env, oldest), fixture("message-open-prior-context").priorContext);
 });
 
+test("two quick switches are recorded in the order the user made them", async () => {
+  const env = await bootInBackground();
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
+  const open = async (url) => {
+    await env.deliver({ type: "open", url, left: 10, top: 10 });
+    return lilAt(env, url);
+  };
+  const first = await open("https://first.example/");
+  const second = await open("https://second.example/");
+  await env.chrome.windows.update(normal.id, { focused: true });
+  await env.flush();
+
+  // Chromium's answer about the window the user left outlasts the second switch.
+  let answer;
+  const answered = new Promise((resolve) => (answer = resolve));
+  const { get } = env.chrome.windows;
+  env.chrome.windows.get = async (id) => (await answered, get(id));
+  void env.chrome.windows.update(first.id, { focused: true });
+  void env.chrome.windows.update(second.id, { focused: true });
+  await env.flush();
+  answer();
+  await env.flush();
+
+  assert.deepEqual(priorContext(env, second), { kind: "lil", windowId: first.id });
+  assert.deepEqual(priorContext(env, first), { kind: "normal-window", windowId: normal.id });
+});
+
 test("switching between ordinary windows reads nothing from storage, whatever lils are open", async () => {
   let reads = 0;
   const env = await bootInBackground({ storageGate: () => void reads++ });
