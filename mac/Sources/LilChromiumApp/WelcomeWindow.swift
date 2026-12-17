@@ -102,8 +102,8 @@ struct WelcomeView: View {
         }
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: isConnected) { connected in
-            if connected { announce("Connected to \(browserName)") }
+        .onChange(of: isConnected) {
+            if isConnected { announce("Connected to \(browserName)") }
         }
     }
 

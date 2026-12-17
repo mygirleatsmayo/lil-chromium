@@ -74,10 +74,8 @@ if [[ -n "${LIL_CHANNEL}" ]]; then
 fi
 
 # --- Icons -------------------------------------------------------------------
-# A channel build takes the same artwork in the channel's colors. The app icon
-# compiles to Assets.car for macOS 26 and later and an .icns for older ones.
-# actool ships with Xcode, not with the command-line tools, and takes absolute
-# paths only.
+# A channel build takes the same artwork in the channel's colors. actool ships
+# with Xcode, not with the command-line tools, and takes absolute paths only.
 ICON="${BUILD_DIR}/AppIcon.icon"
 rm -rf "${ICON}"
 cp -R "${REPO_ROOT}/brand/AppIcon.icon" "${ICON}"
@@ -88,7 +86,7 @@ fi
 if xcrun --find actool >/dev/null 2>&1; then
   xcrun actool "${ICON}" --app-icon AppIcon \
     --compile "${RESOURCES_DIR}" --platform macosx --target-device mac \
-    --minimum-deployment-target 13.0 \
+    --minimum-deployment-target 26.0 \
     --output-partial-info-plist "${BUILD_DIR}/icon.plist" --errors --warnings >/dev/null
 else
   echo "warning: no Xcode, so this build has no app icon" >&2
@@ -131,7 +129,7 @@ ${CHANNEL_PLIST}
 	<key>LilCommit</key>
 	<string>${COMMIT}</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>

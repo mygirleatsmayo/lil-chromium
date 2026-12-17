@@ -38,7 +38,7 @@ struct TintEditor: View {
                     .autocorrectionDisabled()
             }
         }
-        .onChange(of: reloadToken) { _ in
+        .onChange(of: reloadToken) {
             let value = offersNoTint ? committed : (committed ?? TintPreset.graphite.hex)
             model.seed(from: value)
         }
@@ -97,8 +97,6 @@ struct TintEditor: View {
         )
         .controlSize(.mini)
         .frame(width: chipSize * 2, height: chipSize)
-        // Before macOS 26 a minimal well draws a rectangle of at least 38x17.
-        .clipShape(Capsule())
         .overlay {
             Capsule().strokeBorder(selected ? Color.primary : Color.clear, lineWidth: 2)
         }
