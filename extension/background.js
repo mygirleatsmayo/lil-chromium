@@ -434,7 +434,7 @@ async function storedPriorContext(windowId) {
 
 // LILFOCUS: let the diagnostic seam tell lils from ordinary windows without
 // exporting the registry to it.
-focusTraceInit({ isLil: (windowId) => isEphemeralWindow(windowId) });
+focusTraceInit({ isLil: isEphemeralWindow });
 
 // Focus history (ADR-0004, issue #31). A lil follows ordinary macOS focus
 // history as if it were its own app: each time the user brings a registered

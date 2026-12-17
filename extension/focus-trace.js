@@ -209,13 +209,6 @@ async function focusTraceWindows(extra) {
   } catch (_) {
     all = [];
   }
-  const isLil = async (windowId) => {
-    try {
-      return await focusTraceIsLil(windowId);
-    } catch (_) {
-      return false;
-    }
-  };
   const windows = await Promise.all(
     all
       .filter((win) => win && win.id !== undefined)
@@ -225,7 +218,7 @@ async function focusTraceWindows(extra) {
         focused: !!win.focused,
         state: win.state,
         incognito: !!win.incognito,
-        isLil: await isLil(win.id),
+        isLil: await focusTraceIsLil(win.id).catch(() => false),
         bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
       }))
   );
