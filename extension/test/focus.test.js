@@ -306,6 +306,13 @@ test("the red button of a window that isn't the focused lil moves no focus", asy
   assert.deepEqual(requests(env, "restore-focus"), []);
 });
 
+test("a close request racing a move out of a lil cannot close the ordinary window", async () => {
+  const env = await boot();
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
+  await env.message({ action: "closeWindow" }, sender(normal));
+  assert.ok(env.windows().some((w) => w.id === normal.id));
+});
+
 test("only documents in a lil get the close key", async () => {
   const env = await bootInBackground();
   const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });
@@ -313,9 +320,11 @@ test("only documents in a lil get the close key", async () => {
   const lil = lilAt(env, "https://example.com/from-mail");
 
   await env.committed({ tabId: normal.tabs[0].id, documentId: "ordinary" });
-  await env.committed({ tabId: lil.tabs[0].id, documentId: "page" });
+  await env.committed({ tabId: lil.tabs[0].id, url: lil.tabs[0].url, documentId: "page" });
   await env.committed({ tabId: lil.tabs[0].id, frameId: 7, documentId: "frame" });
   await env.flush();
+  const overlays = env.journal().filter((e) => e.files?.includes("overlay.js"));
+  assert.deepEqual(overlays.map((e) => [e.tabId, ...e.target.documentIds]), [[lil.tabs[0].id, "page"]]);
   const watched = env.journal().filter((e) => e.files?.includes("close-key.js"));
   assert.deepEqual(JSON.parse(JSON.stringify(watched.map((e) => e.target.documentIds))), [["page"], ["frame"]]);
 });
@@ -325,7 +334,7 @@ test("⌘W closes through the worker unless the page or a dead extension claims 
   function press(event, runtimeId = "lil") {
     const sent = [];
     let onKeydown;
-    const chrome = { runtime: { id: runtimeId, sendMessage: (msg) => sent.push(msg.action) } };
+    const chrome = { runtime: { id: runtimeId, onMessage: { addListener() {} }, sendMessage: (msg) => sent.push(msg.action) } };
     vm.runInNewContext(source, { chrome, addEventListener: (_, listener) => (onKeydown = listener) });
     const key = { key: "w", metaKey: true, isTrusted: true, defaultPrevented: false, ...event };
     key.preventDefault = () => (key.defaultPrevented = true);

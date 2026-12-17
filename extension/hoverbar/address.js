@@ -2,10 +2,8 @@
 // (an omnibox) while it is edited.
 
 function createAddress({ root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
-  const DEBOUNCE_MS = 120;
   let suggestions = []; // [{type: "history"|"search", url?, title, detail?, query?}]
   let chosen = -1;
-  let debounce = null;
   let asked = 0;
   let shown = ""; // the address the display holds
 
@@ -22,6 +20,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
 
   function edit() {
     onEdit();
+    void send({ action: "warmOmnibox" });
     display.classList.add("hidden");
     input.classList.remove("hidden");
     input.value = location.href;
@@ -43,10 +42,8 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
 
   // --- Suggestions ---------------------------------------------------------
 
-  // Closing, by any path, drops any reply still pending and any query still
-  // waiting out the debounce.
+  // Closing, by any path, drops any reply still pending.
   function close() {
-    clearTimeout(debounce);
     asked++;
     suggestions = [];
     choose(-1);
@@ -147,13 +144,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
     if (index >= 0) go(index);
   });
 
-  input.addEventListener("input", () => {
-    clearTimeout(debounce);
-    // Only a relay query waits out the debounce. An emptied field closes
-    // suggestions now, so no reply still pending can reopen them.
-    if (typedQuery()) debounce = setTimeout(query, DEBOUNCE_MS);
-    else close();
-  });
+  input.addEventListener("input", query);
   input.addEventListener("blur", stop);
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return; // Return and the arrows belong to the input method

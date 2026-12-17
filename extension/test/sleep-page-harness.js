@@ -192,6 +192,7 @@ export async function mountSleepPage(options = {}) {
     },
   };
 
+  const revoked = [];
   const sandbox = {
     window,
     document,
@@ -203,7 +204,7 @@ export async function mountSleepPage(options = {}) {
     clearTimeout: clock.clearTimeout,
     queueMicrotask,
     // The page only builds object URLs and parses query strings.
-    URL: { createObjectURL: () => "blob:stub", revokeObjectURL() {} },
+    URL: { createObjectURL: () => "blob:stub", revokeObjectURL: (url) => revoked.push(url) },
     URLSearchParams,
     Date,
     Math,
@@ -251,6 +252,7 @@ export async function mountSleepPage(options = {}) {
     document,
     chrome,
     indexedDB,
+    revoked,
     sleepPath: SLEEP_PAGE_PATH,
     wakeMessages,
     navigatedTo() {

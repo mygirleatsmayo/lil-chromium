@@ -780,6 +780,9 @@ export function createChrome(options = {}) {
         },
       },
       session: {
+        async getKeys() {
+          return Object.keys(session);
+        },
         async get(keys) {
           return structuredClone(readStorage(session, keys));
         },

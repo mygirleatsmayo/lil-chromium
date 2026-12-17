@@ -8,10 +8,24 @@
 // verified: Chrome 159 on macOS 27, 2026-12-15 — an extension popup's page gets
 // ⌘W before the browser does, and preventDefault() keeps the window open.
 
-addEventListener("keydown", (event) => {
-  if (event.key.toLowerCase() !== "w" || !event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.defaultPrevented || !event.isTrusted) return;
-  if (!chrome.runtime?.id) return; // an updated extension left this copy behind; the browser closes the lil
-  event.preventDefault();
-  chrome.runtime.sendMessage({ action: "closeWindow" });
-});
+(() => {
+  // An attached or restored frame can already have the key. Keep one copy,
+  // and give the key back when its tab leaves the lil.
+  if (globalThis.__lilChromiumCloseKey) return;
+  globalThis.__lilChromiumCloseKey = true;
+  function leave(msg) {
+    if (msg.action !== "recheckEphemeral") return;
+    removeEventListener("keydown", close);
+    chrome.runtime.onMessage.removeListener(leave);
+    delete globalThis.__lilChromiumCloseKey;
+  }
+  function close(event) {
+    if (event.key.toLowerCase() !== "w" || !event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || !event.isTrusted) return;
+    if (!chrome.runtime?.id) return; // an updated extension left this copy behind; the browser closes the lil
+    event.preventDefault();
+    chrome.runtime.sendMessage({ action: "closeWindow" });
+  }
+  chrome.runtime.onMessage.addListener(leave);
+  addEventListener("keydown", close);
+})();

@@ -222,7 +222,10 @@ test("a filled star edits: Done saves the name, Escape keeps it as it was, Remov
 test("only a page in a lil asks for the hoverbar's files, and once", async () => {
   const outside = await mount({}, { ephemeral: false });
   assert.deepEqual(sent(outside, "loadHoverbar"), []);
-  const inside = await mount();
+  const inside = await mount({}, { reveal: false });
+  assert.deepEqual(sent(inside, "loadHoverbar"), []);
+  await inside.reveal();
+  await inside.reveal();
   assert.equal(sent(inside, "loadHoverbar").length, 1);
 });
 
