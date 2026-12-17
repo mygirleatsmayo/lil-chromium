@@ -100,7 +100,7 @@ Reviewed `3758dd2`. Findings for the last fix round, with R9 and R10:
 
 - S17 · `extension/hoverbar/bookmark.js:64`: a bookmark refresh while the editor is open can make Save or Remove act on another bookmark for the same page · fix · The editor acts on the bookmark it opened with.
 - S18 · `PaletteHintView.swift:167`, `PaletteController.swift:558`: the keyboard cannot reach Allow Access in the palette · fix · A key reaches it, and the palette shows that key the way it shows its other keys.
-- S19 · `Makefile:22`: `make -j next` can install before the build ends · fix · Both install targets keep the order build, app, host.
+- S19 · `Makefile:22`: `make -j next` can install before the build ends · won't-fix: no one runs these targets in parallel, and Next is only a side-by-side copy for tests
 - S20 · `FaviconCache.swift:146`: an icon still loading when its site's last page is removed can be saved again · won't-fix: the icon must be loading at that moment, and a row on screen has usually loaded it
 - S21 · `RelayClient.swift:204`, `extension/test/file-access.test.js:117`: the Allow Access message has no shared fixture · fix · Both suites read one fixture (`docs/MESSAGES.md`).
 - S22 · `extension/background.js:29`: the extension finds its channel from its display name · won't-fix: `scripts/channel.sh` sets that name and the host together, and no rename is planned
