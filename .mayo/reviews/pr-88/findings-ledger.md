@@ -16,3 +16,11 @@ Fixed point `origin/main` (`f285845`). Full review of `d2b2fd6`: [Standards](htt
 - S6 · `.github/workflows/check.yml` · fix · One CI job sets up Node and installs dependencies for both the extension tests and lint.
 - S7, P2 · `AGENTS.md` · fix · The version line says only what the check can't (the app and extension share `version`; the build number is the commit count) and points to the check. The Validate line includes `pnpm lint`.
 - P3 · runtime changes in `119b4bc` · won't-fix: mygirleatsmayo accepted them after the [runtime review](https://github.com/mygirleatsmayo/lil-chromium/pull/88#issuecomment-7810141028).
+
+## Remediation round 1
+
+Reviewed `d2b2fd6...ad357f9` ([report](https://github.com/mygirleatsmayo/lil-chromium/pull/88#issuecomment-7811422753)). S1, S2, S3, S5, S6, S7, and P2 are resolved. S4 and P1 are partly resolved: `scripts/bundle-app.sh` lists what the bundle contains but did not point to `SHIPPED`.
+
+- R1 · `eslint.config.js` ignores · fix · `pnpm lint` and the pre-commit hook lint only source, never the extension copies in build output.
+
+Both are small, so the orchestrator fixed them: `bundle-app.sh` now points to `SHIPPED`, and lint skips `mac/build/` and `mac/.build/`. `pnpm lint` went from 906 errors to clean with build output present.
