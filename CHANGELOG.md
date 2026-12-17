@@ -1,8 +1,8 @@
 # Changelog
 
-## v0.5 - unreleased
+## v0.5.7 - 2026-12-17
 
-*A lil comes to the front alone, and goes away the same way.*
+*Lils arrive alone, and leave the same way.*
 
 ### Focus
 - **Only the lil comes forward.** Open a link from any app: your other browser windows stay where they are, on every display.
