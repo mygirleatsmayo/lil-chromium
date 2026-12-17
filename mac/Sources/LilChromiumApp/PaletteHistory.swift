@@ -78,11 +78,11 @@ final class PaletteHistory {
         onChange?()
     }
 
-    /// A failed or timed-out refresh keeps the snapshot the palette has. With
-    /// none, say why.
+    /// Keep the snapshot for a retry. A browser could have cleared its
+    /// history just before quitting, so a failure can't confirm old rows.
     private func refreshFailed(_ ticket: PaletteModel.RefreshTicket) {
         guard model.isNewest(ticket) else { return }
-        model.refreshFailed()
+        model.outage = .primaryOutage()
         onChange?()
     }
 
@@ -150,9 +150,9 @@ final class PaletteHistory {
             failure = removals.count == 1
                 ? "Couldn’t remove “\(removals[0].name)”. Try again."
                 : "Couldn’t remove \(removals.count) items. Try again."
-            // Chrome deletes each URL separately. A refused URL does not
-            // restore its siblings, so recheck before showing this site again.
-            if removals.first?.browser == model.source && (removals.count > 1 || removals[0].urls.count > 1) {
+            // A timeout can lose a successful reply. Chrome can also remove
+            // just some of a site's URLs. Show only what is still there.
+            if removals.first?.browser == model.source {
                 refresh()
             } else {
                 onChange?()

@@ -133,7 +133,9 @@ struct PaletteRemovalTests {
     @MainActor func aFailedDeleteBringsTheRowsBack() async throws {
         let model = model()
         try await confirmation { asked in
-            let history = PaletteHistory(model: model, fetch: { _ in throw CancellationError() }, delete: { urls, browser in
+            let history = PaletteHistory(model: model, fetch: { _ in
+                RelayClient.HistoryWindow(browser: "helium", result: HistoryResultMessage(id: "1", items: site))
+            }, delete: { urls, browser in
                 #expect(urls.count == 2)
                 #expect(browser == "helium")
                 asked()
@@ -228,7 +230,20 @@ struct PaletteOpeningTests {
 
 struct PaletteStatusTests {
 
-    @Test("An outage shows only while there is no snapshot at all")
+    @Test("An outage after a browser clears history and quits cannot reveal cached rows")
+    func unconfirmedSnapshot() {
+        let model = model()
+        _ = model.beginRefresh()
+        model.outage = .browserClosed(name: "Helium")
+        #expect(model.status(for: "", rows: []) == .browserClosed(name: "Helium"))
+        #expect(model.rows(for: "").isEmpty)
+        #expect(model.copy().results(for: "exam").autocompleteOrigin == nil)
+        #expect(!model.snapshot.origins.isEmpty)
+        install([], in: model)
+        #expect(model.status(for: "", rows: []) == .noHistory(windowDays: 90))
+    }
+
+    @Test("An outage never covers a confirmed snapshot")
     func outageNeverCoversASnapshot() {
         let model = PaletteModel()
         #expect(model.status(for: "", rows: []) == .loading)

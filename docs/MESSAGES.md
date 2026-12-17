@@ -27,4 +27,6 @@ For the palette’s uncapped, empty-text `history-query`, the app sends the last
 
 A missing or stale cursor, an older component, a changed window, a deletion, or a visit synced from before the last search boundary gets a full window. A reply without `delta: true` always replaces the snapshot.
 
+If every browser fails to answer, the palette keeps its snapshot for a retry but hides its rows and completions. The user might have cleared history just before closing the browser.
+
 With no port, the host answers `history-query` and `history-delete` itself with `error: "extension-disconnected"`.

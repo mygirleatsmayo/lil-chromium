@@ -28,11 +28,11 @@ struct PaletteRow: Equatable {
 /// The line the palette shows in place of history rows, when it has none. Each
 /// names one reason and offers at most one action.
 enum PaletteStatus: Equatable {
-    /// The first snapshot is on its way.
+    /// The browser is checking the history window.
     case loading
-    /// There is no snapshot, and the browser that would give one isn't running.
+    /// The browser that could confirm the snapshot isn't running.
     case browserClosed(name: String)
-    /// There is no snapshot, and the browser runs without the extension.
+    /// The browser is running without a connected extension.
     case disconnected(name: String)
     /// The snapshot is empty.
     case noHistory(windowDays: Int)
@@ -212,15 +212,15 @@ struct PaletteReturnChord: OptionSet, Equatable, Sendable {
 final class PaletteModel {
 
     // A page might have been deleted in the browser while the palette was
-    // closed. Never flash the previous rows or complete to one during a read.
+    // closed. Keep the last snapshot for merging, but don't display it or
+    // complete to a page until a browser has confirmed the window.
     private(set) var snapshot: Ranking.HistoryIndex = .empty
-    private var refreshing = false
-    var index: Ranking.HistoryIndex { refreshing ? .empty : snapshot }
+    private var awaitingConfirmation = false
+    var index: Ranking.HistoryIndex { awaitingConfirmation ? .empty : snapshot }
 
     /// The browser the snapshot came from; nil until one lands.
     private(set) var source: String?
-    /// Why there is no snapshot, once a refresh failed. Never shown over a
-    /// snapshot, however old.
+    /// Why no browser could confirm the current window.
     var outage: PaletteStatus?
     /// `history.windowDays`, for the empty-history line.
     var windowDays = HistoryConfig.defaults.windowDays
@@ -262,7 +262,8 @@ final class PaletteModel {
     private var newestRanking = 0
 
     func beginRefresh() -> RefreshTicket {
-        refreshing = true
+        awaitingConfirmation = true
+        outage = nil
         newestRefresh += 1
         return RefreshTicket(number: newestRefresh)
     }
@@ -272,18 +273,13 @@ final class PaletteModel {
     @discardableResult
     func install(_ index: Ranking.HistoryIndex, from ticket: RefreshTicket, browser: String = "") -> Bool {
         guard ticket.number == newestRefresh else { return false }
-        refreshing = false
+        awaitingConfirmation = false
         snapshot = index
         source = browser
         outage = nil
         removals.snapshotInstalled(refresh: ticket.number)
         updateRemoved()
         return true
-    }
-
-    func refreshFailed() {
-        refreshing = false
-        if source == nil { outage = .primaryOutage() }
     }
 
     /// Whether `ticket`'s refresh is still the newest.
@@ -482,8 +478,7 @@ final class PaletteModel {
     func status(for query: String, rows: [PaletteRow]) -> PaletteStatus? {
         let isOpening = query.trimmingWhitespace().isEmpty
         if rows.contains(where: { $0.kind == .history }) || (isOpening && config.opening == .empty) { return nil }
-        if refreshing { return .loading }
-        if source == nil { return outage ?? .loading }
+        if awaitingConfirmation || source == nil { return outage ?? .loading }
         if isOpening { return .noHistory(windowDays: windowDays) }
         return rows.first?.kind == .search ? .noMatch : nil
     }
