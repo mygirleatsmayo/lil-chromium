@@ -14,7 +14,7 @@ Isolated benchmark suite for `lil chromium` (macOS menu-bar app, native messagin
 Run from the `lil-chromium` repo/worktree root:
 
 ```bash
-RIG="/private/tmp/claude-501/-Users-mygirleatsmayo-projects-t3-worktrees-lil-chromium-t3-428be854-6cb3738ec42e9089/c4b384cd-5f4d-4352-8d6d-539574c6bd15/scratchpad/perf-rig"
+RIG="$PWD/.mayo/perf-studies/v0.5/rig"
 
 # Build release Swift binaries + stage extension + install /Applications/Lil Chromium Perf.app
 "$RIG/channel-perf.sh" install
@@ -50,7 +50,7 @@ node scripts/ranking-timing.mjs
 
 All screen benchmarks run a `ScreenGuard` (`HIDIdleTime` check + frontmost-window verification) and use direct `CGEvent` injection via `bin/perf-probe` (compiled from `probe.swift`) so timings exclude CLI/automation overhead.
 
-Compile helper binaries once if needed (`bin/` already contains built binaries):
+Compile the helper binaries once (`bin/` is not kept in the repo):
 
 ```bash
 swiftc -O "$RIG/probe.swift" -framework AppKit -framework CoreGraphics -framework ApplicationServices -framework IOKit -o "$RIG/bin/perf-probe"

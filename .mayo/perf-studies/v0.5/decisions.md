@@ -83,13 +83,13 @@ Settled by the study or by the lead. Take these as given unless the code proves 
 
 ## Using the rig
 
-- `perf-study/rig/README.md` explains it. Give `channel-perf.sh` your own checkout as its second argument (`channel-perf.sh install "$PWD"`); without it, it builds the study's worktree.
+- `rig/README.md` explains it. Give `channel-perf.sh` your own checkout as its second argument (`channel-perf.sh install "$PWD"`); without it, it builds the checkout you run it from.
 - Headless benchmarks only. The lead runs the ones that need the screen.
 - It installs an isolated `perf` app into `/Applications` and `~/.lilchromium-perf`. That is the one exception to the rule against touching those places.
 - Only one job can use it at a time, or the numbers are worthless. Take the lock first, and release it when done:
 
 ```bash
-L=/Users/mygirleatsmayo/projects/t3-worktrees/lil-chromium/t3-4d5a7273-0b37746805021978/.rig-lock
+L="${TMPDIR:-/tmp}/lil-perf-rig.lock"
 until mkdir "$L" 2>/dev/null; do sleep 15; done
 # channel-perf.sh install "$PWD" … benchmark … channel-perf.sh uninstall
 rmdir "$L"

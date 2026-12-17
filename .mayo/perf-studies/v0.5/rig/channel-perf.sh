@@ -10,7 +10,7 @@ set -euo pipefail
 
 RIG_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 CMD="${1:-}"
-REPO_ROOT="${2:-/Users/mygirleatsmayo/projects/t3-worktrees/lil-chromium/t3-4d5a7273-0b37746805021978}"
+REPO_ROOT="${2:-$(git rev-parse --show-toplevel)}"
 
 APP_NAME="Lil Chromium Perf"
 DISPLAY_NAME="Lil Chromium Perf"

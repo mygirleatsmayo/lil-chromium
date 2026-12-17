@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 
 export const RIG_DIR = path.dirname(new URL(import.meta.url).pathname);
-export const REPO_ROOT = "/Users/mygirleatsmayo/projects/t3-worktrees/lil-chromium/t3-4d5a7273-0b37746805021978";
 export const PERF_APP = "/Applications/Lil Chromium Perf.app";
 export const PERF_BUNDLE = "com.lilchromium.perf";
 export const PERF_STATE = path.join(os.homedir(), ".lilchromium-perf");

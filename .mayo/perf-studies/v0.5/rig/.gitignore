@@ -1,0 +1,4 @@
+# Built or staged by the rig, never kept.
+bin/
+stage-*/
+variants/
