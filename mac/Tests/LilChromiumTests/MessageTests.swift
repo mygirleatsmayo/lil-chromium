@@ -60,6 +60,11 @@ struct MessageTests {
         #expect(try jsonObject(LilCodec.encode(sent)) as NSDictionary == wire as NSDictionary)
     }
 
+    @Test func allowAccessSendsOnlyTheRequestType() throws {
+        let wire = try jsonObject(Fixture.data("message-open-extension-details"))
+        #expect(try jsonObject(LilCodec.encode(LilMessage.openExtensionDetails)) as NSDictionary == wire as NSDictionary)
+    }
+
     @Test func openCarriesTheExternalAppThatPrecededTheLil() throws {
         let msg = try Fixture.decode(OpenMessage.self, from: "message-open-prior-context")
 

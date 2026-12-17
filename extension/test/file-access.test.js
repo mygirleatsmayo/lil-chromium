@@ -117,7 +117,7 @@ test("Allow Access opens the settings page in the normal window and closes its l
 test("the palette's Allow Access opens extension details without closing a lil", async () => {
   const env = await bootDenied();
   await env.deliver(fixture("message-open-legacy"));
-  await env.deliver({ type: "open-extension-details" });
+  await env.deliver(fixture("message-open-extension-details"));
   assert.deepEqual(env.windows().map(urlOf), [fixture("message-open-legacy").url, DETAILS]);
 });
 

@@ -204,7 +204,7 @@ enum RelayClient {
     /// The access switch belongs to the browser that refused the request.
     static func openExtensionDetails(in browser: String) async throws {
         try await offConcurrencyPool {
-            let message = LilMessage(type: MessageType.openExtensionDetails.rawValue)
+            let message = LilMessage.openExtensionDetails
             let fd = try connect(path: LilPaths.socketPath(forBrowser: browser), timeoutMs: 300)
             defer { Darwin.close(fd) }
             guard writeAll(fd, try LilCodec.encodeLine(message)) else { throw RelayError.writeFailed }

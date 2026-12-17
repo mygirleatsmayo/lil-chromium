@@ -97,6 +97,8 @@ public enum PriorContext: Codable, Equatable, Sendable {
 
 /// Minimal envelope: decode just enough to route/dispatch, ignore the rest.
 public struct LilMessage: Codable, Sendable {
+    public static let openExtensionDetails = LilMessage(type: MessageType.openExtensionDetails.rawValue)
+
     public let type: String
     public let id: String?
 
