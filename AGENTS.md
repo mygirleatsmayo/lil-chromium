@@ -11,7 +11,7 @@ lil chromium: a macOS menu-bar agent (the system default browser) that opens lin
 - Source of truth: the `main` worktree owns `docs/`, `.mayo/`, `GLOSSARY.md`, and this `AGENTS.md`; land them on `main` too, never only on a trial or release worktree.
 - Review rules: `CODING_STANDARDS.md`.
 - Validate with `swift test` in `mac/` (behavior tests for config, messages, routing, URL intent, and the palette) and `pnpm test` (extension suite: production service worker in Node, no browser). Fixtures live in the repo-root `fixtures/`, shared by both suites. `make app` is the release build. `make install` goes further: it replaces the live app in /Applications and rewrites every browser's native-host manifest.
-- `version_name` in `extension/manifest.json` is the build the hoverbar's caret menu shows, so a live check can tell which build runs. Nothing generates it; name a new build with a new `version` or a descriptive PR slug (`0.4.2-palette-hoverbar`).
+- Every PR that changes shipped extension files (`extension/` outside `extension/test/`) raises `version` in `extension/manifest.json`, three-number SemVer, and sets `version_name` to that version plus a slug for the PR (`0.5.7-lint`). The hoverbar's caret menu shows `version_name`, so a live check can tell which build runs. CI enforces both (`scripts/check-version.mjs`).
 - Never overwrite mygirleatsmayo's human-facing prose.
 
 ## mayo SDLC
