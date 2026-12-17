@@ -46,8 +46,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// below it.
     private var topLeft = NSPoint.zero
 
-    /// "URL copied", for as long as it shows.
-    private var copied: Task<Void, Never>?
+    /// What just happened ("URL copied"), for as long as it shows.
+    private var note: (text: String, timer: Task<Void, Never>)?
 
     /// What VoiceOver last heard, so results that leave the selected row as it
     /// was say nothing.
@@ -129,7 +129,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         guard isOpen else { return }
         isOpen = false
         cancelPendingRank()
-        endCopiedNote()
+        endNote()
         actions.close(returningTo: nil)
         panel.disappear()
         history.paletteClosed()
@@ -330,8 +330,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     /// and says what just happened to the history. With neither, it is gone.
     private func refreshFooter() {
         let undoable = model.undoableRemoval
-        let message = copied != nil ? "URL copied" : undoable.map { "Removed \($0.name)" } ?? history.failure
-        content.footer.show(message: message, undo: undoable != nil && copied == nil)
+        let message = note?.text ?? undoable.map { "Removed \($0.name)" } ?? history.failure
+        content.footer.show(message: message, undo: undoable != nil && note == nil)
         content.footer.returnHint.show(returnAction(chord: currentReturnChord)?.hint)
         content.footer.actionsHint.isHidden = rows.isEmpty
         content.footer.isHidden = rows.isEmpty && message == nil
@@ -368,8 +368,24 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
             visibleFrame: panel.screen?.visibleFrame ?? panel.frame,
             primaryHeight: OpenRouter.primaryScreen?.frame.height ?? panel.frame.maxY
         )
-        close()
-        OpenRouter.open(action.url, left: origin.left, top: origin.top, incognito: action.incognito)
+        guard action.incognito else {
+            close()
+            return OpenRouter.open(action.url, left: origin.left, top: origin.top)
+        }
+        // The palette stays until a browser takes the link, because it is the
+        // only place to say that none did.
+        Task {
+            do {
+                try await OpenRouter.openIncognito(action.url, left: origin.left, top: origin.top)
+                close()
+            } catch {
+                show(note: incognitoFailure(.primaryOutage()), for: .seconds(5))
+            }
+        }
+    }
+
+    private func incognitoFailure(_ outage: PaletteStatus) -> String {
+        if case .browserClosed(let name) = outage { "Open \(name) first to use incognito" } else { outage.text }
     }
 
     /// Return variants share the `insertNewline:` selector. AppKit flags are
@@ -463,20 +479,25 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     private func copy(_ address: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(address, forType: .string)
-        copied?.cancel()
-        copied = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
-            self.endCopiedNote()
-            self.refreshFooter()
-        }
-        refreshFooter()
-        panel.announce("URL copied")
+        show(note: "URL copied", for: .seconds(2))
     }
 
-    private func endCopiedNote() {
-        copied?.cancel()
-        copied = nil
+    private func show(note text: String, for duration: Duration) {
+        guard isOpen else { return }
+        endNote()
+        note = (text, Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self else { return }
+            self.endNote()
+            self.refreshFooter()
+        })
+        refreshFooter()
+        panel.announce(text)
+    }
+
+    private func endNote() {
+        note?.timer.cancel()
+        note = nil
     }
 
     // MARK: - Remove from History (issue #57)
@@ -485,7 +506,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     private func remove(_ removal: PaletteRemoval) {
         let next = rows.firstIndex(of: removal.row).map { $0 + 1 } ?? rows.count
         history.remove(removal)
-        endCopiedNote()
+        endNote()
         rankNow(selecting: selection.selected > 0 && rows.indices.contains(next) ? rows[next] : nil)
         panel.announce("Removed \(removal.name)")
     }

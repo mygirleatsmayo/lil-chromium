@@ -69,11 +69,8 @@ enum OpenRouter {
     }
 
     /// Open a URL at explicit Chrome coordinates (used by the palette, anchored
-    /// to the panel's position). Relay-first with Chrome fallback. `incognito`
-    /// (palette ⌘-Enter) is carried on the relay `open` message; the direct-
-    /// launch fallback cannot honor it (no extension in the loop), so an
-    /// incognito open that finds no relay degrades to a normal browser launch.
-    @MainActor static func open(_ urlString: String, left: Int, top: Int, incognito: Bool = false) {
+    /// to the panel's position). Relay-first with Chrome fallback.
+    @MainActor static func open(_ urlString: String, left: Int, top: Int) {
         // Capture before the relay can ask Chromium to create/focus the lil.
         // A browser-focused prior context is identified more precisely by the
         // extension; this native value starts the lil's focus history only
@@ -85,13 +82,12 @@ enum OpenRouter {
                     url: urlString,
                     left: left,
                     top: top,
-                    incognito: incognito,
                     priorContext: priorContext
                 )
                 // Success: the host is up. (When its extension cannot take the
-                // link, the host opens it in its own browser — an incognito one
-                // it drops — so a successful socket write is sufficient: no
-                // separate ping needed on the hot path.)
+                // link, the host opens it in its own browser, so a successful
+                // socket write is sufficient: no separate ping needed on the
+                // hot path.)
                 return
             } catch {
                 // Relay down: fall back to launching a browser directly.
@@ -99,6 +95,16 @@ enum OpenRouter {
                     fallbackOpenInBrowser(urlString)
                 }
             }
+        }
+    }
+
+    /// Open a URL in an incognito lil (palette ⌘-Enter), or throw when no relay
+    /// takes it. There is no fallback: a browser launched directly would open a
+    /// normal window, which keeps the link in its history.
+    @MainActor static func openIncognito(_ urlString: String, left: Int, top: Int) async throws {
+        let priorContext = externalPriorContext()
+        try await RelayClient.offConcurrencyPool {
+            try RelayClient.sendOpen(url: urlString, left: left, top: top, incognito: true, priorContext: priorContext)
         }
     }
 

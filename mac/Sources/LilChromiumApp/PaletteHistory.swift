@@ -65,11 +65,7 @@ final class PaletteHistory {
     /// none, say why.
     private func refreshFailed(_ ticket: PaletteModel.RefreshTicket) {
         guard model.isNewest(ticket), model.source == nil else { return }
-        let config = LilConfig.load()
-        let name = ContextPayload.displayName(forSlug: config.primaryBrowser, in: config)
-        let isRunning = BrowserTable.bundleId(forSlug: config.primaryBrowser)
-            .map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } ?? false
-        model.outage = isRunning ? .disconnected(name: name) : .browserClosed(name: name)
+        model.outage = .primaryOutage()
         onChange?()
     }
 

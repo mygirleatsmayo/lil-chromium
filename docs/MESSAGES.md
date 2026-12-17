@@ -9,7 +9,7 @@ Only what the JSON cannot show: sender, receiver, reply, and what happens on sil
 
 | Type | From → to | Reply | Rule |
 |---|---|---|---|
-| `open` | app → extension | none | First routed socket that takes the write. If that host's extension cannot take the link, the host opens it in its own browser, or drops it when `incognito`. With no socket, the app launches the URL by bundle ID (Primary, then the catalog), without `incognito`. A `priorContext.pid` other than `context.browserPid` means the user was in another app. |
+| `open` | app → extension | none | First routed socket that takes the write. If that host's extension cannot take the link, the host opens it in its own browser, or drops it when `incognito`. With no socket, the app launches the URL by bundle ID (Primary, then the catalog), or opens nothing when `incognito`. A `priorContext.pid` other than `context.browserPid` means the user was in another app. |
 | `history-query` | app → extension | `history-result` | Routed sockets in order, never a launch. An `error` reply or 15 s without data tries the next; with none left the palette keeps its snapshot. Each hop carries up to 64 MiB. |
 | `history-delete` | app → extension | `history-deleted` | Only the browser whose snapshot listed the URLs. 15 s of silence is a failure. |
 | `close-button` | app → extension | none | Only the front browser's socket, 100 ms to connect, else dropped. A lil still open 300 ms after the release comes back. |
