@@ -109,4 +109,4 @@ Reviewed `3758dd2`. Findings for the last fix round, with R9 and R10:
 
 ## Fix round 4
 
-Fix delta `c16b089...2b484d9`. `3b7ec8f` fixes P11, `e0e096c` S17, `c9d1262` S18, `bf19275` S21, `0f108dc` R9, and `57fc47d` R10. The fixer saw #53's moved tab work in Helium on http, https, and file pages, and saw S18 and R9 in AppKit captures. The screen was asleep, so R10 cites the earlier fixer's trace instead of a new one.
+Fix delta `c16b089...8bbc473`. `3b7ec8f` fixes P11, `e0e096c` S17, `c9d1262` S18, `bf19275` S21, `0f108dc` R9, and `57fc47d` R10. The fixer saw #53's moved tab work in Helium on http, https, and file pages, and saw S18 and R9 in AppKit captures. `8bbc473` records R10 as seen live in Helium 0.23.1.1: clicking another window clears focus from the address field and closes its suggestions.
