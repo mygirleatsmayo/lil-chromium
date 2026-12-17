@@ -5,7 +5,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
     "lint": "eslint .",
-    "test": "node --test --test-force-exit extension/test/*.test.js scripts/focus-loop/*.test.mjs"
+    "test": "node --test --test-force-exit extension/test/*.test.js scripts/*.test.mjs scripts/focus-loop/*.test.mjs"
   },
   "engines": {
     "node": ">=22"
