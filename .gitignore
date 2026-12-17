@@ -6,7 +6,8 @@ mac/build/
 node_modules/
 # Installed skills come back from skills-lock.json; skills written here are tracked.
 /.agents/skills/*
-!/.agents/skills/live-check/
+!/.agents/skills/lil-check/
+!/.agents/skills/lil-changes/
 /README.local.md
 # Local-only archive; tracked archives live beside what they archive.
 /_archive/
