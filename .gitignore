@@ -3,7 +3,9 @@ mac/.build/
 mac/build/
 *.pem
 node_modules/
-/.agents/skills
+# Installed skills come back from skills-lock.json; skills written here are tracked.
+/.agents/skills/*
+!/.agents/skills/live-check/
 /README.local.md
 /.atuin
 

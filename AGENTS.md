@@ -8,12 +8,9 @@ lil chromium: a macOS menu-bar agent (the system default browser) that opens lin
   - **Browser list**: `mac/Sources/LilShared/Browsers.swift`.
   - **Channels and pinned IDs** (extension ID, host name, bundle ID): `scripts/channel.sh` and `mac/Sources/LilShared/Channel.swift`.
   - **URL intent and history ranking**: `fixtures/url-intent.json` and `fixtures/history-ranking.json`; Swift and JavaScript both pass them.
-- Launch a URL by browser bundle ID, as `OpenRouter` does. Lil Chromium is the default browser, so a bare `NSWorkspace.shared.open(url)` loops back into it.
 - Source of truth: the `main` worktree owns `docs/`, `.mayo/`, `GLOSSARY.md`, and this `AGENTS.md`; land them on `main` too, never only on a trial or release worktree.
-- Annotate AppKit-touching classes `@MainActor`. The Swift 6.4 toolchain (Xcode beta) makes isolation violations hard errors even in Swift 5 mode.
-- Mark API/OS behavior you have confirmed on a real system with a `verified:` comment; keep existing ones accurate when changing the code they describe.
+- Review rules: `CODING_STANDARDS.md`.
 - Validate with `swift test` in `mac/` (behavior tests for config, messages, routing, URL intent, and the palette) and `pnpm test` (extension suite: production service worker in Node, no browser). Fixtures live in the repo-root `fixtures/`, shared by both suites. `make app` is the release build. `make install` goes further: it replaces the live app in /Applications and rewrites every browser's native-host manifest.
-- Write JavaScript for maintained Node only; `engines.node` in `package.json` is the floor. When code needs an API above the floor, raise the floor if every release below that API is end of life; else ask mygirleatsmayo.
 - `version_name` in `extension/manifest.json` is the build the hoverbar's caret menu shows, so a live check can tell which build runs. Nothing generates it; name a new build with a new `version` or a descriptive PR slug (`0.4.2-palette-hoverbar`).
 - Never overwrite mygirleatsmayo's human-facing prose.
 
