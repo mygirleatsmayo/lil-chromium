@@ -6,6 +6,7 @@ let package = Package(
     platforms: [
         .macOS(.v26)
     ],
+    // If a target enters or leaves the app bundle, update SHIPPED in scripts/check-version.mjs.
     targets: [
         // Shared message types, JSON codecs, socket path helper.
         .target(

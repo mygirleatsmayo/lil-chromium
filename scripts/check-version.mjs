@@ -13,9 +13,13 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const MANIFEST = "extension/manifest.json";
-// What ships: the extension and the Mac package, less their tests and the focus
-// probe, which Package.swift keeps out of the app bundle.
+// Follow the inputs to make app. Keep the probe exclusions in sync with
+// the targets in mac/Package.swift and the binaries copied by scripts/bundle-app.sh.
 const SHIPPED = [
+  "Makefile",
+  "scripts/bundle-app.sh",
+  "scripts/channel.sh",
+  "brand/",
   "extension/",
   ":!extension/test/",
   "mac/",

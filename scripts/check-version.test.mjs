@@ -1,3 +1,7 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -29,4 +33,38 @@ test("version_name is the version plus a slug", () => {
     assert.match(check(main, build("0.5.7", name)), /must be the version plus a slug/, String(name));
   }
   assert.equal(check(main, build("0.5.7", "0.5.7-palette-hoverbar")), null);
+});
+
+test("the version check covers the bundle inputs and skips tests and the focus probe", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "check-version-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  // Keep the fixture independent of the caller's Git directory, index and hooks.
+  const options = { cwd, env: { PATH: process.env.PATH, HOME: cwd }, encoding: "utf8" };
+  const git = (...args) => execFileSync("git", args, options);
+  git("init", "-q");
+  const commit = (file, content = "") => {
+    mkdirSync(join(cwd, dirname(file)), { recursive: true });
+    writeFileSync(join(cwd, file), content);
+    git("add", file);
+    git("commit", "-qm", file);
+  };
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  commit("extension/manifest.json", JSON.stringify(main));
+
+  const shipped = [
+    "scripts/bundle-app.sh", "scripts/channel.sh", "Makefile", "brand/AppIcon.icon/icon.json",
+    "brand/next/icon-16.png", "extension/background.js", "mac/Sources/LilShared/Config.swift",
+  ];
+  const excluded = [
+    "extension/test/fixture.js", "mac/Tests/T.swift", "mac/Sources/LilFocusProbe/P.swift",
+    "mac/Sources/lil-focus-probe/main.swift",
+  ];
+  const script = join(import.meta.dirname, "check-version.mjs");
+  for (const file of [...shipped, ...excluded]) {
+    commit(file);
+    const result = spawnSync(process.execPath, [script, "HEAD^"], options);
+    assert.equal(result.status, shipped.includes(file) ? 1 : 0, file + ": " + result.stderr);
+    if (shipped.includes(file)) assert.match(result.stderr, /raise it/, file);
+  }
 });
