@@ -48,6 +48,8 @@ const hoverbarHelpers = [
 ];
 const readonly = (names) => Object.fromEntries(names.map((name) => [name, "readonly"]));
 
+const unusedVars = { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true };
+
 export default [
   { ignores: [".mayo/"] },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
@@ -57,7 +59,7 @@ export default [
       // Independent async work belongs in Promise.all. Where order matters,
       // say why in an eslint-disable comment (v0.5 defect R13).
       "no-await-in-loop": "error",
-      "no-unused-vars": ["error", { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true }],
+      "no-unused-vars": ["error", unusedVars],
     },
   },
   {
@@ -69,7 +71,7 @@ export default [
     },
     rules: {
       // A top-level function is another file's import.
-      "no-unused-vars": ["error", { vars: "local", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true }],
+      "no-unused-vars": ["error", { ...unusedVars, vars: "local" }],
       // The helper lists below reach the file that defines each helper too.
       "no-redeclare": ["error", { builtinGlobals: false }],
     },
