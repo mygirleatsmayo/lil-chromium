@@ -36,16 +36,4 @@ struct SettingsActionTests {
         #expect(SettingsAction.matches(url) == false)
         #expect(URLIntent.destination(for: url) == .open(url))
     }
-
-    @Test func protocolDeclaresTheDedicatedAction() throws {
-        let root = Fixture.directory.deletingLastPathComponent()
-        let protocolText = try String(
-            contentsOf: root.appendingPathComponent("docs/PROTOCOL.md"),
-            encoding: .utf8
-        )
-
-        #expect(protocolText.contains("`open-settings`"))
-        #expect(protocolText.contains("`lilchromium://settings`"))
-        #expect(protocolText.contains("`com.lilchromium.app`"))
-    }
 }

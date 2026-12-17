@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import LilShared
 
-/// Wire behavior for the app <-> host <-> extension messages in
-/// docs/PROTOCOL.md: what an older component may send, and exactly what bytes
+/// Wire behavior for the app <-> host <-> extension messages
+/// (docs/MESSAGES.md): what an older component may send, and exactly what bytes
 /// this component puts back on the wire.
 struct MessageTests {
 
@@ -111,7 +111,7 @@ struct MessageTests {
     /// The context reply carries the full config objects verbatim plus the host's
     /// own identity, so the extension needs no second read of config.json.
     /// `fixtures/message-context.json` is the shared wire meaning (Issue #2
-    /// Testing Decision 4); its keys are docs/PROTOCOL.md's closed context set.
+    /// Testing Decision 4); its keys are the closed context set.
     @Test func contextCarriesConfigObjectsAndHostIdentity() throws {
         let bytes = try Fixture.data("message-context")
         let wire = try jsonObject(bytes)
@@ -379,7 +379,7 @@ struct MessageTests {
     // MARK: - lil-focus-trace (private diagnostic control, issue #30)
 
     /// Every operation the diagnostic control defines decodes to exactly the
-    /// payload docs/PROTOCOL.md gives it, and validates.
+    /// payload `FocusTraceControlMessage` gives it, and validates.
     @Test("the diagnostic control's four operations decode and validate", .bug(id: 30))
     func focusTraceControlOperationsDecode() throws {
         let arm = try LilCodec.decodeLine(

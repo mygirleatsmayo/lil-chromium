@@ -15,7 +15,7 @@
 
   const REVEAL_DELAY_MS = 80;
   // Fallback only until the worker's context arrives; the live value is
-  // config hoverBar.revealHeight, clamped 0..48 by the writer (PROTOCOL.md).
+  // config hoverBar.revealHeight, clamped 0..48 by the writer.
   const DEFAULT_REVEAL_PX = 15;
   const HISTORY_DEBOUNCE_MS = 100;
   const INTERACTION_DEBOUNCE_MS = 30000; // report interaction at most every 30s

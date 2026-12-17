@@ -411,8 +411,8 @@ async function cleanup(opts) {
   process.stdout.write(`${disarmed}\n`);
   process.stdout.write(
     "\nThe seam is retained deliberately (issue #30 allows either) and is a private\n" +
-      "diagnostic control documented in docs/PROTOCOL.md. To see all of it:\n" +
-      "  grep -rn LILFOCUS extension mac scripts docs\n" +
+      "diagnostic control validated by FocusTraceControl.swift. To see all of it:\n" +
+      "  grep -rn LILFOCUS extension mac scripts\n" +
       "Nothing outside those tagged sites reads or writes it, and an armed run\n" +
       "expires on its own within 20 minutes.\n"
   );

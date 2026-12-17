@@ -9,7 +9,7 @@ final class PaletteRowView: PaletteListRow {
 
     private let iconView = NSImageView()
     private let titleLabel = NSTextField.paletteLabel(size: 13, weight: .medium, color: .labelColor)
-    // Truncates from the HEAD so the informative tail stays (PROTOCOL.md).
+    // Truncates from the HEAD so the informative tail stays.
     private let domainLabel = NSTextField.paletteLabel(size: 11, color: .secondaryLabelColor, truncating: .byTruncatingHead)
 
     private var icon: Icon?

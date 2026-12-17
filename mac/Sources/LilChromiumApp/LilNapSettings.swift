@@ -78,7 +78,7 @@ struct LilNapSettings: View {
         Set([15, 30, 60, 120, store.config.sleep.afterMinutes]).sorted()
     }
 
-    /// Hex for the shared editor. Named PROTOCOL tokens display as chips; a
+    /// Hex for the shared editor. Named config tokens display as chips; a
     /// write is skipped when the stored value already shows as that hex so
     /// opening Settings does not rewrite `"purple"`/`"gray"`/`"grey"`. Unusable
     /// `""`/`"none"` display as graphite via the getter fallback but are not

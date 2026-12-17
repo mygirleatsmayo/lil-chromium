@@ -1,7 +1,6 @@
 import Foundation
 
-/// LILFOCUS — the private diagnostic control of issue #30's real-Mac focus loop
-/// (docs/PROTOCOL.md, "Private diagnostic control").
+/// LILFOCUS — the private diagnostic control of issue #30's real-Mac focus loop.
 ///
 /// `scripts/focus-loop.mjs` writes it to a relay socket, the host validates it
 /// here and forwards only the lines it can vouch for, and

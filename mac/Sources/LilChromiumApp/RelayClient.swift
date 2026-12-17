@@ -28,7 +28,7 @@ enum RelayClient {
         case reportedFailure
     }
 
-    /// The routing order for sockets, per PROTOCOL.md "App routing order":
+    /// The routing order for sockets:
     /// 1. relay-<primaryBrowser>.sock
     /// 2. any other live relay-*.sock (`liveSlugs`, newest mtime first).
     /// Deduped, preserving order; empty slugs are dropped.
@@ -330,7 +330,7 @@ enum RelayClient {
     /// One history-query on one relay socket. The reply waits on the browser
     /// gathering the whole window (~0.4 s for 12,400 items on Helium) and then
     /// streams several MB, so its reads get a longer bound and the relay's full
-    /// message cap (PROTOCOL.md history-query). A reported failure throws.
+    /// message cap (`LilCodec.maxMessageBytes`). A reported failure throws.
     static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
         let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
         if result.error != nil { throw RelayError.reportedFailure }

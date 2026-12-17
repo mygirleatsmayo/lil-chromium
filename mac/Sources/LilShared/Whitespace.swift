@@ -1,6 +1,6 @@
 extension String {
     /// The text less leading and trailing whitespace as Chrome counts it
-    /// (PROTOCOL.md *URL intent*): Unicode's White_Space property, which is
+    /// (URL intent): Unicode's White_Space property, which is
     /// Chrome's `kWhitespaceUTF16` (`base/strings/whitespace_constants.h`).
     /// Mirrors `trimWhitespace` in `background.js`.
     /// verified: macOS 27.0, every scalar compared with Chrome's list —

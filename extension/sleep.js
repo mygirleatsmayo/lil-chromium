@@ -8,7 +8,7 @@
 // static image, the swap lands within 180–500 ms, and the capture is deleted —
 // with a fallback here, only if the worker fails or is unreachable, that
 // starts cleanup then navigates even if storage/IDB never settles).
-// See PROTOCOL.md Lil Nap.
+// See `sleepLil` and `wakeLil` in background.js.
 
 (() => {
   const IDB_NAME = "lil-sleep";
@@ -144,8 +144,8 @@
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   });
 
-  // ---- Wake on any click. The worker owns the bounded transition (see
-  // PROTOCOL.md Lil Nap). The direct fallback below fires only on an explicit
+  // ---- Wake on any click. The worker owns the bounded transition
+  // (`wakeLil`). The direct fallback below fires only on an explicit
   // worker failure or genuine unreachability — never in parallel with the
   // worker's bounded path. ----
   let waking = false;

@@ -3,7 +3,6 @@ import Foundation
 // User configuration shared by the app and the hosts. Written by the app
 // (Settings window / menu) AND by each host (whitelist-op merges); read fresh by
 // each host on every `get-context`. Stored at ~/.lilchromium/config.json.
-// See docs/PROTOCOL.md (Config file).
 //
 // Decoding is deliberately defensive: any missing field falls back to its
 // per-field default, and any hard decode failure (corrupt JSON, wrong types
@@ -49,7 +48,7 @@ public struct KnownBrowser: Codable, Sendable {
 
 // MARK: - v2 nested config objects
 
-/// Resource-saver ("sleep") configuration. See PROTOCOL.md `sleep`.
+/// Lil Nap configuration; `sleep` is the legacy key.
 public struct SleepConfig: Codable, Sendable {
     public var enabled: Bool
     public var afterMinutes: Int
@@ -94,8 +93,8 @@ public struct SleepConfig: Codable, Sendable {
 }
 
 /// Search engine used by BOTH the palette and the lil hover-bar omnibox.
-/// See PROTOCOL.md `searchEngine`. `provider` is the explicit Settings
-/// selection; `name`/`template` are what palette and hoverbar consume.
+/// `provider` is the explicit Settings selection; `name`/`template` are what
+/// palette and hoverbar consume.
 public struct SearchEngineConfig: Codable, Equatable, Sendable {
     public var name: String
     public var template: String   // contains "%s" when committed
@@ -137,7 +136,7 @@ public struct SearchEngineConfig: Codable, Equatable, Sendable {
         }
     }
 
-    /// Build a search URL for `query` (PROTOCOL.md *URL intent*): the trimmed
+    /// Build a search URL for `query` (`fixtures/url-intent.json`): the trimmed
     /// query, encoded as one query value, replaces every `%s`. Falls back to
     /// the default (Startpage) template if this one has no `%s`. Used by the
     /// palette and (mirrored) the extension.
@@ -156,7 +155,7 @@ public struct SearchEngineConfig: Codable, Equatable, Sendable {
     )
 }
 
-/// Hover-bar appearance. See PROTOCOL.md `hoverBar`.
+/// Hover-bar appearance.
 public struct HoverBarConfig: Codable, Sendable {
     public var style: String     // "glass" | "solid"
     public var tint: String?     // optional "#rrggbb"
@@ -214,7 +213,6 @@ public struct HoverBarConfig: Codable, Sendable {
 }
 
 /// How far back palette history and hoverbar suggestions reach (issue #43).
-/// See PROTOCOL.md `history`.
 public struct HistoryConfig: Codable, Equatable, Sendable {
     /// Whole days; 0 means everything the browser retains. Chromium itself
     /// expires history after 90 days, so a longer window only helps browsers
@@ -267,7 +265,8 @@ public enum PaletteSearchRow: String, Codable, CaseIterable, Sendable {
     case last
 }
 
-/// Palette appearance and matching. See PROTOCOL.md `palette`.
+/// Palette appearance and matching. Read by the app only; the extension
+/// ignores it.
 public struct PaletteConfig: Codable, Equatable, Sendable {
     /// Rows the palette shows, counting every row (Open, Search, Settings,
     /// history). Always clamped into `maxResultsRange`: this model is the

@@ -16,7 +16,7 @@ import Darwin
 /// written by a newer component). So we treat config.json as a free-form JSON
 /// object and overwrite only the keys we own, leaving everything else intact.
 ///
-/// Ownership rule (matches docs/PROTOCOL.md): a writer replaces the TOP-LEVEL
+/// Ownership rule: a writer replaces the TOP-LEVEL
 /// keys it defines; nested objects are replaced WHOLE, except those in
 /// `fieldMergedKeys`, whose own unknown keys survive (see there).
 public enum ConfigMerge {

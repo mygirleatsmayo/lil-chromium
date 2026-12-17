@@ -10,7 +10,7 @@ import LilFocusProbe
 // verified: CGWindowListCopyWindowInfo returns window number, owner pid, layer,
 // and bounds without Accessibility or Screen Recording permission (only the
 // optional window *title* is gated, and this probe never reads it). Public API
-// only — see docs/PROTOCOL.md's activation note.
+// only.
 
 /// CoreGraphics reports bounds in a global space whose origin is the top-left
 /// of the primary display. NSScreen frames use AppKit's bottom-left origin, so

@@ -17,8 +17,8 @@ import LilShared
 /// Ported from the algorithm in Firefox 160; no Firefox code is copied
 /// (MPL-2.0). Each adaptation says why where it is made. Why this model and not
 /// Chromium's: `.mayo/adr/0005-history-ranking-is-firefox-places.md`. The
-/// contract is PROTOCOL.md *History rows*, which the hoverbar shares
-/// (`extension/ranking.js`): a change here is a change there.
+/// hoverbar ranks the same way (`extension/ranking.js`), and
+/// `fixtures/history-ranking.json` holds both: a change here is a change there.
 ///
 /// Pure functions: `buildIndex` does the per-page work once per history
 /// snapshot and `rank` runs per keystroke. The same history gives the same rows

@@ -4,7 +4,6 @@ import Testing
 
 /// The read-merge-write contract for `config.json`: every writer (app AND host)
 /// preserves fields it does not own, and writes normalized bytes.
-/// See docs/PROTOCOL.md, "Config file".
 struct ConfigMergeTests {
 
     @Test func v03SaveAddsPrimaryWithoutDeletingLegacyConfiguration() throws {
@@ -73,7 +72,7 @@ struct ConfigMergeTests {
         #expect(probe["someFlag"] as? Bool == true)
     }
 
-    /// PROTOCOL.md promises only that unknown fields survive a rewrite; how an
+    /// The contract is only that unknown fields survive a rewrite; how an
     /// owned nested object is merged is implementation, not contract, and is
     /// deliberately not pinned here. So: an unchanged save keeps the unknown
     /// top-level section, values intact.

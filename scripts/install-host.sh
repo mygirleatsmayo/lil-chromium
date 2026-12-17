@@ -11,12 +11,12 @@
 #   scripts/install-host.sh [APP_PATH]
 #     APP_PATH  optional path to LilChromium.app (defaults to /Applications).
 #
-# Per docs/PROTOCOL.md installer contract: writes the manifest into every
-# EXISTING browser support dir in the catalog (each Chromium app / release
-# channel). A dir is "existing" when that support directory exists; the
-# NativeMessagingHosts subdir is created as needed. Missing installations are
-# skipped, not created. Helium does NOT read Chrome's manifests, so its own
-# dir is required. Channels do not share a support directory.
+# Writes the manifest into every EXISTING browser support dir in the catalog
+# (each Chromium app / release channel). A dir is "existing" when that support
+# directory exists; the NativeMessagingHosts subdir is created as needed. Missing
+# installations are skipped, not created. Helium does NOT read Chrome's
+# manifests, so its own dir is required. Channels do not share a support
+# directory.
 
 set -euo pipefail
 
@@ -36,7 +36,7 @@ SUPPORT_BASE="${HOME}/Library/Application Support"
 
 # Browser support directories (relative to ~/Library/Application Support), each
 # gets its own NativeMessagingHosts/<HOST_NAME>.json. Same set and order as
-# BrowserTable.nativeHostSupportDirectories / PROTOCOL.md "Browser slugs".
+# BrowserTable.nativeHostSupportDirectories (mac/Sources/LilShared/Browsers.swift).
 BROWSER_DIRS=(
   "Google/Chrome"
   "Google/Chrome Beta"

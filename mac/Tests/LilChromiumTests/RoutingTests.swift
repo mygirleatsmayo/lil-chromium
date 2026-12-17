@@ -2,7 +2,7 @@ import Testing
 @testable import LilChromiumApp
 @testable import LilShared
 
-/// The app's routing order from docs/PROTOCOL.md, "App routing order":
+/// The app's routing order:
 ///   1. relay-<primaryBrowser>.sock
 ///   2. any other relay-*.sock present (newest mtime first)
 ///   3./4. launch the primary browser, then any other installed one.

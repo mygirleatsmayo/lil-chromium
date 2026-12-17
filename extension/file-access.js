@@ -1,6 +1,6 @@
 // lil-chromium file-access page. The worker opens it in place of a file:// URL
 // while "Allow access to file URLs" is off. `?u` is that URL; it is absent for
-// a file asked for in incognito. See PROTOCOL.md File access.
+// a file asked for in incognito. See `fileAccessSpec` in background.js.
 
 (() => {
   // The last path segment, as Finder would show it; "" when there is none.

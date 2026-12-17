@@ -29,9 +29,11 @@ enum URLIntent {
         }
     }
 
-    /// Reads typed text by the URL-intent contract (PROTOCOL.md *URL intent*);
+    /// Reads typed text by the URL-intent rules (`fixtures/url-intent.json`);
     /// the first rule that matches wins. The hoverbar runs the same rules in
-    /// `background.js`, except that `~` searches there.
+    /// `background.js`, except that `~` searches there. Out of scope: IPv6
+    /// literals, schemes without `//` other than `about:` (`mailto:`, `data:`),
+    /// which take the later rules like any text, and whether a path exists.
     static func intent(
         of raw: String,
         home: String = FileManager.default.homeDirectoryForCurrentUser.path

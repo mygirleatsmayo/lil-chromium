@@ -1,7 +1,8 @@
 // History ranking for the hoverbar's address suggestions (issue #61): Firefox's
 // model, Places, as the palette ranks. A port of #59's
 // `mac/Sources/LilChromiumApp/Ranking.swift`, which names Firefox's functions and
-// says where the model is adapted. The contract is PROTOCOL.md *History rows*.
+// says where the model is adapted. `fixtures/history-ranking.json` keeps the two
+// in step.
 //
 // Where it differs from the Swift code, and why:
 //   - Strings stay UTF-16, and folding one keeps its length, so the text before

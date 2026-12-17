@@ -33,7 +33,6 @@ test("fixture directory is repo-root fixtures, resolved from this file", () => {
   // Independent landmarks: this is the repo-root set, not a copy beside the tests.
   assert.ok(fs.existsSync(path.join(dir, "..", "extension", "background.js")));
   assert.ok(fs.existsSync(path.join(dir, "..", "mac", "Package.swift")));
-  assert.ok(fs.existsSync(path.join(dir, "..", "docs", "PROTOCOL.md")));
   for (const name of SHARED) {
     assert.ok(fs.existsSync(path.join(dir, `${name}.json`)), name);
   }

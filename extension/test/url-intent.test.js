@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { boot } from "./harness.js";
 import { fixture } from "./fixture.js";
 
-// The hoverbar follows the palette's URL-intent contract (#39, PROTOCOL.md
-// *URL intent*): the Swift suite runs the same fixture.
+// The hoverbar follows the palette's URL-intent rules (#39): the Swift suite
+// runs the same fixture.
 const { cases, search, home } = fixture("url-intent");
 
 async function lilWithKagi() {

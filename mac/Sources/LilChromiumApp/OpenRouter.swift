@@ -6,7 +6,7 @@ import LilShared
 /// browser directly (fallback). Also owns the AppKit->Chrome coordinate
 /// conversion.
 ///
-/// PROTOCOL.md coordinates:
+/// Coordinates:
 ///   AppKit: origin bottom-left of primary screen, Y up.
 ///   Chrome: origin top-left of primary screen, Y down.
 ///   chromeY = primaryScreen.frame.height - appKitY. Only the Y flip is needed;
@@ -131,7 +131,7 @@ enum OpenRouter {
         openFirstAvailable(url, bundleIds: launchBundleIds(config: .load()), ws: NSWorkspace.shared)
     }
 
-    /// The ordered launch candidates (PROTOCOL.md routing steps 3–4): Primary,
+    /// The ordered launch candidates once no relay answers: Primary,
     /// then the whole catalog. `openFirstAvailable` skips what is not installed,
     /// so a stale or empty `knownBrowsers` scan never drops a link.
     static func launchBundleIds(config: LilConfig) -> [String] {
