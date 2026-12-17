@@ -626,6 +626,28 @@ async function suggestionUrls(env) {
   return Array.from(suggestions, (s) => s.url).sort();
 }
 
+test("editing the address starts one history read for the burst, even while it is pending", async () => {
+  const env = await boot({ clock: true });
+  const pending = Promise.withResolvers();
+  let searches = 0;
+  env.chrome.history.search = () => {
+    searches++;
+    return pending.promise;
+  };
+  const warm = env.messageLater({ action: "warmOmnibox" });
+  await env.flush();
+  assert.equal(searches, 1);
+  const typed = suggestionUrls(env);
+  await env.flush();
+  pending.resolve(datedHistory());
+  await warm;
+  assert.equal((await typed).length, 4);
+  assert.equal(searches, 1);
+  await env.clock.advance(10_001);
+  await suggestionUrls(env);
+  assert.equal(searches, 2);
+});
+
 test("history reaches back 90 days until the config says otherwise (#43)", async () => {
   const env = await boot({ history: datedHistory() });
   const within90 = ["https://news20.example/", "https://news3.example/", "https://news60.example/"];

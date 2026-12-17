@@ -2348,7 +2348,6 @@ async function ensureSweepAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm || alarm.name !== SWEEP_ALARM) return;
-  dropIdleSuggestionBurst();
   runSweep();
 });
 
@@ -2786,7 +2785,8 @@ for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
 // Reading and indexing the whole window costs far more than ranking it, so the
 // keystrokes of one burst share an index. The next burst reads history afresh.
 const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
-let suggestionBurst = null; // { windowDays, lastUsed, index: Promise<index | null> }
+let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
+let suggestionExpiry;
 
 async function loadHistoryIndex() {
   const items = await safe(
@@ -2796,24 +2796,24 @@ async function loadHistoryIndex() {
   return items && buildHistoryIndex(items, Date.now());
 }
 
-async function omniboxSuggest(query) {
-  if (typeof query !== "string" || !query) return [];
+// Editing and typing share even an unfinished read. Release it after a pause,
+// even if the user only opened the field to copy the address.
+async function suggestionIndex() {
   const { windowDays } = (await getContext()).history;
-  dropIdleSuggestionBurst();
   if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  clearTimeout(suggestionExpiry);
+  suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
   const burst = suggestionBurst;
-  burst.lastUsed = Date.now();
   const index = await burst.index;
-  if (!index) {
-    if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
-    return [];
-  }
-  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
+  if (!index && suggestionBurst === burst) suggestionBurst = null; // retry a failed search next time
+  return index;
 }
 
-// The sweep calls this too, so an idle worker doesn't hold the history.
-function dropIdleSuggestionBurst() {
-  if (suggestionBurst && Date.now() - suggestionBurst.lastUsed > SUGGESTION_BURST_MS) suggestionBurst = null;
+async function omniboxSuggest(query) {
+  if (typeof query !== "string" || !query) return [];
+  const index = await suggestionIndex();
+  if (!index) return [];
+  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
 }
 
 // ===========================================================================
@@ -3010,6 +3010,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: res !== null, url });
           return;
         }
+        case "warmOmnibox":
+          await suggestionIndex();
+          sendResponse({ ok: true });
+          return;
         case "omnibox": {
           const suggestions = await omniboxSuggest(msg.query);
           const ctx = await getContext();

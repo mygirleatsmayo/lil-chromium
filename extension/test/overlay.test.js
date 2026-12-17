@@ -52,9 +52,9 @@ test("Command+L reveals and focuses the address field when mouse reveal is disab
 test("Escape closes suggestions first and the hoverbar on the next Escape", async () => {
   const page = await mountOverlay();
   page.key(page.window, "l", { metaKey: true });
+  assert.equal(page.chrome.messages.at(-1).action, "warmOmnibox");
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
   assert.equal(page.omni.classList.contains("open"), true);
 
@@ -74,7 +74,6 @@ test("arrow keys still navigate suggestions without leaking to the page", async 
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
 
   const down = page.key(page.addr, "ArrowDown");
@@ -96,7 +95,6 @@ test("a suggestion with no title shows its address, so two of one site differ", 
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
 
   const rows = [...page.omni.querySelectorAll(".orow")].slice(0, 2);
@@ -118,7 +116,6 @@ test("clicking the Search row searches for the typed text, even when it names a 
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "localhost";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
 
   const rows = page.omni.querySelectorAll(".orow");
@@ -136,7 +133,7 @@ for (const [label, emptied] of [
     page.key(page.window, "l", { metaKey: true });
     page.addr.value = "git";
     page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 150));
+    await page.flush();
     assert.equal(page.chrome.messages.at(-1).action, "omnibox", "the query for git is pending");
 
     page.addr.value = emptied;
@@ -144,10 +141,6 @@ for (const [label, emptied] of [
     page.chrome.releaseOmnibox();
     await page.flush();
     assert.equal(page.omni.classList.contains("open"), false, "the reply for git does not open suggestions");
-
-    await new Promise((r) => setTimeout(r, 150));
-    await page.flush();
-    assert.equal(page.omni.classList.contains("open"), false, "nothing reopens them later");
   });
 }
 
@@ -160,7 +153,6 @@ test("a long whitespace run in typed text trims in linear time", async () => {
   const start = performance.now();
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
   assert.ok(performance.now() - start < 100, "the input handler answers at once");
-  await new Promise((r) => setTimeout(r, 150));
   assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
 });
 
@@ -169,14 +161,14 @@ test("Escape drops a suggestions reply still pending", async () => {
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
+  await page.flush();
   page.chrome.releaseOmnibox();
   await page.flush();
   assert.equal(page.omni.classList.contains("open"), true, "suggestions for git are open");
 
   page.addr.value = "gith";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
+  await page.flush();
   assert.equal(page.chrome.messages.at(-1).query, "gith", "the query for gith is pending");
 
   page.key(page.addr, "Escape");
@@ -186,19 +178,17 @@ test("Escape drops a suggestions reply still pending", async () => {
   assert.equal(page.omni.classList.contains("open"), false, "the reply for gith does not reopen them");
 });
 
-test("Escape drops a suggestions query still waiting out the debounce", async () => {
+test("Escape in the same turn as input cancels its suggestions", async () => {
   const page = await mountOverlay();
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
   assert.equal(page.omni.classList.contains("open"), true, "suggestions for git are open");
 
   page.addr.value = "gith";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
   page.key(page.addr, "Escape");
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
   assert.equal(page.omni.classList.contains("open"), false, "the query for gith does not reopen them");
 });
@@ -307,7 +297,6 @@ test("omnibox and menu rows use the same icon system as the bar", async () => {
   page.key(page.window, "l", { metaKey: true });
   page.addr.value = "git";
   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 150));
   await page.flush();
 
   const searchRow = [...page.omni.querySelectorAll(".orow")].find((row) =>
