@@ -15,7 +15,7 @@ struct HistoryRankingTests {
         }
         struct Visit: Decodable {
             let url, title: String
-            let visits, typed: Int
+            let visits, typed: Int?
             let daysAgo: Double
         }
         struct Query: Decodable {
@@ -32,7 +32,7 @@ struct HistoryRankingTests {
         for c in contract.cases {
             let index = Ranking.buildIndex(items: c.history.map {
                 HistoryItem(url: $0.url, title: $0.title, lastVisitTime: contract.nowMs - $0.daysAgo * 86_400_000,
-                            visitCount: $0.visits, typedCount: $0.typed)
+                            visitCount: $0.visits ?? 0, typedCount: $0.typed ?? 0)
             }, nowMs: contract.nowMs)
             for q in c.queries {
                 let pages = Ranking.rank(query: q.query, index: index, limit: 12).filter { !$0.isOrigin }

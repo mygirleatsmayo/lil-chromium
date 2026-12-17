@@ -10,7 +10,7 @@ import { fixture } from "./fixture.js";
 const { nowMs, cases } = fixture("history-ranking");
 const DAY_MS = 86_400_000;
 
-const visit = ({ url, title, visits = 5, typed = 0, daysAgo = 1 }) => ({
+const visit = ({ url, title, visits, typed, daysAgo = 1 }) => ({
   url,
   title,
   visitCount: visits,

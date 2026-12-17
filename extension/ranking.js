@@ -13,12 +13,17 @@
 //
 // A classic script: background.js loads it with importScripts.
 
+// Chromium can omit fields that the palette and hoverbar both need.
+function historyItem({ url, title = "", lastVisitTime = 0, visitCount = 0, typedCount = 0 }) {
+  return { url, title, lastVisitTime, visitCount, typedCount };
+}
+
 /** What `rankHistory` reads, built once per history load. */
 function buildHistoryIndex(items, nowMs) {
   const visited = [];
   for (const item of items) {
     try {
-      visited.push(historyPage(item, new URL(item.url), nowMs));
+      visited.push(historyPage(historyItem(item), new URL(item.url), nowMs));
     } catch {
       // Not a URL: no page to suggest.
     }

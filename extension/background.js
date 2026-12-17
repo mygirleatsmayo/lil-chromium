@@ -842,13 +842,7 @@ async function answerHistoryQuery(msg) {
       for (const item of results) prior.titles.delete(item.url);
       if (prior.titles.size) continue; // msg.cursor no longer matches, so this reads the whole window
     }
-    const items = results.map((h) => ({
-      url: h.url,
-      title: h.title || "",
-      lastVisitTime: h.lastVisitTime || 0,
-      visitCount: h.visitCount || 0,
-      typedCount: h.typedCount || 0,
-    }));
+    const items = results.map(historyItem);
     // Include ties and the newest page's late title. Chromium timestamps
     // have fractional milliseconds. Never advance past the start of this read.
     let latest = startTime;
