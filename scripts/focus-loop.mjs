@@ -317,9 +317,10 @@ class Run {
   /** Confirm the operator's arrangement matches the scenario before scoring it. */
   async confirmArrangement(scenario) {
     const source = this.opts.sourceApp;
-    /* eslint-disable no-await-in-loop -- checks again after the operator adjusts the windows */
     for (let attempt = 0; attempt < 3; attempt++) {
+      // eslint-disable-next-line no-await-in-loop -- resample the display after each adjustment
       const snapshot = await probe(this.probe, `arrangement:${scenario.id}`);
+      // eslint-disable-next-line no-await-in-loop -- match browser windows to this attempt’s display sample
       const extensionWindows = await this.extensionWindows(`arrangement:${scenario.id}`);
       const facts = {
         ...browserLayout(snapshot, extensionWindows || [], this.opts.bundleId),
@@ -336,9 +337,9 @@ class Run {
           `  Observed: source display ${facts.sourceDisplay}, Primary display ${facts.primaryDisplay}, ` +
           `lils on displays [${facts.lilDisplays.join(", ")}]\n`
       );
+      // eslint-disable-next-line no-await-in-loop -- wait for the operator before checking again
       await this.ask("Adjust the windows to match, then press Enter.");
     }
-    /* eslint-enable no-await-in-loop */
     return false;
   }
 
