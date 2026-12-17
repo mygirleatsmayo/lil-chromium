@@ -27,7 +27,6 @@ struct MessageTests {
         #expect(routed?.id == decoded?.id)
     }
 
-
     // MARK: - open
 
     /// v0.3 compatibility: an `open` written before incognito lils existed still
