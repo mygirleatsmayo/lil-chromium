@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { boot, WORKER_PATH } from "./harness.js";
 import { fixture } from "./fixture.js";
+import { chromeState } from "./chrome.js";
 
 function sender(win) {
   const tab = win.tabs[0];
@@ -632,6 +633,193 @@ test("the palette's history-window query returns every item in the window, not a
   assert.ok(!reply.items.some((i) => i.url === "https://ancient.example/"));
 });
 
+const deltaQuery = fixture("message-history-query-delta");
+
+async function historyReply(env, cursor, overrides = {}) {
+  await env.deliver({ ...deltaQuery, cursor, ...overrides });
+  return env.outgoing().at(-1);
+}
+
+test("the palette reads only the inclusive tail, with current titles and counts", async () => {
+  const expected = fixture("message-history-result-delta");
+  const latest = { ...expected.items[0], title: "Loading", visitCount: 1 };
+  const older = { url: "https://older.example/", lastVisitTime: latest.lastVisitTime - 5000 };
+  const env = await boot({ history: [older, latest], clock: true });
+  const cold = await historyReply(env);
+  assert.equal(cold.delta, false);
+  assert.equal(cold.items.length, 2);
+  Object.assign(latest, expected.items[0]);
+  const reply = await historyReply(env, cold.cursor);
+  assert.ok(reply.cursor && reply.cursor !== cold.cursor);
+  assert.deepEqual({ ...reply, cursor: expected.cursor }, expected);
+  assert.equal((await historyReply(env, cold.cursor)).items.length, 2, "a lost reply forces a full read");
+});
+
+test("an old component, worker restart or changed window gives a full reply", async () => {
+  const env = await boot({ history: datedHistory() });
+  let reply = await historyReply(env);
+  for (const overrides of [{ allowDelta: undefined }, { cursor: undefined }]) {
+    reply = await historyReply(env, reply.cursor, overrides);
+    assert.equal(reply.delta, false);
+    assert.equal(reply.items.length, 3);
+  }
+  await env.restartWorker();
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.equal(reply.items.length, 3);
+  await env.deliver({ ...fixture("message-config-update"), history: { windowDays: 0 } });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.equal(reply.items.length, 4);
+});
+
+test("a visit synced behind the cutoff forces a full read", async () => {
+  const history = datedHistory();
+  const env = await boot({ history: history.slice(0, 2) });
+  let reply = await historyReply(env);
+  const synced = history[2];
+  chromeState(env.chrome).history.push(synced);
+  await env.chrome.history.onVisited.fire(synced);
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.ok(reply.items.some((item) => item.url === synced.url));
+});
+
+test("an older tab's new title costs only its history row and the inclusive tail", async () => {
+  const [latest, other, older] = datedHistory();
+  older.lastVisitTime += 0.75;
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  const fetched = [];
+  env.chrome.history.search = async (query) => {
+    const rows = await search(query);
+    fetched.push(...rows);
+    return rows;
+  };
+
+  older.title = "Updated";
+  await env.chrome.tabs.onUpdated.fire(99, { title: older.title }, { id: 99, url: older.url });
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, true);
+  assert.ok(!fetched.some((item) => item.url === other.url), "no full fetch");
+  assert.deepEqual(reply.items, [latest, older]);
+  assert.deepEqual((await historyReply(env, reply.cursor)).items, [latest]);
+});
+
+test("title changes with no visit in the window cost only the inclusive tail", async () => {
+  const [latest, other, unvisited, expired] = datedHistory();
+  const env = await boot({ history: [latest, other, expired] });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  const batches = [];
+  env.chrome.history.search = async (query) => {
+    const rows = await search(query);
+    batches.push(rows);
+    return rows;
+  };
+
+  await env.chrome.tabs.onUpdated.fire(98, { title: "Inbox" }, { id: 98, url: expired.url });
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Unread" }, { id: 99, url: unvisited.url });
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, true);
+  assert.deepEqual(reply.items, [latest]);
+  assert.deepEqual(batches, [[latest]]);
+});
+
+test("one pending title lookup does not block another tab's lookup", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  other.title = "Inbox";
+  older.title = "Unread";
+  await env.chrome.tabs.onUpdated.fire(98, { title: other.title }, { id: 98, url: other.url });
+  await env.chrome.tabs.onUpdated.fire(99, { title: older.title }, { id: 99, url: older.url });
+
+  const pending = Promise.withResolvers();
+  const getVisits = env.chrome.history.getVisits;
+  const started = new Set();
+  env.chrome.history.getVisits = async ({ url }) => {
+    started.add(url);
+    if (started.size === 1) await pending.promise;
+    return getVisits({ url });
+  };
+  const result = historyReply(env, cold.cursor);
+  await env.flush();
+  const beforeRelease = new Set(started);
+  pending.resolve();
+  assert.deepEqual(beforeRelease, new Set([other.url, older.url]));
+  const reply = await result;
+  assert.equal(reply.delta, true);
+  assert.deepEqual(reply.items, [latest, other, older]);
+});
+
+test("a title lookup that cannot confirm the exact URL falls back to the full window", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Loading" }, { id: 99, url: older.url });
+  env.chrome.history.getVisits = async () => [{ visitTime: other.lastVisitTime }];
+
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, cold.items);
+});
+
+test("a deletion during an older tab's title lookup discards the whole pending delta", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Loading" }, { id: 99, url: older.url });
+  env.chrome.history.getVisits = async () => {
+    await env.chrome.history.deleteUrl({ url: latest.url });
+    await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [latest.url] });
+    return [{ visitTime: older.lastVisitTime }];
+  };
+
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, [other, older]);
+});
+
+test("palette deletion, History and Clear Browsing Data each invalidate the last snapshot", async () => {
+  const history = datedHistory().slice(0, 3);
+  const env = await boot({ history });
+  let reply = await historyReply(env);
+  await env.deliver({ ...fixture("message-history-delete"), urls: [history[0].url] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items.map((item) => item.url), history.slice(1).map((item) => item.url));
+
+  await env.chrome.history.deleteUrl({ url: history[1].url });
+  await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [history[1].url] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items.map((item) => item.url), [history[2].url]);
+
+  chromeState(env.chrome).history.length = 0;
+  await env.chrome.history.onVisitRemoved.fire({ allHistory: true, urls: [] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, []);
+});
+
+test("a removal during a search discards the stale reply before it reaches the app", async () => {
+  const env = await boot({ history: datedHistory() });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  env.chrome.history.search = async (query) => {
+    const stale = await search(query);
+    env.chrome.history.search = search;
+    await env.chrome.history.deleteUrl({ url: stale[0].url });
+    await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [stale[0].url] });
+    return stale;
+  };
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, cold.items.slice(1));
+});
+
 test("a rejected history search replies as a failure, not an empty history (#41)", async () => {
   const expected = fixture("message-history-result-failed");
   const env = await boot({ history: [{ url: "https://a.example/", lastVisitTime: Date.now() }], rejectHistorySearch: true });
@@ -905,61 +1093,43 @@ test("promote keeps the lil open when the handoff cannot reach the host", async 
   assert.ok(env.registry()[lil.id]);
 });
 
-test("a failed incognito context-menu create explains without opening the URL", async () => {
-  const env = await boot({ rejectWindowCreate: (opts) => !!opts.incognito });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
+for (const [reason, options] of [
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["failed", { rejectWindowCreate: (opts) => !!opts.incognito }],
+  ["file-access-disabled", { fileAccess: false }],
+]) {
+  const linkUrl = options.fileAccess === false ? "file:///private.txt" : "https://secret.example/";
+  test(`a normal tab gets a notice without the private address: ${reason}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    await env.installed();
+    const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
+    await env.clickMenu("open-link-incognito-lil", sender(normal).tab, { linkUrl });
+    const notices = env.windows().filter((w) => w.type === "popup");
+    assert.deepEqual(notices.map((w) => w.tabs[0].url), [env.chrome.runtime.getURL("file-access.html?incognito=" + reason)]);
+    assert.equal(env.registry()[notices[0].id].expiry, "quit");
+    assert.equal(JSON.stringify(env.registry()).includes(linkUrl), false);
+  });
 
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
+  test(`an incognito link from a lil explains in place: ${reason}`, async () => {
+    const env = await boot(options);
+    const source = await openTitledLil(env);
+    await env.installed();
+    await env.clickMenu("open-link-incognito-lil", sender(source).tab, { linkUrl });
+    assert.deepEqual(env.windows().map((w) => w.id), [source.id]);
+    assert.ok(journalHas(env, "tabs.sendMessage", (e) =>
+      e.tabId === source.tabs[0].id && e.message.action === "incognitoHint" && e.message.reason === reason));
+  });
+}
 
-  assert.equal(
-    env.windows().some((w) => w.tabs.some((t) => t.url === "https://secret.example/")),
-    false
-  );
-  assert.equal(env.windows().length, 1);
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-});
-
-test("Open link in incognito lil without access explains and does not de-privatize the URL", async () => {
+test("a failed Reopen in Incognito keeps the original lil and shows the setting there", async () => {
   const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
-
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
-
-  assert.equal(
-    env.windows().some((w) => w.tabs.some((t) => t.url === "https://secret.example/")),
-    false,
-    "the URL must not open in a normal lil"
-  );
-  assert.equal(env.windows().length, 1);
-  assert.equal(env.windows()[0].incognito, false);
-  assert.deepEqual(Object.keys(env.registry()), []);
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-});
-
-test("context-menu incognito explain does not leave a pending mount hint", async () => {
-  const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
-
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
-
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-  const pending = await env.message({ action: "pendingIncognitoHint" }, sender(env.windows()[0]));
-  assert.equal(pending.hint, false);
+  const source = await openTitledLil(env);
+  const reply = await env.message({ action: "reopenIncognito", url: source.tabs[0].url }, sender(source));
+  assert.deepEqual(env.windows().map((w) => w.id), [source.id]);
+  assert.equal(reply.ok, false);
+  assert.ok(journalHas(env, "tabs.sendMessage", (e) =>
+    e.tabId === source.tabs[0].id && e.message.reason === "incognito-disabled"));
 });
 
 test("Open link in incognito lil from a normal tab creates an unregistered incognito lil", async () => {
@@ -3747,19 +3917,35 @@ test("an incognito lil keeps its external predecessor in memory and restores it 
   assert.deepEqual(env.outgoing().at(-1), fixture("message-restore-focus"));
 });
 
-test("without incognito access the incognito path falls back to a normal lil and hints why", async () => {
-  const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
+for (const [reason, options] of [
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["failed", { rejectWindowCreate: (opts) => !!opts.incognito }],
+]) {
+  test(`a private link never falls back to a normal lil: ${reason}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
+    assert.deepEqual(env.windows(), []);
+    assert.deepEqual(env.registry(), {});
+  });
+}
 
-  const wins = env.windows();
-  assert.equal(wins.length, 1);
-  assert.equal(wins[0].incognito, false);
-  assert.ok(env.registry()[String(wins[0].id)], "the fallback lil is a normal, registered lil");
-  assert.ok(journalHas(env, "tabs.sendMessage", (e) => e.message.action === "incognitoHint"));
-  const pending = await env.message({ action: "pendingIncognitoHint" }, sender(wins[0]));
-  assert.equal(pending.hint, true);
-});
+for (const [status, options, url] of [
+  ["opened", {}],
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["file-access-disabled", { fileAccess: false }, "file:///private.txt"],
+  ["failed", { rejectWindowCreate: () => true }],
+]) {
+  test(`the palette hears whether its incognito lil opened: ${status}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    const request = fixture("message-open-incognito");
+    if (url) request.url = url;
+    await env.deliver(request);
+    assert.deepEqual(env.outgoing().at(-1), { ...fixture("message-incognito-result"), status });
+    assert.deepEqual(env.windows().map((w) => w.incognito), status === "opened" ? [true] : []);
+  });
+}
 
 test("a failed lil creation registers nothing", async () => {
   // Fresh-lil path: the window never opens.
@@ -3777,18 +3963,6 @@ test("a failed lil creation registers nothing", async () => {
   await env.clickMenu("send-to-lil", { id: 4242, windowId: normal.id, url: "https://mail.example/" });
   assert.equal(env.windows().some((w) => w.type === "popup"), false);
   assert.deepEqual(Object.keys(env.registry()), [], "no registry entry for an adoption that failed");
-});
-
-test("a failed incognito creation falls back to exactly one registered normal lil", async () => {
-  const env = await boot({ rejectWindowCreate: (opts) => !!opts.incognito });
-  await env.deliver(fixture("message-context"));
-  await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
-
-  const wins = env.windows();
-  assert.equal(wins.length, 1);
-  assert.equal(wins[0].incognito, false);
-  assert.deepEqual(Object.keys(env.registry()), [String(wins[0].id)]);
-  assert.ok(journalHas(env, "tabs.sendMessage", (e) => e.message.action === "incognitoHint"));
 });
 
 test("geometry maintenance never requests focus", async () => {

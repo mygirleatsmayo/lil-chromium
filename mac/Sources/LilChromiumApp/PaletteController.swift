@@ -47,7 +47,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     private var topLeft = NSPoint.zero
 
     /// What just happened ("URL copied"), for as long as it shows.
-    private var note: (text: String, timer: Task<Void, Never>)?
+    private var note: (text: String, accessBrowser: String?, timer: Task<Void, Never>)?
+    private var privateOpen: Task<Void, Never>?
 
     /// What VoiceOver last heard, so results that leave the selected row as it
     /// was say nothing.
@@ -66,6 +67,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         content.status.action.onPress = { [weak self] in self?.resolveStatus() }
         content.footer.returnHint.onPress = { [weak self] in self?.activateSelection(chord: self?.currentReturnChord ?? .plain) }
         content.footer.actionsHint.onPress = { [weak self] in self?.openActions() }
+        content.footer.accessHint.onPress = { [weak self] in self?.allowAccess() }
         content.footer.undoHint.onPress = { [weak self] in self?.undoRemoval() }
         // The modifiers may have changed while the other panel had them.
         actions.onClose = { [weak self] in self?.modifierFlagsDidChange(NSEvent.modifierFlags) }
@@ -110,13 +112,13 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         content.tabHint.show(nil)
         currentReturnChord = .plain
 
-        // Show what the last snapshot holds at once (~1 ms at 20,000 items),
-        // then again when the fresh one lands.
+        // The field is ready while the browser checks the snapshot.
         cancelPendingRank()
         history.refresh()
         render(model.rows(for: ""), resetSelection: true)
 
         panel.appear()
+        history.watchForReturn(to: panel)
         panel.makeFirstResponder(field)
         // Hover reflects only where the pointer is now, never a past session.
         syncHoverToPointer()
@@ -128,6 +130,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     func close() {
         guard isOpen else { return }
         isOpen = false
+        privateOpen?.cancel()
+        privateOpen = nil
         cancelPendingRank()
         endNote()
         actions.close(returningTo: nil)
@@ -331,9 +335,10 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
     private func refreshFooter() {
         let undoable = model.undoableRemoval
         let message = note?.text ?? undoable.map { "Removed \($0.name)" } ?? history.failure
-        content.footer.show(message: message, undo: undoable != nil && note == nil)
-        content.footer.returnHint.show(returnAction(chord: currentReturnChord)?.hint)
-        content.footer.actionsHint.isHidden = rows.isEmpty
+        let access = note?.accessBrowser != nil
+        content.footer.show(message: message, undo: undoable != nil && note == nil, access: access)
+        content.footer.returnHint.show(access ? nil : returnAction(chord: currentReturnChord)?.hint)
+        content.footer.actionsHint.isHidden = rows.isEmpty || access
         content.footer.isHidden = rows.isEmpty && message == nil
         fitPanel()
     }
@@ -372,15 +377,39 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
             close()
             return OpenRouter.open(action.url, left: origin.left, top: origin.top)
         }
-        // The palette stays until a browser takes the link, because it is the
-        // only place to say that none did.
-        Task {
+        guard privateOpen == nil else { return }
+        privateOpen = Task {
+            defer { if !Task.isCancelled { privateOpen = nil } }
             do {
                 try await OpenRouter.openIncognito(action.url, left: origin.left, top: origin.top)
-                close()
+                if !Task.isCancelled { close() }
             } catch {
-                show(note: incognitoFailure(.primaryOutage()), for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                switch error {
+                case RelayClient.RelayError.incognitoFailed(let status, let browser):
+                    switch status {
+                    case .incognitoDisabled, .fileAccessDisabled:
+                        let setting = status == .incognitoDisabled ? "Allow in Incognito" : "Allow access to file URLs"
+                        show(note: "Turn on “\(setting)” for Lil Chromium.", for: .seconds(7), accessBrowser: browser)
+                    case .failed, .disconnected:
+                        show(note: "Couldn’t open an incognito lil.", for: .seconds(5))
+                    case .opened:
+                        break
+                    }
+                case RelayClient.RelayError.incognitoUnconfirmed:
+                    show(note: "Couldn’t confirm an incognito lil opened.", for: .seconds(5))
+                default:
+                    show(note: incognitoFailure(.primaryOutage()), for: .seconds(5))
+                }
             }
+        }
+    }
+
+    private func allowAccess() {
+        guard let browser = note?.accessBrowser else { return }
+        Task {
+            do { try await RelayClient.openExtensionDetails(in: browser) }
+            catch { show(note: "Couldn’t open extension settings.", for: .seconds(5)) }
         }
     }
 
@@ -414,6 +443,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         switch keys {
         case .actions:
             openActions()
+        case .allowAccess where note?.accessBrowser != nil:
+            allowAccess()
         case .undo:
             guard model.undoableRemoval != nil else { return false }
             undoRemoval()
@@ -483,10 +514,10 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         show(note: "URL copied", for: .seconds(2))
     }
 
-    private func show(note text: String, for duration: Duration) {
+    private func show(note text: String, for duration: Duration, accessBrowser: String? = nil) {
         guard isOpen else { return }
         endNote()
-        note = (text, Task { [weak self] in
+        note = (text, accessBrowser, Task { [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
             self.endNote()

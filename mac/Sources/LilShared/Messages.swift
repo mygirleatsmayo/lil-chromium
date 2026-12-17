@@ -11,6 +11,9 @@ import Foundation
 
 public enum MessageType: String, Codable, Sendable {
     case open
+    case openIncognito = "open-incognito"
+    case incognitoResult = "incognito-result"
+    case openExtensionDetails = "open-extension-details"
     case historyQuery = "history-query"
     case historyResult = "history-result"
     // Issue #57: the palette's Remove from History.
@@ -94,6 +97,8 @@ public enum PriorContext: Codable, Equatable, Sendable {
 
 /// Minimal envelope: decode just enough to route/dispatch, ignore the rest.
 public struct LilMessage: Codable, Sendable {
+    public static let openExtensionDetails = LilMessage(type: MessageType.openExtensionDetails.rawValue)
+
     public let type: String
     public let id: String?
 
@@ -110,6 +115,7 @@ public struct LilMessage: Codable, Sendable {
 /// from the wire when nil — never encoded as an explicit `null`.
 public struct OpenMessage: Codable, Sendable {
     public let type: String
+    public let id: String?
     public let url: String
     public let left: Int
     public let top: Int
@@ -119,21 +125,25 @@ public struct OpenMessage: Codable, Sendable {
     // Explicit CodingKeys: both init(from:) and encode(to:) are custom, so we
     // declare the keys rather than depend on synthesis.
     private enum CodingKeys: String, CodingKey {
-        case type, url, left, top, incognito, priorContext
+        case type, id, url, left, top, incognito, priorContext
     }
 
+    /// `incognitoID` makes this an incognito request, which needs an ID to match
+    /// its answer. It is never a plain `open`: an older worker could then open
+    /// the URL in a normal window.
     public init(
         url: String,
         left: Int,
         top: Int,
-        incognito: Bool? = nil,
+        incognitoID: String? = nil,
         priorContext: PriorContext? = nil
     ) {
-        self.type = MessageType.open.rawValue
+        self.type = (incognitoID == nil ? MessageType.open : .openIncognito).rawValue
+        self.id = incognitoID
         self.url = url
         self.left = left
         self.top = top
-        self.incognito = incognito
+        self.incognito = incognitoID == nil ? nil : true
         self.priorContext = priorContext
     }
 
@@ -141,6 +151,7 @@ public struct OpenMessage: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.type = (try? c.decode(String.self, forKey: .type)) ?? MessageType.open.rawValue
+        self.id = try c.decodeIfPresent(String.self, forKey: .id)
         self.url = try c.decode(String.self, forKey: .url)
         self.left = (try? c.decode(Int.self, forKey: .left)) ?? 0
         self.top = (try? c.decode(Int.self, forKey: .top)) ?? 0
@@ -154,11 +165,32 @@ public struct OpenMessage: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(id, forKey: .id)
         try c.encode(url, forKey: .url)
         try c.encode(left, forKey: .left)
         try c.encode(top, forKey: .top)
         try c.encodeIfPresent(incognito, forKey: .incognito)
         try c.encodeIfPresent(priorContext, forKey: .priorContext)
+    }
+}
+
+/// The palette closes only after a positive acknowledgement.
+public struct IncognitoResultMessage: Codable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case opened, failed
+        case incognitoDisabled = "incognito-disabled"
+        case fileAccessDisabled = "file-access-disabled"
+        case disconnected = "extension-disconnected"
+    }
+
+    public let type: String
+    public let id: String
+    public let status: Status
+
+    public init(id: String, status: Status) {
+        type = MessageType.incognitoResult.rawValue
+        self.id = id
+        self.status = status
     }
 }
 
@@ -253,18 +285,22 @@ public struct HistoryQueryMessage: Codable, Sendable {
     public let id: String
     public let text: String
     public let maxResults: Int
+    public let cursor: String?
+    /// Only a host that understands incremental history adds this on the port.
+    public var allowDelta: Bool?
 
-    public init(id: String, text: String, maxResults: Int) {
+    public init(id: String, text: String, maxResults: Int, cursor: String? = nil) {
         self.type = MessageType.historyQuery.rawValue
         self.id = id
         self.text = text
         self.maxResults = maxResults
+        self.cursor = cursor
     }
 
     /// Every item in the extension's history window (issue #41): `maxResults`
     /// 0 is "no cap".
-    public static func historyWindow(id: String) -> HistoryQueryMessage {
-        HistoryQueryMessage(id: id, text: "", maxResults: 0)
+    public static func historyWindow(id: String, cursor: String? = nil) -> HistoryQueryMessage {
+        HistoryQueryMessage(id: id, text: "", maxResults: 0, cursor: cursor)
     }
 }
 
@@ -311,12 +347,19 @@ public struct HistoryResultMessage: Codable, Sendable {
     public let id: String
     public let items: [HistoryItem]
     public let error: HistoryResultError?
+    public let cursor: String?
+    public let delta: Bool?
+    /// The browser's lower time bound in milliseconds, including on an empty delta.
+    public let windowStart: Double?
 
-    public init(id: String, items: [HistoryItem]) {
+    public init(id: String, items: [HistoryItem], cursor: String? = nil, delta: Bool? = nil, windowStart: Double? = nil) {
         self.type = MessageType.historyResult.rawValue
         self.id = id
         self.items = items
         self.error = nil
+        self.cursor = cursor
+        self.delta = delta
+        self.windowStart = windowStart
     }
 
     private init(id: String, error: HistoryResultError) {
@@ -324,6 +367,9 @@ public struct HistoryResultMessage: Codable, Sendable {
         self.id = id
         self.items = []
         self.error = error
+        self.cursor = nil
+        self.delta = nil
+        self.windowStart = nil
     }
 
     public static func failed(id: String, _ error: HistoryResultError) -> HistoryResultMessage {

@@ -61,10 +61,13 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     await refresh();
   }
 
+  // A refresh can point the star at a different bookmark for the same URL.
+  let editing = null;
   async function edit(anchor, title) {
-    const editing = bookmark;
+    const selected = bookmark;
     const resp = await send({ action: "bookmarkFolders" });
-    if (!bookmark || bookmark.id !== editing.id) return;
+    if (bookmark?.id !== selected.id) return;
+    editing = selected;
     heading.textContent = title;
     name.value = editing.title;
     folder.replaceChildren(
@@ -84,7 +87,7 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
 
   // Done, Return and a press elsewhere keep the edits. Escape and Remove don't.
   async function keep() {
-    const { id, title, parentId } = bookmark || {};
+    const { id, title, parentId } = editing || {};
     if (!id) return;
     const next = { title: name.value.trim() || title, parentId: folder.value || parentId };
     if (next.title === title && next.parentId === parentId) return;
@@ -102,6 +105,7 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
     closeOnBlur: false, // the folder list may take the window's focus
     onClose() {
       if (!discard) void keep();
+      editing = null;
       discard = false;
     },
   });
@@ -111,7 +115,7 @@ function createBookmarks({ root, layer, panel, star, toasts, send, signal }) {
   });
   remove.addEventListener("click", () => {
     discard = true;
-    const { id } = bookmark || {};
+    const { id } = editing || {};
     popover.close({ focus: "page" });
     if (id) void drop(id);
   });

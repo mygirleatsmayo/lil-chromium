@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mountOverlay } from "./overlay-harness.js";
 import { boot } from "./harness.js";
 import { fixture } from "./fixture.js";
 
@@ -62,6 +63,18 @@ test("searches build the URL the shared fixture names: the typed text is one que
 test("the Search row searches even for text that names a destination", async () => {
   const { navigate } = await lilWithKagi();
   assertSearched(await navigate({ search: "localhost" }), "localhost");
+});
+
+test("the hoverbar and worker trim Unicode White_Space and keep the BOM", async () => {
+  const input = "\u0085 \uFEFFtwo words\uFEFF\u3000\n";
+  const expected = "\uFEFFtwo words\uFEFF";
+  const page = await mountOverlay();
+  page.key(page.window, "l", { metaKey: true });
+  page.addr.value = input;
+  page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, expected);
+  const { navigate } = await lilWithKagi();
+  assertSearched(await navigate({ input }), expected);
 });
 
 // N5: a quadratic trim took 1.4 s on 60,000 spaces; linear takes well under 1 ms.

@@ -26,6 +26,8 @@ enum ExternalAppRestorer {
         history ?? pid.map { ActivatedApp(pid: $0, bundleId: bundleId) }
     }
 
+    /// Try the private FrontProcess call before asking Launch Services
+    /// to activate the whole app (ADR-0006).
     @discardableResult
     static func restore(_ priorContext: PriorContext, history: ActivatedApp?) -> Outcome {
         guard case let .externalApp(recordedPid, recordedBundleId) = priorContext else {

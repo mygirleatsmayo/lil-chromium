@@ -2,6 +2,28 @@
   "nowMs": 1700000000000,
   "cases": [
     {
+      "name": "only matching spellings compete for a page's row",
+      "history": [
+        {"url": "https://wiki.example/doc", "title": "General guide", "visits": 9, "typed": 0, "daysAgo": 80},
+        {"url": "http://www.wiki.example/doc#top", "title": "Orbit guide", "visits": 3, "typed": 0, "daysAgo": 0}
+      ],
+      "queries": [
+        {"query": "orbit", "pages": ["http://www.wiki.example/doc#top"]},
+        {"query": "guide", "pages": ["https://wiki.example/doc"]},
+        {"query": "general orbit", "pages": []}
+      ]
+    },
+    {
+      "name": "a visit with no counts still ranks as one visit",
+      "history": [
+        {"url": "https://a.example/x", "title": "Comet", "daysAgo": 1},
+        {"url": "https://b.example/y", "title": "Comet", "visits": 2, "daysAgo": 1}
+      ],
+      "queries": [
+        {"query": "comet", "pages": ["https://b.example/y", "https://a.example/x"]}
+      ]
+    },
+    {
       "name": "a page visited daily beats a rarely visited one whose domain contains the word",
       "history": [
         {"url": "https://track.shippingco.com/status?id=123", "title": "Track a parcel", "visits": 3, "typed": 0, "daysAgo": 75},

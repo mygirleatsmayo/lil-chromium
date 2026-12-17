@@ -22,17 +22,17 @@ struct PaletteRow: Equatable {
     let origin: Ranking.Origin?
 
     /// Whether a history row stands for its whole origin rather than one page.
-    var isSite = false
+    var isOrigin = false
 }
 
 /// The line the palette shows in place of history rows, when it has none. Each
 /// names one reason and offers at most one action.
 enum PaletteStatus: Equatable {
-    /// The first snapshot is on its way.
+    /// The browser is checking the history window.
     case loading
-    /// There is no snapshot, and the browser that would give one isn't running.
+    /// The browser that could confirm the snapshot isn't running.
     case browserClosed(name: String)
-    /// There is no snapshot, and the browser runs without the extension.
+    /// The browser is running without a connected extension.
     case disconnected(name: String)
     /// The snapshot is empty.
     case noHistory(windowDays: Int)
@@ -207,17 +207,20 @@ struct PaletteReturnChord: OptionSet, Equatable, Sendable {
 /// Owns the in-memory history snapshot (as a prebuilt `Ranking.HistoryIndex`)
 /// and turns a query string into ordered rows.
 ///
-/// The index is rebuilt only when a new snapshot arrives (once per palette
-/// open). Ranking a keystroke still scans the whole window, so the controller
-/// runs it off the main thread on a `copy()`.
+/// Each open refreshes the snapshot. Ranking a keystroke still scans the
+/// whole window, so the controller runs it off the main thread on a `copy()`.
 final class PaletteModel {
 
-    private(set) var index: Ranking.HistoryIndex = .empty
+    // A page might have been deleted in the browser while the palette was
+    // closed. Keep the last snapshot for merging, but don't display it or
+    // complete to a page until a browser has confirmed the window.
+    private(set) var snapshot: Ranking.HistoryIndex = .empty
+    private var awaitingConfirmation = false
+    var index: Ranking.HistoryIndex { awaitingConfirmation ? .empty : snapshot }
 
     /// The browser the snapshot came from; nil until one lands.
     private(set) var source: String?
-    /// Why there is no snapshot, once a refresh failed. Never shown over a
-    /// snapshot, however old.
+    /// Why no browser could confirm the current window.
     var outage: PaletteStatus?
     /// `history.windowDays`, for the empty-history line.
     var windowDays = HistoryConfig.defaults.windowDays
@@ -241,7 +244,7 @@ final class PaletteModel {
     /// `sending`: the copy shares no state, so it can move to another task.
     func copy() -> sending PaletteModel {
         let copy = PaletteModel()
-        copy.index = index
+        copy.snapshot = index
         copy.searchEngine = searchEngine
         copy.config = config
         copy.removed = removed
@@ -259,6 +262,8 @@ final class PaletteModel {
     private var newestRanking = 0
 
     func beginRefresh() -> RefreshTicket {
+        awaitingConfirmation = true
+        outage = nil
         newestRefresh += 1
         return RefreshTicket(number: newestRefresh)
     }
@@ -268,7 +273,8 @@ final class PaletteModel {
     @discardableResult
     func install(_ index: Ranking.HistoryIndex, from ticket: RefreshTicket, browser: String = "") -> Bool {
         guard ticket.number == newestRefresh else { return false }
-        self.index = index
+        awaitingConfirmation = false
+        snapshot = index
         source = browser
         outage = nil
         removals.snapshotInstalled(refresh: ticket.number)
@@ -301,10 +307,9 @@ final class PaletteModel {
     /// What removing `row` takes out, or nil for a row that isn't history.
     func removal(of row: PaletteRow) -> PaletteRemoval? {
         guard row.kind == .history, let source,
-              let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
-        let pages = index.pages(of: entry).filter { !removed.contains($0) }
-        return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
-                              pages: Set(pages.map(\.pageKey)), urls: pages.flatMap(index.urls), browser: source)
+              let deletion = index.removal(for: row.actionURL, isOrigin: row.isOrigin, without: removed) else { return nil }
+        return PaletteRemoval(row: row, origin: deletion.origin,
+                              pages: deletion.pages, urls: deletion.urls, browser: source)
     }
 
     /// The removal Undo takes back now.
@@ -334,7 +339,7 @@ final class PaletteModel {
     func isGone(_ origin: Ranking.Origin) -> Bool { removed.origins.contains(origin) }
 
     private func updateRemoved() {
-        removed = Ranking.Removed(pages: removals.pages, from: removals.origins, in: index)
+        removed = Ranking.Removed(pages: removals.pages, from: removals.origins, in: snapshot)
     }
 
     /// Resolve Return at the native palette boundary. Unsupported modifier
@@ -473,7 +478,7 @@ final class PaletteModel {
     func status(for query: String, rows: [PaletteRow]) -> PaletteStatus? {
         let isOpening = query.trimmingWhitespace().isEmpty
         if rows.contains(where: { $0.kind == .history }) || (isOpening && config.opening == .empty) { return nil }
-        if source == nil { return outage ?? .loading }
+        if awaitingConfirmation || source == nil { return outage ?? .loading }
         if isOpening { return .noHistory(windowDays: windowDays) }
         return rows.first?.kind == .search ? .noMatch : nil
     }
@@ -557,7 +562,7 @@ final class PaletteModel {
             actionURL: r.url,
             host: r.origin.host,
             origin: r.origin,
-            isSite: r.isOrigin
+            isOrigin: r.isOrigin
         )
     }
 

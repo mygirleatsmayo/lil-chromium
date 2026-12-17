@@ -19,15 +19,15 @@ import Darwin
 //   socket "open"          -> forward to extension (stdout); if it cannot take
 //                             the link, open it in this browser (incognito:
 //                             drop it).
-//   socket "history-query", "history-delete"
+//   socket "history-query", "history-delete", "open-incognito"
 //                          -> forward to extension; remember the requesting
 //                             connection by id so the matching reply can be
 //                             routed back to it.
 //   socket "ping"          -> answer directly with pong (extensionConnected:true
 //                             while this process lives).
-//   stdin "history-result", "history-deleted"
+//   stdin "history-result", "history-deleted", "incognito-result"
 //                          -> route to the connection that asked.
-//   stdin "restore-focus"  -> reactivate the recorded external app.
+//   stdin "restore-focus"  -> reactivate the last external app.
 //   stdin "front-lil"      -> bring a new lil forward alone; reply focus-lil.
 //   unknown from socket     -> forward to extension.
 //   unknown from extension  -> drop.
@@ -54,7 +54,7 @@ final class Relay {
         self.lilFronter = lilFronter
     }
 
-    private let pendingHistory = PendingHistory()
+    private let pendingReplies = PendingReplies()
 
     // The extension port (stdout) is considered up for the life of the process.
     // Accessed from both the socket thread and native-messaging threads, so it
@@ -84,7 +84,7 @@ final class Relay {
         server.onLine = { [weak self] line, conn in
             self?.handleSocketLine(line, from: conn)
         }
-        server.onDisconnect = pendingHistory.remove(for:)
+        server.onDisconnect = pendingReplies.remove(for:)
         server.start()
 
         // 3) Wire native messaging (extension) -> relay handler.
@@ -124,13 +124,18 @@ final class Relay {
             // No extension to ask is a failure, not an empty history: the
             // app keeps its snapshot.
             let id = env.id ?? UUID().uuidString
-            ask(line, id: id, kind: env.type, for: conn,
+            ask(Self.historyRequest(line), id: id, kind: env.type, for: conn,
                 ifDisconnected: HistoryResultMessage.failed(id: id, .extensionDisconnected))
 
         case MessageType.historyDelete.rawValue:
             let id = env.id ?? UUID().uuidString
             ask(line, id: id, kind: env.type, for: conn,
                 ifDisconnected: HistoryDeletedMessage(id: id, error: .extensionDisconnected))
+
+        case MessageType.openIncognito.rawValue:
+            guard let id = env.id else { return }
+            ask(line, id: id, kind: env.type, for: conn,
+                ifDisconnected: IncognitoResultMessage(id: id, status: .disconnected))
 
         case MessageType.open.rawValue:
             FocusTrace.logOpen(line)
@@ -159,6 +164,15 @@ final class Relay {
         }
     }
 
+    /// An older host forwards the socket line unchanged. Only opt in when
+    /// the app supplied a cursor, and only re-encode the small request.
+    static func historyRequest(_ line: Data) -> Data {
+        guard var query = try? LilCodec.decodeLine(HistoryQueryMessage.self, from: line),
+              query.cursor != nil else { return line }
+        query.allowDelta = true
+        return (try? LilCodec.encode(query)) ?? line
+    }
+
     /// Forward a request the extension answers, and remember who asked. With no
     /// extension to ask, `failure` is the reply.
     private func ask(_ line: Data, id: String, kind: String, for conn: SocketConnection,
@@ -167,8 +181,8 @@ final class Relay {
             if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
         }
         guard extensionUp else { return replyDisconnected() }
-        pendingHistory.insert(conn, for: id)
-        if !forwardToExtension(line, kind: kind), pendingHistory.take(id) != nil { replyDisconnected() }
+        pendingReplies.insert(conn, for: id)
+        if !forwardToExtension(line, kind: kind), pendingReplies.take(id) != nil { replyDisconnected() }
     }
 
     /// Open a link the extension could not take in this host's browser.
@@ -215,12 +229,12 @@ final class Relay {
         }
 
         switch env.type {
-        case MessageType.historyResult.rawValue, MessageType.historyDeleted.rawValue:
+        case MessageType.historyResult.rawValue, MessageType.historyDeleted.rawValue, MessageType.incognitoResult.rawValue:
             guard let id = env.id else {
                 hlog("extension: \(env.type) without id dropped")
                 return
             }
-            guard let conn = pendingHistory.take(id) else {
+            guard let conn = pendingReplies.take(id) else {
                 hlog("extension: \(env.type) for unknown id \(id) dropped")
                 return
             }
@@ -354,9 +368,8 @@ final class Relay {
         }
     }
 
-    /// Ask macOS to reactivate the recorded external process — or, when none
-    /// was recorded, the app the activation history saw the user leave —
-    /// falling back only to another live process of the same bundle.
+    /// Prefer the last external app in the host's activation history.
+    /// The recorded process is a fallback when that history is empty.
     private func handleRestoreFocus(_ data: Data) {
         guard let msg = try? LilCodec.decode(RestoreFocusMessage.self, from: data) else {
             hlog("host: undecodable restore-focus dropped")
@@ -365,8 +378,7 @@ final class Relay {
         Task { @MainActor in
             let outcome = ExternalAppRestorer.restore(msg.priorContext, history: activationHistory.lastExternal)
             // LILFOCUS (issue #30): host receipt, activation result, and the
-            // frontmost application the request actually produced. Public
-            // NSWorkspace reads only — no Accessibility, no private API.
+            // frontmost application the request actually produced.
             hlog("[\(FocusTrace.tag)] restore-focus target=\(FocusTrace.describe(msg.priorContext)) outcome=\(outcome.rawValue)")
             FocusTrace.logFrontmostAfterSettling(label: "restore-focus")
         }
@@ -405,7 +417,7 @@ final class Relay {
 }
 
 /// Requests awaiting a reply, keyed by message ID.
-final class PendingHistory {
+final class PendingReplies {
     private let connections = Mutex([String: SocketConnection]())
 
     func insert(_ conn: SocketConnection, for id: String) {

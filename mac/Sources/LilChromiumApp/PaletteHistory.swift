@@ -19,12 +19,21 @@ final class PaletteHistory {
     private(set) var failure: String?
 
     private let model: PaletteModel
-    private let fetch: @Sendable () async throws -> RelayClient.HistoryWindow
+    private var cursor: RelayClient.HistoryCursor?
+    private var windowDays: Int?
+    private let fetch: @Sendable (RelayClient.HistoryCursor?) async throws -> RelayClient.HistoryWindow
     private let delete: @Sendable ([String], String) async throws -> Void
     private var undoTimer: Task<Void, Never>?
 
+    /// The open palette, and whether another app or window has taken the
+    /// keyboard from it since it last had it.
+    private weak var palette: NSPanel?
+    private var userLeft = false
+
     init(model: PaletteModel,
-         fetch: @escaping @Sendable () async throws -> RelayClient.HistoryWindow = { try await RelayClient.historyWindow() },
+         fetch: @escaping @Sendable (RelayClient.HistoryCursor?) async throws -> RelayClient.HistoryWindow = {
+             try await RelayClient.historyWindow(after: $0)
+         },
          delete: @escaping @Sendable ([String], String) async throws -> Void = { try await RelayClient.deleteHistory($0, from: $1) }) {
         self.model = model
         self.fetch = fetch
@@ -33,6 +42,38 @@ final class PaletteHistory {
 
     // MARK: - Snapshots
 
+    /// The nonactivating panel can stay open while history is cleared elsewhere.
+    /// Start watching after it first becomes key, since show() already refreshes.
+    func watchForReturn(to palette: NSPanel) {
+        stopWatching()
+        self.palette = palette
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(paletteBecameKey), name: NSWindow.didBecomeKeyNotification, object: palette)
+    }
+
+    private func stopWatching() {
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        palette = nil
+        userLeft = false
+    }
+
+    /// The ⌘K panel is the palette's child exactly while it should have the
+    /// keyboard, so only a loss from the topmost of the two goes outside.
+    @objc private func windowResignedKey(_ note: Notification) {
+        guard let palette, note.object as? NSWindow === palette.childWindows?.last ?? palette else { return }
+        userLeft = true
+    }
+
+    @objc private func paletteBecameKey() {
+        guard userLeft else { return }
+        userLeft = false
+        refresh()
+        onChange?() // hide unconfirmed rows and supersede any pending ranking
+    }
+
     /// Read the history window off the main actor: the relay read waits until
     /// the reply lands, and parsing every URL in the window is the expensive
     /// part (done once here, not per keystroke). `patience` is how long to keep
@@ -40,12 +81,21 @@ final class PaletteHistory {
     func refresh(patience: Duration = .zero) {
         let ticket = model.beginRefresh()
         let fetch = fetch
+        let days = model.windowDays
+        let after = days == windowDays && cursor?.browser == model.source ? cursor : nil
+        let previous = model.snapshot
         let deadline = ContinuousClock.now + patience
         Task { @concurrent [weak self] in
             while await self?.model.isNewest(ticket) == true {
-                if let window = try? await fetch() {
-                    let index = Ranking.buildIndex(items: window.items)
-                    await self?.install(index, from: ticket, browser: window.browser)
+                if let window = try? await fetch(after) {
+                    let reply = window.result
+                    let index: Ranking.HistoryIndex
+                    if reply.delta == true, let start = reply.windowStart {
+                        index = previous.merging(reply.items, windowStart: start)
+                    } else {
+                        index = Ranking.buildIndex(items: reply.items)
+                    }
+                    await self?.install(index, from: ticket, window: window, days: days)
                     return
                 }
                 guard ContinuousClock.now < deadline else {
@@ -57,14 +107,18 @@ final class PaletteHistory {
         }
     }
 
-    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket, browser: String) {
-        if model.install(index, from: ticket, browser: browser) { onChange?() }
+    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket,
+                         window: RelayClient.HistoryWindow, days: Int) {
+        guard model.install(index, from: ticket, browser: window.browser) else { return }
+        cursor = window.result.cursor.map { RelayClient.HistoryCursor(browser: window.browser, token: $0) }
+        windowDays = days
+        onChange?()
     }
 
-    /// A failed or timed-out refresh keeps the snapshot the palette has. With
-    /// none, say why.
+    /// Keep the snapshot for a retry. A browser could have cleared its
+    /// history just before quitting, so a failure can't confirm old rows.
     private func refreshFailed(_ ticket: PaletteModel.RefreshTicket) {
-        guard model.isNewest(ticket), model.source == nil else { return }
+        guard model.isNewest(ticket) else { return }
         model.outage = .primaryOutage()
         onChange?()
     }
@@ -104,6 +158,7 @@ final class PaletteHistory {
     /// The palette closed: Undo is gone with it, and so is a failure that was
     /// on show.
     func paletteClosed() {
+        stopWatching()
         failure = nil
         deleteRemoved()
     }
@@ -133,7 +188,13 @@ final class PaletteHistory {
             failure = removals.count == 1
                 ? "Couldn’t remove “\(removals[0].name)”. Try again."
                 : "Couldn’t remove \(removals.count) items. Try again."
-            onChange?()
+            // A timeout can lose a successful reply. Chrome can also remove
+            // just some of a site's URLs. Show only what is still there.
+            if removals.first?.browser == model.source {
+                refresh()
+            } else {
+                onChange?()
+            }
         }
     }
 

@@ -15,7 +15,9 @@ import Darwin
 /// `broadcastConfigAsync` returns at once. A connect timeout keeps the UI responsive when the relay is down.
 enum RelayClient {
 
-    enum RelayError: Error {
+    enum RelayError: Error, Equatable {
+        case incognitoUnconfirmed
+        case incognitoFailed(IncognitoResultMessage.Status, browser: String)
         case socketCreateFailed
         case connectFailed
         case connectTimeout
@@ -126,22 +128,25 @@ enum RelayClient {
     /// excluded). Returns nil on EOF, on timeout without a complete line, or
     /// for a line over the cap.
     static func readLine(_ fd: Int32, maxBytes: Int = 8 * 1024 * 1024) -> Data? {
-        let lineBuffer = LineBuffer()
-        var buf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let n = read(fd, &buf, buf.count)
-            if n == 0 { return nil }
-            if n < 0 {
-                if errno == EINTR { continue }
-                return nil // includes EAGAIN on RCVTIMEO expiry
+        // Reserve the whole line (plus its delimiter) once. Only the received
+        // prefix occupies physical pages, even for a tiny reply under a 64 MiB cap.
+        var buffer = LilCodec.receiveBuffer(count: maxBytes + 1)
+        let length = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Int? in
+            guard let base = raw.baseAddress else { return nil }
+            var used = 0
+            while used < raw.count {
+                let start = base.advanced(by: used)
+                let n = read(fd, start, min(65536, raw.count - used))
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return nil }
+                if let newline = memchr(start, 0x0A, n) {
+                    return base.distance(to: newline)
+                }
+                used += n
             }
-            // LineBuffer's one scan finds the delimiter; the cap is checked on
-            // what it reports. At most one chunk is buffered past the cap.
-            if let line = lineBuffer.append(Data(buf[0..<n])).first {
-                return line.count <= maxBytes ? line : nil
-            }
-            if lineBuffer.pending.count > maxBytes { return nil }
+            return nil
         }
+        return length.map { buffer.prefix($0) }
     }
 
     // MARK: - Public operations
@@ -180,7 +185,8 @@ enum RelayClient {
         }
     }
 
-    /// Serial, so a release never overtakes its press.
+    /// Send in order. The host serves each socket on its own thread, so
+    /// the press usually arrives first but can still lose the race.
     private static let closeButtonQueue = DispatchQueue(label: "com.lilchromium.close-button", qos: .userInteractive)
 
     /// Report a press or release of a close button to that browser's relay.
@@ -195,62 +201,62 @@ enum RelayClient {
         }
     }
 
-    /// The browser slug that served the last successful routed request. Best
-    /// effort, for optional caller diagnostics; not required by the palette.
-    /// Guarded by a lock since requests run off the main thread.
-    private static var lastServedBacking: String?
-    private static let lastServedLock = NSLock()
-    static var lastServedBrowser: String? {
-        lastServedLock.lock(); defer { lastServedLock.unlock() }
-        return lastServedBacking
-    }
-    private static func setLastServed(_ slug: String?) {
-        lastServedLock.lock(); lastServedBacking = slug; lastServedLock.unlock()
+    /// The access switch belongs to the browser that refused the request.
+    static func openExtensionDetails(in browser: String) async throws {
+        try await offConcurrencyPool {
+            let message = LilMessage.openExtensionDetails
+            let fd = try connect(path: LilPaths.socketPath(forBrowser: browser), timeoutMs: 300)
+            defer { Darwin.close(fd) }
+            guard writeAll(fd, try LilCodec.encodeLine(message)) else { throw RelayError.writeFailed }
+        }
     }
 
-    /// Fire-and-forget send of an `open` message. Tries each routed socket in
-    /// order (primary, then other live hosts newest-first); throws only if
-    /// every socket fails so the caller can fall back to launching a browser.
-    /// `incognito` (palette ⌘-Enter) sets `open.incognito` on the wire; the
-    /// extension decides how to honor it (gated on isAllowedIncognitoAccess).
+    /// Route once. A normal link only needs a successful write. For an
+    /// incognito link, wait for this browser's answer before closing the palette.
     static func sendOpen(
         url: String,
         left: Int,
         top: Int,
         incognito: Bool = false,
         priorContext: PriorContext? = nil,
+        targets: [(slug: String, path: String)] = routedSockets(),
         connectTimeoutMs: Int = 300
     ) throws {
-        let line = try LilCodec.encodeLine(
-            OpenMessage(
-                url: url,
-                left: left,
-                top: top,
-                incognito: incognito ? true : nil,
-                priorContext: priorContext
-            )
-        )
+        let id = incognito ? UUID().uuidString : nil
+        let line = try LilCodec.encodeLine(OpenMessage(
+            url: url, left: left, top: top, incognitoID: id, priorContext: priorContext
+        ))
         var lastError: Error = RelayError.connectFailed
-        for target in routedSockets() {
+        for target in targets {
+            let fd: Int32
             do {
-                let fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
-                defer { Darwin.close(fd) }
-                if !writeAll(fd, line) { throw RelayError.writeFailed }
-                setLastServed(target.slug)
-                return
+                fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
             } catch {
                 lastError = error
                 continue
             }
+            defer { Darwin.close(fd) }
+            guard writeAll(fd, line) else {
+                lastError = RelayError.writeFailed
+                continue
+            }
+            guard let id else { return }
+            // Never retry after delivery: a missing reply can still mean it opened.
+            guard let reply = readLine(fd),
+                  let result = try? LilCodec.decodeLine(IncognitoResultMessage.self, from: reply),
+                  result.type == MessageType.incognitoResult.rawValue, result.id == id else {
+                throw RelayError.incognitoUnconfirmed
+            }
+            guard result.status == .opened else { throw RelayError.incognitoFailed(result.status, browser: target.slug) }
+            return
         }
         throw lastError
     }
 
-    /// Ping the first reachable relay in routing order; returns
-    /// extensionConnected. Throws if no relay answers.
-    static func ping(connectTimeoutMs: Int = 300) throws -> Bool {
+    /// The first answering relay's browser, or nil if its extension is disconnected.
+    static func ping(targets: [(slug: String, path: String)] = routedSockets(), connectTimeoutMs: Int = 300) throws -> String? {
         var lastError: Error = RelayError.connectFailed
-        for target in routedSockets() {
+        for target in targets {
             do {
                 let fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
                 defer { Darwin.close(fd) }
@@ -261,8 +267,7 @@ enum RelayClient {
                 guard let pong = try? LilCodec.decodeLine(PongMessage.self, from: reply) else {
                     throw RelayError.decodeFailed
                 }
-                setLastServed(target.slug)
-                return pong.extensionConnected
+                return pong.extensionConnected ? target.slug : nil
             } catch {
                 lastError = error
                 continue
@@ -271,25 +276,27 @@ enum RelayClient {
         throw lastError
     }
 
-    /// A history snapshot and the browser it came from.
-    struct HistoryWindow: Sendable {
+    struct HistoryCursor: Sendable {
         let browser: String
-        let items: [HistoryItem]
+        let token: String
+
+        func token(for target: String) -> String? { target == browser ? token : nil }
     }
 
-    /// Ask for the palette's history snapshot (the whole history window).
-    /// Tries routed sockets in order (steps 1–2, no browser launch) and
-    /// returns the first reply. Throws when no socket answers, so the caller
-    /// can keep the snapshot it has. Blocks; callers use the async
-    /// `historyWindow()`.
-    private static func blockingHistoryWindow() throws -> HistoryWindow {
-        let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString)
+    struct HistoryWindow: Sendable {
+        let browser: String
+        let result: HistoryResultMessage
+    }
+
+    /// Only the browser that supplied the snapshot may update it. A stand-in
+    /// gets a plain request for the full window, even on a retry.
+    private static func blockingHistoryWindow(after cursor: HistoryCursor?) throws -> HistoryWindow {
         var lastError: Error = RelayError.connectFailed
         for target in routedSockets() {
             do {
-                let items = try historyQuery(message, socketPath: target.path)
-                setLastServed(target.slug)
-                return HistoryWindow(browser: target.slug, items: items)
+                let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString, cursor: cursor?.token(for: target.slug))
+                let result = try historyQuery(message, socketPath: target.path)
+                return HistoryWindow(browser: target.slug, result: result)
             } catch {
                 lastError = error
             }
@@ -297,14 +304,10 @@ enum RelayClient {
         throw lastError
     }
 
-    /// `blockingHistoryWindow()` for async callers, which suspend instead of blocking.
-    /// Each read waits up to 15 s for data (`SO_RCVTIMEO`), and that timer
-    /// restarts whenever data arrives, so one call has no fixed bound. It runs
-    /// on a GCD thread: blocking work stays off Swift concurrency's pool,
-    /// which has one thread per core (WWDC22 110350, "Visualize and
-    /// optimize Swift concurrency").
-    static func historyWindow() async throws -> HistoryWindow {
-        try await offConcurrencyPool { try blockingHistoryWindow() }
+    /// Each read waits up to 15 s for data. Keep blocking work off Swift
+    /// concurrency's pool, which has one thread per core.
+    static func historyWindow(after cursor: HistoryCursor?) async throws -> HistoryWindow {
+        try await offConcurrencyPool { try blockingHistoryWindow(after: cursor) }
     }
 
     /// Delete `urls` from the history of `browser`, the one whose snapshot
@@ -331,16 +334,20 @@ enum RelayClient {
     /// gathering the whole window (~0.4 s for 12,400 items on Helium) and then
     /// streams several MB, so its reads get a longer bound and the relay's full
     /// message cap (`LilCodec.maxMessageBytes`). A reported failure throws.
-    static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
+    static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> HistoryResultMessage {
         let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
         if result.error != nil { throw RelayError.reportedFailure }
-        return result.items
+        guard result.id == message.id,
+              result.delta != true || (message.cursor != nil && result.cursor != nil && result.windowStart != nil)
+        else { throw RelayError.decodeFailed }
+        return result
     }
 
     /// One history-delete on one relay socket. A whole site is one browser call
     /// per page, so the reply can take as long as a history window's.
     static func deleteHistory(_ message: HistoryDeleteMessage, socketPath: String) throws {
         let result = try ask(message, expecting: HistoryDeletedMessage.self, socketPath: socketPath)
+        guard result.type == MessageType.historyDeleted.rawValue, result.id == message.id else { throw RelayError.decodeFailed }
         if result.error != nil { throw RelayError.reportedFailure }
     }
 

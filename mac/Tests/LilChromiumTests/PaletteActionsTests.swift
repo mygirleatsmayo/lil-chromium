@@ -34,7 +34,7 @@ private func titles(_ model: PaletteModel, _ query: String) -> [String] { model.
 struct PaletteRemovalTests {
 
     private func removal(_ title: String, _ query: String, in model: PaletteModel) throws -> PaletteRemoval {
-        let row = try #require(model.rows(for: query).first { $0.title == title && !$0.isSite })
+        let row = try #require(model.rows(for: query).first { $0.title == title && !$0.isOrigin })
         return try #require(model.removal(of: row))
     }
 
@@ -113,11 +113,29 @@ struct PaletteRemovalTests {
         #expect(titles(model, "page").contains("Page A"))
     }
 
+    @Test("A failed batch only restores URLs the browser still has", .timeLimit(.minutes(1)))
+    @MainActor func partialDelete() async throws {
+        let model = model()
+        let history = PaletteHistory(model: model, fetch: { _ in
+            let reply = HistoryResultMessage(id: "1", items: [site[2]])
+            return RelayClient.HistoryWindow(browser: "helium", result: reply)
+        }, delete: { _, _ in throw CancellationError() })
+        history.remove(try removal("Page A", "page", in: model))
+        await withCheckedContinuation { ready in
+            history.onChange = { if history.failure != nil { ready.resume() } }
+            history.paletteClosed()
+        }
+        let remaining = try removal("Page A", "page", in: model)
+        #expect(remaining.urls == [site[2].url])
+    }
+
     @Test("A failed delete brings the rows back and says so", .bug(id: 57), .timeLimit(.minutes(1)))
     @MainActor func aFailedDeleteBringsTheRowsBack() async throws {
         let model = model()
         try await confirmation { asked in
-            let history = PaletteHistory(model: model, fetch: { throw CancellationError() }, delete: { urls, browser in
+            let history = PaletteHistory(model: model, fetch: { _ in
+                RelayClient.HistoryWindow(browser: "helium", result: HistoryResultMessage(id: "1", items: site))
+            }, delete: { urls, browser in
                 #expect(urls.count == 2)
                 #expect(browser == "helium")
                 asked()
@@ -133,6 +151,73 @@ struct PaletteRemovalTests {
             #expect(history.failure == "Couldn’t remove “Page A”. Try again.")
             #expect(titles(model, "page").contains("Page A"))
         }
+    }
+}
+
+struct PaletteHistoryTests {
+    @Test("Only a return from outside the palette hides rows until a new reply arrives", arguments: [
+        (leaving: false, menuOpen: true, confirmed: true),
+        (leaving: true, menuOpen: false, confirmed: false),
+        (leaving: true, menuOpen: true, confirmed: false),
+    ])
+    @MainActor func returningToPalette(leaving: Bool, menuOpen: Bool, confirmed: Bool) {
+        let model = model()
+        let history = PaletteHistory(model: model, fetch: { _ in
+            RelayClient.HistoryWindow(browser: "helium", result: .init(id: "empty", items: []))
+        })
+        let makePanel = { NSPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true) }
+        let (palette, menu) = (makePanel(), makePanel())
+        func post(_ name: Notification.Name, _ window: NSWindow) {
+            NotificationCenter.default.post(name: name, object: window)
+        }
+        history.watchForReturn(to: palette)
+        defer { history.paletteClosed() }
+
+        if menuOpen {   // ⌘K takes the keyboard from the palette
+            palette.addChildWindow(menu, ordered: .above)
+            post(NSWindow.didResignKeyNotification, palette)
+            post(NSWindow.didBecomeKeyNotification, menu)
+        }
+        if leaving { post(NSWindow.didResignKeyNotification, menuOpen ? menu : palette) }
+        if menuOpen {
+            palette.removeChildWindow(menu)
+            if !leaving { post(NSWindow.didResignKeyNotification, menu) }
+        }
+        post(NSWindow.didBecomeKeyNotification, palette)
+
+        #expect(titles(model, "page").contains("Page A") == confirmed)
+    }
+
+    @Test("The palette hides unconfirmed rows, merges only its own window and resets on a window change",
+          .timeLimit(.minutes(1)))
+    @MainActor func refresh() async {
+        let model = PaletteModel()
+        let history = PaletteHistory(model: model, fetch: { cursor in
+            let reply: HistoryResultMessage
+            if let cursor {
+                #expect(cursor.browser == "chrome")
+                #expect(cursor.token == "first")
+                reply = HistoryResultMessage(id: "2", items: [visit("https://new.example/", "New")],
+                                             cursor: "second", delta: true, windowStart: 0)
+            } else {
+                reply = HistoryResultMessage(id: "1", items: [visit("https://original.example/", "Original")],
+                                             cursor: "first")
+            }
+            return RelayClient.HistoryWindow(browser: "chrome", result: reply)
+        })
+        func open() async -> Set<String> {
+            await withCheckedContinuation { ready in
+                history.onChange = { ready.resume() }
+                history.refresh()
+                #expect(model.rows(for: "").isEmpty)
+                #expect(model.copy().results(for: "ori").autocompleteOrigin == nil)
+            }
+            return Set(model.rows(for: "").map(\.title))
+        }
+        #expect(await open() == ["Original"])
+        #expect(await open() == ["Original", "New"])
+        model.windowDays = 1
+        #expect(await open() == ["Original"])
     }
 }
 
@@ -178,7 +263,20 @@ struct PaletteOpeningTests {
 
 struct PaletteStatusTests {
 
-    @Test("An outage shows only while there is no snapshot at all")
+    @Test("An outage after a browser clears history and quits cannot reveal cached rows")
+    func unconfirmedSnapshot() {
+        let model = model()
+        _ = model.beginRefresh()
+        model.outage = .browserClosed(name: "Helium")
+        #expect(model.status(for: "", rows: []) == .browserClosed(name: "Helium"))
+        #expect(model.rows(for: "").isEmpty)
+        #expect(model.copy().results(for: "exam").autocompleteOrigin == nil)
+        #expect(model.snapshot.origins.isEmpty == false)
+        install([], in: model)
+        #expect(model.status(for: "", rows: []) == .noHistory(windowDays: 90))
+    }
+
+    @Test("An outage never covers a confirmed snapshot")
     func outageNeverCoversASnapshot() {
         let model = PaletteModel()
         #expect(model.status(for: "", rows: []) == .loading)
@@ -240,6 +338,7 @@ struct PaletteCommandTests {
 
     @Test("Key events read as the palette's commands", arguments: [
         KeyCase(characters: "k", code: 40, flags: [.command, .capsLock], keys: .actions),
+        KeyCase(characters: "A", code: 0, flags: [.command, .shift], keys: .allowAccess),
         KeyCase(characters: "\u{18}", code: 7, flags: .control, keys: .remove),
         KeyCase(characters: "\u{F728}", code: 117, flags: [.shift, .function], keys: .remove),
         KeyCase(characters: "\u{F728}", code: 117, flags: .function, keys: nil),

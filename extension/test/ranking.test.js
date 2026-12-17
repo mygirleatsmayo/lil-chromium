@@ -10,7 +10,7 @@ import { fixture } from "./fixture.js";
 const { nowMs, cases } = fixture("history-ranking");
 const DAY_MS = 86_400_000;
 
-const visit = ({ url, title, visits = 5, typed = 0, daysAgo = 1 }) => ({
+const visit = ({ url, title, visits, typed, daysAgo = 1 }) => ({
   url,
   title,
   visitCount: visits,
@@ -77,8 +77,23 @@ test("one typing burst reads history once, and the next reads it afresh (#61)", 
   await suggest(env, "gizmo");
   assert.equal(reads, 1, "each keystroke extends the burst");
 
+  env.clock.clearAll(); // Simulate a suspended worker whose expiry timer hasn't run.
   await env.clock.advance(11_000);
   assert.deepEqual(await suggest(env, "gizmo"), ["https://old.example/a", "https://read2.example/a"]);
+});
+
+test("deletion during a suggestion read drops the stale reply", async () => {
+  const page = visit({ url: "https://old.example/a", title: "Gizmo" });
+  const env = await bootWith([page]);
+  const history = env.chrome.history;
+  const search = history.search;
+  history.search = async (query) => {
+    const stale = await search(query);
+    await history.deleteUrl({ url: page.url });
+    await history.onVisitRemoved.fire({ allHistory: false, urls: [page.url] });
+    return stale;
+  };
+  assert.deepEqual(await suggest(env, "gizmo"), []);
 });
 
 test("a failed history read is tried again on the next keystroke (#61)", async () => {

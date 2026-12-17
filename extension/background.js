@@ -201,6 +201,7 @@ async function getContext() {
 
 async function storeContext(ctx) {
   contextCache = normalizeContext(ctx);
+  if (paletteSnapshot && paletteSnapshot.windowDays !== contextCache.history.windowDays) invalidateHistory();
   contextTs = Date.now();
   await safe(
     chrome.storage.local.set({ [CONTEXT_KEY]: contextCache, [CONTEXT_TS_KEY]: contextTs }),
@@ -409,7 +410,8 @@ function unwindsFocus(windowId, heldFocus) {
 // issue-31 trace-2026-09-17T23-20-49-256Z.jsonl, restore-attempt to
 // Chromium reporting no focused window in 18–26 ms; 2026-09-18.
 async function restoreAtTeardown(windowId) {
-  let prior = knownPriorContext(windowId);
+  // A key handoff to the lil's source has already rewritten the history.
+  let prior = lastTransfer?.from === windowId ? lastTransfer.fromPrior : knownPriorContext(windowId);
   if (prior === undefined) prior = await storedPriorContext(windowId);
   if (prior === undefined) return false;
   await restorePriorContext(prior, "tab-removed");
@@ -447,7 +449,10 @@ focusTraceInit({ isLil: (windowId) => isEphemeralWindow(windowId) });
 //     what it overwrote and onRemoved puts it back (revertHandoffFrom).
 const explicitFocus = new Set(); // window ids whose next focus event is the worker's doing
 const everFocused = new Set(); // window ids that have had a focus event (creation focus included)
-let lastTransfer = null; // { to, from, displaced: Promise<prior context the record replaced> } for the latest focus event
+// The latest focus event: { from, fromPrior: the prior context `from` had,
+// displaced: Promise<Map of the prior contexts the record replaced> }.
+let lastTransfer = null;
+let historyRecorded = Promise.resolve(); // one record at a time, in the order of the focus events
 
 // Explicit focus. Used after windows.create when a lil is asked to take focus.
 // A window Chromium already reports focused raises no event for the update,
@@ -565,7 +570,11 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   lastFocusedWindowId = windowId;
   const skipHistory = explicitFocus.delete(windowId) || previous === windowId || lilsComingForward > 0;
   if (skipHistory) endTransferUnlessHandoff();
-  else lastTransfer = { to: windowId, from: previous, displaced: recordFocusHistory(windowId, previous) };
+  else {
+    const record = () => recordFocusHistory(windowId, previous);
+    historyRecorded = historyRecorded.then(record, record);
+    lastTransfer = { from: previous, fromPrior: knownPriorContext(previous), displaced: historyRecorded };
+  }
   const win = await safe(chrome.windows.get(windowId), "windows.get last-normal");
   focusTrace("focus-changed", async () => ({
     windowId,
@@ -594,39 +603,60 @@ async function priorContextOf(previousWindowId) {
   return win && win.type === "normal" ? { kind: "normal-window", windowId: previousWindowId } : undefined;
 }
 
-// Resolves to the prior context this write replaced (see setPriorContext).
+// Move a lil the user brought forward to the front of the focus history: a lil
+// that came from it now comes from wherever it did, so its own way back is not
+// lost and no two lils lead to each other. Resolves to what this replaced.
+// Memory answers for any other window, so switching to one reads no storage.
 async function recordFocusHistory(windowId, previousWindowId) {
+  if (!(await isEphemeralWindow(windowId))) return undefined;
   const prior = await priorContextOf(previousWindowId);
-  return prior === undefined ? undefined : setPriorContext(windowId, prior);
+  if (prior === undefined) return undefined;
+  return updatePriorContexts((priors) =>
+    priors.has(windowId) ? passOn(priors, windowId, priors.get(windowId)).set(windowId, prior) : new Map()
+  );
 }
 
-// Put back the prior context a key handoff from `closingWindowId` overwrote.
+// The changes that give each lil that came from `windowId` the prior context
+// `windowId` had. A registry from an older version can hold two lils that lead
+// to each other; neither may then lead to itself.
+function passOn(priors, windowId, itsPrior) {
+  const cameFrom = (prior, id) => prior?.kind === "lil" && prior.windowId === id;
+  const changes = new Map();
+  for (const [id, prior] of priors) {
+    if (cameFrom(prior, windowId)) changes.set(id, cameFrom(itsPrior, id) ? null : itsPrior);
+  }
+  return changes;
+}
+
+// Put back the prior contexts a key handoff from `closingWindowId` overwrote.
 async function revertHandoffFrom(closingWindowId) {
   const transfer = lastTransfer;
   if (!transfer || transfer.from !== closingWindowId) return;
   lastTransfer = null;
   const displaced = await transfer.displaced;
-  if (displaced !== undefined) await setPriorContext(transfer.to, displaced);
+  if (displaced) await updatePriorContexts(() => displaced);
 }
 
-// Write a lil's prior context; returns the value it replaced, or undefined
-// when `windowId` is not a lil.
-async function setPriorContext(windowId, prior) {
+// Write lils' prior contexts in one step. `change` gets every lil's as a Map
+// and returns a Map of the ones to write; resolves to the values they replaced.
+async function updatePriorContexts(change) {
   await incognitoLilsLoaded;
-  if (incognitoLils.has(windowId)) {
-    const overwrote = incognitoLils.get(windowId);
-    incognitoLils.set(windowId, prior);
-    void saveIncognitoLils();
-    return overwrote;
-  }
-  if (!(await isRegisteredLil(windowId))) return undefined;
   return updateRegistry((reg) => {
-    const entry = reg[String(windowId)];
-    if (!entry) return undefined;
-    const overwrote = normalizePriorContext(entry.priorContext);
-    entry.priorContext = prior;
-    priorContexts.set(windowId, prior);
-    return overwrote;
+    const priors = new Map(incognitoLils);
+    for (const [key, entry] of Object.entries(reg)) priors.set(Number(key), normalizePriorContext(entry.priorContext));
+    const replaced = new Map();
+    for (const [windowId, prior] of change(priors)) {
+      if (!priors.has(windowId)) continue;
+      replaced.set(windowId, priors.get(windowId));
+      if (incognitoLils.has(windowId)) {
+        incognitoLils.set(windowId, prior);
+        void saveIncognitoLils();
+      } else {
+        reg[String(windowId)].priorContext = prior;
+        priorContexts.set(windowId, prior);
+      }
+    }
+    return replaced;
   });
 }
 
@@ -695,19 +725,22 @@ async function handlePortMessage(msg) {
   reconnectDelay = RECONNECT_MIN; // the host is alive
   if (!msg || typeof msg !== "object") return;
   try {
-    if (msg.type === "open") {
+    if (msg.type === "open-incognito" || (msg.type === "open" && msg.incognito)) {
+      const status = await openIncognitoLil({
+        url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext,
+      });
+      if (msg.type === "open-incognito") postToHost({ type: "incognito-result", id: msg.id, status });
+    } else if (msg.type === "open") {
       focusTrace("open-request", {
         url: msg.url,
         left: msg.left,
         top: msg.top,
-        incognito: !!msg.incognito,
+        incognito: false,
         appSuppliedPriorContext: normalizePriorContext(msg.priorContext),
       });
-      if (msg.incognito) {
-        await openIncognitoLil(msg.url, msg.left, msg.top, msg.priorContext);
-      } else {
-        await openLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
-      }
+      await openLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
+    } else if (msg.type === "open-extension-details") {
+      await openExtensionDetails();
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
     } else if (msg.type === "history-delete") {
@@ -776,38 +809,105 @@ async function broadcastToLils(message) {
 // The oldest visit `history.search` may return under the configured window.
 // 0 ("All") must pass startTime 0 explicitly: an omitted startTime means
 // "the last 24 hours" to chrome.history.search.
-async function historyStartTime() {
-  const { windowDays } = (await getContext()).history;
+function historyStartTime(windowDays) {
   return windowDays === 0 ? 0 : Date.now() - windowDays * DAY_MS;
 }
 
+// Only the last palette reply can be continued. Losing a reply or restarting
+// the worker therefore costs one full read. No history is persisted here.
+let paletteSnapshot = null;
+let historyRevision = 0;
+
+function invalidateHistory() {
+  historyRevision++;
+  paletteSnapshot = null;
+  suggestionBurst = null;
+}
+
+chrome.history.onVisitRemoved.addListener(invalidateHistory);
+chrome.history.onVisited.addListener(({ lastVisitTime }) => {
+  // Sync can add visits from days ago. The next time-bounded search would
+  // miss those, so let Chrome give us the authoritative window again.
+  if (paletteSnapshot && (!Number.isFinite(lastVisitTime) || lastVisitTime < paletteSnapshot.since)) {
+    invalidateHistory();
+  }
+});
+
+chrome.tabs.onUpdated.addListener((_, change, tab) => {
+  // A title may settle after a later page was visited. Most are in the next
+  // search anyway. Check the rest before trusting a partial result.
+  if (paletteSnapshot && "title" in change && tab && !tab.incognito && /^https?:/.test(tab.url)) {
+    paletteSnapshot.titles.add(tab.url);
+    if (paletteSnapshot.titles.size > 256) paletteSnapshot = null;
+  }
+});
+
+// A text search scans Chromium's whole URL table, even with a result cap.
+// Look up the URL's last visit, then read its millisecond for the title and
+// counts. Other pages can share that millisecond. null confirms there is no
+// visit in the window. undefined means we couldn't confirm the row.
+// verified: Helium 0.23.1.1, 2026-12-17 — this range found an older tab's
+// updated history title even with a fractional visit time.
+async function retitledPage(url, windowStart) {
+  const visits = await safe(chrome.history.getVisits({ url }), "history.getVisits");
+  if (!visits) return undefined;
+  let latest = -Infinity;
+  for (const visit of visits) {
+    if (!Number.isFinite(visit.visitTime)) return undefined;
+    latest = Math.max(latest, visit.visitTime);
+  }
+  if (latest < windowStart) return null;
+  const startTime = Math.floor(latest);
+  const rows = await safe(chrome.history.search({
+    text: "", startTime, endTime: startTime + 1, maxResults: 0,
+  }), "history.search");
+  return rows?.find((row) => row.url === url);
+}
+
 async function answerHistoryQuery(msg) {
-  // A rejected search is a failure, never an empty history: the palette keeps
-  // the snapshot it has.
-  const results = await safe(
-    chrome.history.search({
-      text: typeof msg.text === "string" ? msg.text : "",
-      // maxResults 0 = no cap: every item in the window (the palette's
-      // snapshot, issue #41). verified: Helium (Chromium) 2026-11-19 —
-      // maxResults 0 and 100000 both returned the same 12,403 items reaching
-      // back 90 days; 3000 reached 19 days.
-      maxResults: typeof msg.maxResults === "number" ? msg.maxResults : 100,
-      startTime: await historyStartTime(),
-    }),
-    "history.search"
-  );
-  if (!results) {
-    postToHost({ type: "history-result", id: msg.id, items: [], error: "history-search-failed" });
+  const text = typeof msg.text === "string" ? msg.text : "";
+  // maxResults 0 = no cap: every item in the window (the palette's
+  // snapshot, issue #41). verified: Helium (Chromium) 2026-11-19 —
+  // maxResults 0 and 100000 both returned the same 12,403 items reaching
+  // back 90 days; 3000 reached 19 days.
+  const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
+  const palette = text === "" && maxResults === 0;
+  for (;;) {
+    const { windowDays } = (await getContext()).history;
+    const windowStart = historyStartTime(windowDays);
+    const prior = paletteSnapshot;
+    const delta =
+      palette && msg.allowDelta === true && prior !== null && msg.cursor === prior.cursor &&
+      windowDays === prior.windowDays && windowStart >= prior.windowStart;
+    const startTime = delta ? Math.max(windowStart, prior.since) : windowStart;
+    const revision = historyRevision;
+    // Listen for changes even while search is pending. Keep the cursor local
+    // too, so a stale reply can never claim a later search's cursor.
+    const next = { cursor: crypto.randomUUID(), windowDays, windowStart, since: Date.now(), titles: new Set() };
+    if (palette) paletteSnapshot = next;
+    const results = await safe(chrome.history.search({ text, maxResults, startTime }), "history.search");
+    if (!results) {
+      postToHost({ type: "history-result", id: msg.id, items: [], error: "history-search-failed" });
+      return;
+    }
+    // Even a full read can race a removal, a window change or a sync.
+    if (revision !== historyRevision) continue;
+    const items = results.map(historyItem);
+    // Include ties and the newest page's late title. Chromium timestamps
+    // have fractional milliseconds. Never advance past the start of this read.
+    let latest = startTime;
+    for (const item of items) latest = Math.max(latest, item.lastVisitTime);
+    if (items.length) next.since = Math.min(next.since, Math.floor(latest));
+    if (delta && prior.titles.size) {
+      for (const item of items) prior.titles.delete(item.url);
+      const rows = await Promise.all(Array.from(prior.titles, (url) => retitledPage(url, windowStart)));
+      // The cursor no longer matches, so retrying reads the full window.
+      if (revision !== historyRevision || rows.includes(undefined)) continue;
+      for (const row of rows) if (row) items.push(historyItem(row));
+    }
+    postToHost({ type: "history-result", id: msg.id, items, ...(palette && { cursor: next.cursor, delta, windowStart }) });
     return;
   }
-  const items = results.map((h) => ({
-    url: h.url,
-    title: h.title || "",
-    lastVisitTime: h.lastVisitTime || 0,
-    visitCount: h.visitCount || 0,
-    typedCount: h.typedCount || 0,
-  }));
-  postToHost({ type: "history-result", id: msg.id, items });
 }
 
 // The palette's Remove from History (issue #57): delete every visit to each
@@ -817,7 +917,7 @@ async function answerHistoryDelete(msg) {
   // `deleteUrl` throws on a malformed argument; inside an async callback that
   // is a rejection like any other.
   const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
-  suggestionBurst = null; // its index still holds the deleted pages
+  invalidateHistory();
   const failed = outcomes.some((outcome) => outcome.status === "rejected");
   if (failed) log("history-delete failed");
   postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
@@ -1189,7 +1289,7 @@ async function createLil(spec, creation) {
     spec.priorContext !== undefined
       ? normalizePriorContext(spec.priorContext)
       : await capturePriorContext(spec.appSuppliedPriorContext);
-  if (!adopting && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
+  if (!adopting && !spec.incognito && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
@@ -1353,24 +1453,6 @@ function windowClosed(windowId, ms) {
   });
 }
 
-// A lil that came from a window now gone came, before that, from wherever the
-// window itself was opened over.
-async function inheritPriorContext(closedWindowId, closedPrior) {
-  const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
-  for (const [windowId, prior] of incognitoLils) {
-    if (!cameFromClosed(prior)) continue;
-    incognitoLils.set(windowId, closedPrior);
-    void saveIncognitoLils();
-  }
-  await updateRegistry((reg) => {
-    for (const [key, entry] of Object.entries(reg)) {
-      if (!cameFromClosed(entry.priorContext)) continue;
-      entry.priorContext = closedPrior;
-      priorContexts.set(parseInt(key, 10), closedPrior);
-    }
-  });
-}
-
 async function refreshMenusForWindow(win) {
   const tab = win && win.tabs && win.tabs[0];
   if (tab) await updateContextMenusForTab(tab);
@@ -1405,14 +1487,9 @@ function isFileAccessPageUrl(url) {
 }
 
 // The same lil, opened on the file-access page. The registry keeps the file
-// itself, so a restart after the toggle is on opens the file. Extension pages
-// cannot load in incognito windows ("spanning" mode), so an incognito lil's
-// page opens in a normal one: it never names the file and is not restored.
+// itself, so a restart after the toggle is on opens the file.
 function fileAccessSpec(spec) {
   const page = chrome.runtime.getURL("file-access.html");
-  if (spec.incognito) {
-    return { ...spec, url: page, incognito: false, registration: { ...spec.registration, expiry: "quit" } };
-  }
   return {
     ...spec,
     url: page + "?" + new URLSearchParams({ u: spec.url }),
@@ -1424,12 +1501,15 @@ function fileAccessSpec(spec) {
 // its own, so the page the user is on stays. Resolves to null on failure.
 async function navigateLil(tabId, windowId, url, label) {
   if (!(await fileAccessDenied(url))) return safe(chrome.tabs.update(tabId, { url }), label);
+  if (incognitoLils.has(windowId)) {
+    sendToTab(tabId, { action: "incognitoHint", reason: "file-access-disabled" });
+    return null;
+  }
   const { left, top } = await cascadeOrigin(windowId);
   return openLil({
     url,
     left,
     top,
-    incognito: incognitoLils.has(windowId),
     priorContext: { kind: "lil", windowId },
   });
 }
@@ -1458,32 +1538,15 @@ async function openExtensionDetails(lilWindowId) {
 // ===========================================================================
 // INCOGNITO LILS (v3).
 //
-// Gated on isAllowedIncognitoAccess(); if off, fall back to a NORMAL lil and
-// tell the content overlay to show a hint toast pointing at the toggle.
+// Never retry in a normal window. The caller owns the surface for failures.
 // ===========================================================================
 
-async function openIncognitoLil(url, left, top, appSuppliedPriorContext) {
-  if (typeof url !== "string" || !url) return null;
-  // A normal lil whose overlay surfaces the incognito-toggle hint.
-  const fallback = async () => {
-    const win = await openLil({ url, left, top, appSuppliedPriorContext });
-    if (win) queueIncognitoHint(win.id);
-    return win;
-  };
+async function openIncognitoLil(spec) {
   const allowed = await safe(chrome.extension.isAllowedIncognitoAccess(), "isAllowedIncognitoAccess");
-  if (!allowed) return fallback();
-  // A failed create means the toggle raced off (or worse) → normal fallback.
-  return (await openLil({ url, left, top, incognito: true, appSuppliedPriorContext })) || fallback();
-}
-
-// When we fall back to a normal lil in place of an incognito one, the overlay
-// asks for pending hints once it mounts (it can't receive a message before the
-// content script loads). We hold a one-shot per window id.
-const pendingIncognitoHints = new Set();
-function queueIncognitoHint(windowId) {
-  pendingIncognitoHints.add(windowId);
-  // Best-effort immediate push too, in case the overlay is already mounted.
-  broadcastToWindow(windowId, { action: "incognitoHint" });
+  if (allowed === false) return "incognito-disabled";
+  if (!allowed) return "failed";
+  if (await fileAccessDenied(spec.url)) return "file-access-disabled";
+  return (await openLil({ ...spec, incognito: true })) ? "opened" : "failed";
 }
 
 // Send a message to whatever tab currently occupies a lil window.
@@ -1663,6 +1726,7 @@ chrome.windows.onBoundsChanged.addListener(recordBounds);
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await incognitoLilsLoaded;
+  await revertHandoffFrom(windowId); // before this lil's own prior context is read
   const incognitoPriorContext = incognitoLils.get(windowId);
   const wasIncognito = incognitoLils.delete(windowId);
   if (wasIncognito) void saveIncognitoLils();
@@ -1689,9 +1753,10 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
     priorContext: normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext),
   });
 
-  await revertHandoffFrom(windowId);
+  // A lil that came from this one came, before that, from wherever it did.
   if (wasLil) {
-    await inheritPriorContext(windowId, normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext));
+    const prior = normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext);
+    await updatePriorContexts((priors) => passOn(priors, windowId, prior));
   }
 
   // Consult the prior context exactly once, before deleting the lil's state,
@@ -2625,29 +2690,24 @@ async function openLinkInNewLil(tab, url) {
   });
 }
 
-// Context-menu incognito: never load the URL into a normal lil. If Chromium
-// blocks incognito access, explain on the source page and leave the URL there.
+// Only a lil has a hoverbar. A normal tab gets a temporary notice with
+// just the failure reason in its address, never the link or file name.
 async function openLinkInIncognitoLil(tab, url) {
-  if (typeof url !== "string" || !url || !tab || tab.windowId === undefined) return null;
-  const explain = () => {
-    broadcastToWindow(tab.windowId, { action: "incognitoHint" });
-    return null;
-  };
-  const allowed = await safe(chrome.extension.isAllowedIncognitoAccess(), "isAllowedIncognitoAccess");
-  if (!allowed) return explain();
+  if (typeof url !== "string" || !url || tab?.windowId === undefined) return false;
   const { left, top } = await cascadeOrigin(tab.windowId);
   const fromLil = await isEphemeralWindow(tab.windowId);
-  const win =
-    (await openLil({
-      url,
-      left,
-      top,
-      incognito: true,
-      priorContext: fromLil
-        ? { kind: "lil", windowId: tab.windowId }
-        : { kind: "normal-window", windowId: tab.windowId },
-    })) || explain();
-  return win;
+  const priorContext = { kind: fromLil ? "lil" : "normal-window", windowId: tab.windowId };
+  const reason = await openIncognitoLil({ url, left, top, priorContext });
+  if (reason === "opened") return true;
+  if (fromLil) {
+    sendToTab(tab.id, { action: "incognitoHint", reason });
+  } else {
+    await openLil({
+      url: chrome.runtime.getURL("file-access.html?incognito=" + reason),
+      left, top, priorContext, registration: { expiry: "quit" },
+    });
+  }
+  return false;
 }
 
 // ===========================================================================
@@ -2841,12 +2901,12 @@ for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
 // Reading and indexing the whole window costs far more than ranking it, so the
 // keystrokes of one burst share an index. The next burst reads history afresh.
 const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
-let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
+let suggestionBurst = null; // { windowDays, expires, index: Promise<index | null> }
 let suggestionExpiry;
 
-async function loadHistoryIndex() {
+async function loadHistoryIndex(windowDays) {
   const items = await safe(
-    chrome.history.search({ text: "", maxResults: 0, startTime: await historyStartTime() }),
+    chrome.history.search({ text: "", maxResults: 0, startTime: historyStartTime(windowDays) }),
     "omnibox history.search"
   );
   return items && buildHistoryIndex(items, Date.now());
@@ -2856,7 +2916,11 @@ async function loadHistoryIndex() {
 // even if the user only opened the field to copy the address.
 async function suggestionIndex() {
   const { windowDays } = (await getContext()).history;
-  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  const now = Date.now();
+  if (suggestionBurst?.windowDays !== windowDays || now >= suggestionBurst.expires) {
+    suggestionBurst = { windowDays, index: loadHistoryIndex(windowDays) };
+  }
+  suggestionBurst.expires = now + SUGGESTION_BURST_MS;
   clearTimeout(suggestionExpiry);
   suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
   const burst = suggestionBurst;
@@ -3070,9 +3134,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true });
           return;
         case "omnibox": {
+          const revision = historyRevision;
           const suggestions = await omniboxSuggest(msg.query);
           const ctx = await getContext();
-          sendResponse({ suggestions, searchEngine: ctx.searchEngine });
+          sendResponse({ suggestions: revision === historyRevision ? suggestions : [], searchEngine: ctx.searchEngine });
           return;
         }
         case "historyReport": {
@@ -3148,22 +3213,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "reopenIncognito": {
-          // Caret-menu "Reopen in incognito lil": open same URL incognito, close current.
-          const url = msg.url || (sender && sender.tab ? sender.tab.url : "");
-          if (senderWindowId !== undefined) {
-            const { left, top } = await cascadeOrigin(senderWindowId);
-            await openIncognitoLil(url, left, top);
-            // windows.onRemoved deregisters it, after the incognito lil has
-            // inherited where this one came from.
-            await removeLil(senderWindowId, "windows.remove reopen");
-          }
-          sendResponse({ ok: true });
-          return;
-        }
-        case "pendingIncognitoHint": {
-          // Overlay polls on mount for a one-shot hint (fallback path).
-          const has = pendingIncognitoHints.delete(senderWindowId);
-          sendResponse({ hint: has });
+          const opened = await openLinkInIncognitoLil(sender.tab, msg.url || sender.tab?.url);
+          // Only a successful replacement inherits the original's prior context.
+          if (opened) await removeLil(senderWindowId, "windows.remove reopen");
+          sendResponse({ ok: opened });
           return;
         }
         case "wakeLil": {
@@ -3211,9 +3264,10 @@ async function injectOverlay(target, pageInUse) {
   await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
 }
 
-// A move keeps the current page. Back/forward can also revive one that
-// missed the move. Ask any surviving scripts to stand down even if the
-// worker restarted and has no memory of injecting them.
+// verified: Helium 0.23.1.1, 2026-12-17 — HTTP, HTTPS and file tabs kept
+// the same document on a move into a lil and back (#53).
+// Back/forward can also revive a page that missed the move. Ask surviving
+// scripts to stand down even if the worker restarted since injection.
 async function fitPage(tabId, commit) {
   const restored = commit?.transitionQualifiers.includes("forward_back");
   if (!(await tabIsInLil(tabId))) {

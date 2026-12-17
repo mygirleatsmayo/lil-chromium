@@ -97,8 +97,8 @@
   // FORM-DIRTY TRACKING — feeds the sleep sweep's formGuard (research §7).
   //
   // On first beforeinput, snapshot defaults; track a Set of modified elements on
-  // input (value vs defaultValue, checked vs defaultChecked, select
-  // defaultSelected, contenteditable textContent); drop an element when it
+  // input (value vs defaultValue, checked vs defaultChecked, a select vs its
+  // form reset, contenteditable textContent); drop an element when it
   // returns to default; clear on submit. Report dirty boolean to the SW,
   // debounced, ONLY on transitions. `pageInUse`: the page was open before its
   // tab entered this lil or before this copy of the overlay came into it, so it
@@ -121,10 +121,13 @@
       }
       if (tag === "TEXTAREA") return el.value === el.defaultValue;
       if (tag === "SELECT") {
-        for (const opt of el.options) {
-          if (opt.selected !== opt.defaultSelected) return false;
-        }
-        return true;
+        const options = [...el.options];
+        if (el.multiple) return options.every((opt) => opt.selected === opt.defaultSelected);
+        // What a form reset selects: the last option the markup selects, else,
+        // in a dropdown, the first that is not disabled.
+        let initial = options.findLast((opt) => opt.defaultSelected);
+        if (!initial && el.size <= 1) initial = options.find((opt) => !opt.matches(":disabled"));
+        return options.find((opt) => opt.selected) === initial;
       }
       if (el.isContentEditable) {
         const def = ceDefaults.has(el) ? ceDefaults.get(el) : "";
@@ -224,10 +227,11 @@
       { signal }
     );
 
-    // Selects, ranges and colors are left out: untouched, they can already
-    // differ from their markup default.
+    // A rich editor has no markup default to compare with. When adopting a
+    // tab, err on the side of a draft.
     if (pageInUse) {
-      for (const el of document.querySelectorAll("textarea, input:not([type=range], [type=color])")) {
+      if (document.querySelector('[contenteditable]:not([contenteditable="false" i])')) dirty.add(document);
+      for (const el of document.querySelectorAll("textarea, select, input:not([type=range], [type=color])")) {
         if (!isDefault(el)) dirty.add(el);
       }
       scheduleReport();
@@ -389,15 +393,12 @@
 
     onWorkerMessage("bookmarksChanged", () => bar && bar.refresh());
 
-    // ---- Incognito notice: an incognito lil fell back to a normal one. ----
-    const showHint = () =>
-      withBar((bar) => bar.toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
-        action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
+    onWorkerMessage("incognitoHint", ({ reason }) => {
+      if (reason === "failed") return withBar((bar) => bar.toast("Couldn’t open an incognito lil. Try again."));
+      const setting = reason === "file-access-disabled" ? "Allow access to file URLs" : "Allow in Incognito";
+      withBar((bar) => bar.toast(`Turn on “${setting}” for Lil Chromium, then try again.`, {
+        action: { label: "Allow Access", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
       }));
-    onWorkerMessage("incognitoHint", showHint);
-    // Ask for one that was sent before this page could listen.
-    void send({ action: "pendingIncognitoHint" }).then((resp) => {
-      if (resp && resp.hint && !signal.aborted) showHint();
     });
 
     // ---- Click hint: which link a click followed, and whether with ⌘. ----

@@ -19,7 +19,7 @@
 //   carried  pages from before a Lil Nap, nearest first. Waking loads the page
 //            in a new tab, which has no history of its own.
 //
-// verified (Chrome 159): pushState and replaceState raise the same event with
+// verified: Chrome 159 — pushState and replaceState raise the same event with
 // the same qualifiers; location.replace() and a scripted location change both
 // report client_redirect; a failed load adds an entry but is never committed.
 

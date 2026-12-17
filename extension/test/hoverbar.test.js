@@ -120,8 +120,12 @@ test("Copy URL in the menu copies the address and says so", async () => {
 });
 
 test("a toast with an action stays for seven seconds, and waits while the pointer is on it", async () => {
-  const page = await mount({ pendingIncognitoHint: { hint: true } });
+  const page = await mount();
+  for (const receive of page.chrome.runtimeListeners) receive({ action: "incognitoHint", reason: "incognito-disabled" });
+  await page.flush();
   const toast = page.root.querySelector(".toast");
+  assert.match(toast.textContent, /Allow in Incognito/);
+  assert.equal(toast.querySelector("button").textContent, "Allow Access");
   const over = (type) => toast.dispatchEvent(new page.window.MouseEvent(type));
   await page.clock.advance(6000);
   over("mouseenter");
@@ -218,6 +222,28 @@ test("a filled star edits: Done saves the name, Escape keeps it as it was, Remov
   assert.equal(sent(page, "removeBookmark").length, 1);
   assert.equal(sent(page, "editBookmark").length, 1, "Remove saves nothing first");
 });
+
+for (const action of ["editBookmark", "removeBookmark"]) {
+  test(`${action} targets the bookmark the panel opened with after a refresh`, async () => {
+    let bookmark = { id: "9", title: "Docs", parentId: "2" };
+    const page = await mount({ ...bookmarkable(), getBookmark: () => ({ bookmark }) });
+    page.click(page.root.querySelector(".star"));
+    await page.flush();
+    const panel = page.root.querySelector(".bookmark.open");
+    panel.querySelector("input").value = "Renamed";
+
+    bookmark = { id: "10", title: "Another copy", parentId: "1" };
+    for (const receive of page.chrome.runtimeListeners) receive({ action: "bookmarksChanged" });
+    await page.flush();
+    if (action === "editBookmark") {
+      panel.querySelector("form").dispatchEvent(new page.window.Event("submit", { cancelable: true }));
+    } else {
+      page.click(panel.querySelector(".quiet"));
+    }
+    await page.flush();
+    assert.deepEqual(sent(page, action).map((message) => message.id), ["9"]);
+  });
+}
 
 test("only a page in a lil asks for the hoverbar's files, and once", async () => {
   const outside = await mount({}, { ephemeral: false });

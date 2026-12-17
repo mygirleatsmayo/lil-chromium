@@ -12,6 +12,18 @@ public enum LilCodec {
     /// several MB; nothing larger can reach the host, so neither hop cuts lower.
     public static let maxMessageBytes = 64 * 1024 * 1024
 
+    /// macOS 27 keeps large freed malloc blocks charged to the process.
+    /// Anonymous mappings commit only the pages we read into, and Data
+    /// unmaps them on release, including on a short read.
+    public static func receiveBuffer(count: Int) -> Data {
+        if count >= 256 * 1024,
+           let mapping = mmap(nil, count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+           mapping != MAP_FAILED {
+            return Data(bytesNoCopy: mapping, count: count, deallocator: .unmap)
+        }
+        return Data(count: count)
+    }
+
     /// A single encoder configured to emit compact JSON with no stray newlines.
     /// (JSONEncoder never inserts newlines unless `.prettyPrinted` is set, so
     /// the encoded bytes are safe to frame with a trailing '\n'.)

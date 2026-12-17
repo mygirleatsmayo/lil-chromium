@@ -149,6 +149,45 @@ test("a failed promotion keeps the hoverbar on the lil", async () => {
   assert.deepEqual(t.page.footprint(), before);
 });
 
+test("adopting a page with a rich-text editor guards against Lil Nap", async () => {
+  const t = await pageInNormalWindow();
+  t.page.document.body.innerHTML = '<div contenteditable="true">Unsent draft</div>';
+  await t.sendToLil();
+  await t.page.clock.advance(500);
+  assert.deepEqual(formReports(t.page), [true]);
+});
+
+// `untouched` is the option Chromium selects on load and on a form reset.
+// verified: Chrome 159 on macOS 27, 2026-12-16.
+for (const [label, markup, untouched] of [
+  ["a dropdown whose markup selects nothing", "<select><option>a<option>b<option>c</select>", 0],
+  ["a dropdown that starts with disabled options",
+    "<select><option disabled>a</option><optgroup disabled><option>b</option></optgroup><option>c</select>", 2],
+  ["a dropdown whose markup selects two", "<select><option selected>a<option selected>b<option>c</select>", 1],
+  ["a list box whose markup selects nothing", "<select size=3><option>a<option>b<option>c</select>", -1],
+]) {
+  test(`adopting ${label} guards against Lil Nap only when the choice changed`, async () => {
+    const reportsWith = async (chosen) => {
+      const t = await pageInNormalWindow();
+      t.page.document.body.innerHTML = markup;
+      // linkedom knows only the markup, not the browser's own choice.
+      const select = t.page.document.querySelector("select");
+      select.size = Number(select.getAttribute("size"));
+      [...select.options].forEach((option, i) =>
+        Object.defineProperties(option, {
+          defaultSelected: { value: option.hasAttribute("selected") },
+          selected: { value: i === chosen },
+        })
+      );
+      await t.sendToLil();
+      await t.page.clock.advance(500);
+      return formReports(t.page);
+    };
+    assert.deepEqual(await reportsWith(untouched), []);
+    assert.deepEqual(await reportsWith(untouched === 2 ? 0 : 2), [true]);
+  });
+}
+
 test("text typed before the tab enters a lil reaches the form guard, and a clean return clears it", async () => {
   const t = await pageInNormalWindow();
   const field = addTextarea(t.page);

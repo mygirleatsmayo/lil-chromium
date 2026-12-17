@@ -6,7 +6,7 @@ import { boot } from "./harness.js";
 const PAGE = "https://page.example/post";
 
 async function lilOn(url = PAGE) {
-  const env = await boot();
+  const env = await boot({ clock: true });
   await env.deliver({ type: "open", url, left: 10, top: 10 });
   const win = env.windows()[0];
   const tab = { id: win.tabs[0].id, windowId: win.id, url, title: "A post" };
@@ -51,6 +51,6 @@ test("open hoverbars hear of changes made elsewhere, once per burst", async () =
   const heard = [];
   env.connectPage(tab.id, (msg) => heard.push(msg.action));
   for (let i = 0; i < 20; i++) await bookmarks.create({ title: "t", url: PAGE });
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await env.clock.advance(100);
   assert.deepEqual(heard.filter((action) => action === "bookmarksChanged"), ["bookmarksChanged"]);
 });

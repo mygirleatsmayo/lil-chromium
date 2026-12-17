@@ -157,6 +157,30 @@ test("a long whitespace run in typed text trims in linear time", async () => {
   assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
 });
 
+test("leaving the address field closes its suggestions and drops a reply still pending", async () => {
+  const page = await mountOverlay({ holdOmnibox: true });
+  const type = async (text) => {
+    page.addr.value = text;
+    page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+    await page.flush();
+  };
+  page.key(page.window, "l", { metaKey: true });
+  await type("git");
+  page.chrome.releaseOmnibox();
+  await page.flush();
+  assert.equal(page.omni.classList.contains("open"), true);
+
+  await type("gith");
+  // verified: Helium 0.23.1.1 on macOS 27.0.1, 2026-12-17 — clicking another
+  // window blurred the address field and closed suggestions before window blur.
+  // A late reply left them closed, even after switching back to the lil.
+  page.addr.blur();
+  assert.equal(page.omni.classList.contains("open"), false);
+  page.chrome.releaseOmnibox();
+  await page.flush();
+  assert.equal(page.omni.classList.contains("open"), false);
+});
+
 test("Escape drops a suggestions reply still pending", async () => {
   const page = await mountOverlay({ holdOmnibox: true });
   page.key(page.window, "l", { metaKey: true });

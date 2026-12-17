@@ -7,6 +7,12 @@ import Testing
 /// arrive at its default (`LilConfig.defaults`).
 struct ConfigDecodingTests {
 
+    @Test func repeatedNeverNapDomainsKeepTheirFirstPosition() throws {
+        let json = #"{"sleep":{"whitelist":["b.example","a.example","b.example"]}}"#
+        let config = try JSONDecoder().decode(LilConfig.self, from: Data(json.utf8))
+        #expect(config.sleep.whitelist == ["b.example", "a.example"])
+    }
+
     /// v0.4 reads the explicit Chromium destination written by v0.3 under its
     /// legacy `defaultBrowser` key as the configured Primary browser.
     @Test func v03ExplicitBrowserBecomesPrimaryBrowser() throws {

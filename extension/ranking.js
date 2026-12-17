@@ -13,24 +13,31 @@
 //
 // A classic script: background.js loads it with importScripts.
 
+// Chromium can omit fields that the palette and hoverbar both need.
+function historyItem({ url, title = "", lastVisitTime = 0, visitCount = 0, typedCount = 0 }) {
+  return { url, title, lastVisitTime, visitCount, typedCount };
+}
+
 /** What `rankHistory` reads, built once per history load. */
 function buildHistoryIndex(items, nowMs) {
-  const visited = [];
+  const pages = [];
   for (const item of items) {
     try {
-      visited.push(historyPage(item, new URL(item.url), nowMs));
+      pages.push(historyPage(historyItem(item), new URL(item.url), nowMs));
     } catch {
       // Not a URL: no page to suggest.
     }
   }
-  // Best first, in an order that depends on nothing but the items. One row per
-  // page: its most visited entry (issue #51).
-  visited.sort((a, b) => b.frecency - a.frecency || b.lastVisitTime - a.lastVisitTime || (a.url < b.url ? -1 : 1));
-  const byKey = new Map();
-  for (const page of visited) {
-    if (page.visitCount > (byKey.get(page.key)?.visitCount ?? -1)) byKey.set(page.key, page);
+  pages.sort((a, b) => b.frecency - a.frecency || (a.url < b.url ? -1 : 1));
+  // Only matching spellings compete for the row (#51). Keep the preference
+  // order for duplicates so unique pages need no extra matching.
+  const variants = new Map();
+  for (const group of Map.groupBy(pages.keys(), (i) => pages[i].key).values()) {
+    if (group.length < 2) continue;
+    group.sort((i, j) => pages[j].visitCount - pages[i].visitCount || pages[j].frecency - pages[i].frecency ||
+      pages[j].lastVisitTime - pages[i].lastVisitTime || i - j);
+    for (const i of group) variants.set(i, group);
   }
-  const pages = [...byKey.values()].sort((a, b) => b.frecency - a.frecency || (a.url < b.url ? -1 : 1));
 
   // Each page's title, NUL, URL, NUL, end to end. No term spans a NUL.
   const texts = pages.map((page) =>
@@ -39,7 +46,7 @@ function buildHistoryIndex(items, nowMs) {
   const starts = [0];
   for (const text of texts) starts.push(starts.at(-1) + text.length);
   const cased = texts.join("");
-  return { pages, starts, cased, text: lowercased(cased) };
+  return { pages, variants, starts, cased, text: lowercased(cased) };
 }
 
 function historyPage({ url: href, title, lastVisitTime, visitCount, typedCount }, url, nowMs) {
@@ -80,7 +87,19 @@ function rankHistory(index, query, { rows, perHost }) {
     found.push(page);
   };
   const insideWords = [];
+  const winners = new Map();
   for (let i = nextPage(index, terms, 0); i !== -1 && found.length < rows; i = nextPage(index, terms, i + 1)) {
+    const variants = index.variants.get(i);
+    if (variants) {
+      if (!winners.has(variants)) {
+        const winner = variants.find((j) => {
+          const text = index.text.slice(index.starts[j], index.starts[j + 1]);
+          return terms.every((term) => text.includes(term));
+        });
+        winners.set(variants, winner);
+      }
+      if (winners.get(variants) !== i) continue;
+    }
     if (terms.every((term) => startsWordIn(index, term, i))) add(index.pages[i]);
     else insideWords.push(index.pages[i]);
   }

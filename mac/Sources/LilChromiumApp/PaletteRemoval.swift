@@ -7,7 +7,6 @@ struct PaletteRemoval: Equatable {
     /// The row, which Undo selects again.
     let row: PaletteRow
     let origin: Ranking.Origin
-    let isSite: Bool
     /// Page keys (`Ranking.URLParts.pageKey`).
     let pages: Set<String>
     /// The URLs to delete, spelled as history reported them.
@@ -18,12 +17,12 @@ struct PaletteRemoval: Equatable {
     /// What was removed, for "Removed …": the page's title, or how much of a
     /// site.
     var name: String {
-        isSite && pages.count > 1 ? "\(pages.count) pages from \(origin.text)" : row.title
+        row.isOrigin && pages.count > 1 ? "\(pages.count) pages from \(origin.text)" : row.title
     }
 
     /// The ⌘K item, in title case.
     var commandTitle: String {
-        isSite && pages.count > 1 ? "Remove \(pages.count) Pages from \(origin.text)" : "Remove from History"
+        row.isOrigin && pages.count > 1 ? "Remove \(pages.count) Pages from \(origin.text)" : "Remove from History"
     }
 }
 
