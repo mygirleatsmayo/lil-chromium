@@ -198,19 +198,6 @@ enum RelayClient {
         }
     }
 
-    /// The browser slug that served the last successful routed request. Best
-    /// effort, for optional caller diagnostics; not required by the palette.
-    /// Guarded by a lock since requests run off the main thread.
-    private static var lastServedBacking: String?
-    private static let lastServedLock = NSLock()
-    static var lastServedBrowser: String? {
-        lastServedLock.lock(); defer { lastServedLock.unlock() }
-        return lastServedBacking
-    }
-    private static func setLastServed(_ slug: String?) {
-        lastServedLock.lock(); lastServedBacking = slug; lastServedLock.unlock()
-    }
-
     /// Fire-and-forget send of an `open` message. Tries each routed socket in
     /// order (primary, then other live hosts newest-first); throws only if
     /// every socket fails so the caller can fall back to launching a browser.
@@ -239,7 +226,6 @@ enum RelayClient {
                 let fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
                 defer { Darwin.close(fd) }
                 if !writeAll(fd, line) { throw RelayError.writeFailed }
-                setLastServed(target.slug)
                 return
             } catch {
                 lastError = error
@@ -249,11 +235,10 @@ enum RelayClient {
         throw lastError
     }
 
-    /// Ping the first reachable relay in routing order; returns
-    /// extensionConnected. Throws if no relay answers.
-    static func ping(connectTimeoutMs: Int = 300) throws -> Bool {
+    /// The first answering relay's browser, or nil if its extension is disconnected.
+    static func ping(targets: [(slug: String, path: String)] = routedSockets(), connectTimeoutMs: Int = 300) throws -> String? {
         var lastError: Error = RelayError.connectFailed
-        for target in routedSockets() {
+        for target in targets {
             do {
                 let fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
                 defer { Darwin.close(fd) }
@@ -264,8 +249,7 @@ enum RelayClient {
                 guard let pong = try? LilCodec.decodeLine(PongMessage.self, from: reply) else {
                     throw RelayError.decodeFailed
                 }
-                setLastServed(target.slug)
-                return pong.extensionConnected
+                return pong.extensionConnected ? target.slug : nil
             } catch {
                 lastError = error
                 continue
@@ -294,7 +278,6 @@ enum RelayClient {
             do {
                 let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString, cursor: cursor?.token(for: target.slug))
                 let result = try historyQuery(message, socketPath: target.path)
-                setLastServed(target.slug)
                 return HistoryWindow(browser: target.slug, result: result)
             } catch {
                 lastError = error

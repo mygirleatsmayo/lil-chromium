@@ -117,8 +117,8 @@ final class ConnectionMonitor: ObservableObject {
     private nonisolated static func probe() async -> (LilConfig, String?) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let connected = (try? RelayClient.ping()) ?? false
-                continuation.resume(returning: (.load(), connected ? RelayClient.lastServedBrowser : nil))
+                let servedBy = try? RelayClient.ping()
+                continuation.resume(returning: (.load(), servedBy))
             }
         }
     }
