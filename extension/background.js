@@ -845,6 +845,8 @@ chrome.tabs.onUpdated.addListener((_, change, tab) => {
 // A text search scans Chromium's whole URL table, even with a result cap.
 // Look up the URL's last visit, then read its millisecond for the title and
 // counts. Other pages can share that millisecond.
+// verified: Helium 0.23.1.1, 2026-12-17 — this range found an older tab's
+// updated history title even with a fractional visit time.
 async function retitledPage(url, windowStart) {
   const visits = await safe(chrome.history.getVisits({ url }), "history.getVisits");
   let latest = -Infinity;
@@ -3259,9 +3261,10 @@ async function injectOverlay(target, pageInUse) {
   await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
 }
 
-// A move keeps the current page. Back/forward can also revive one that
-// missed the move. Ask any surviving scripts to stand down even if the
-// worker restarted and has no memory of injecting them.
+// verified: Helium 0.23.1.1, 2026-12-17 — HTTP, HTTPS and file tabs kept
+// the same document on a move into a lil and back (#53).
+// Back/forward can also revive a page that missed the move. Ask surviving
+// scripts to stand down even if the worker restarted since injection.
 async function fitPage(tabId, commit) {
   const restored = commit?.transitionQualifiers.includes("forward_back");
   if (!(await tabIsInLil(tabId))) {
