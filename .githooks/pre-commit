@@ -1,0 +1,4 @@
+#!/bin/sh
+# Lints the working tree, not only what is staged: the whole run takes under a
+# second. `pnpm install` points git here (the prepare script).
+exec pnpm --silent lint
