@@ -17,7 +17,7 @@ Machines change: an always-unlocked host, perhaps with no display, may take agen
 4. `=Yes` can mean only that the display slept. Wake it with `caffeinate -u -t 2`, then read the flag again. Still `=Yes`: the session is locked; you are blocked.
 5. Hold the display and system awake for the check: `caffeinate -di -t <seconds> &`. It ends by itself.
 
-Blocked: ask mygirleatsmayo with the ask-user-question tool, giving what the probe read. A login, a display, or an unlock is his to supply.
+Blocked: ask mygirleatsmayo with the ask-user-question tool, giving what the probe read. A login, a display, or an unlock is theirs to supply.
 
 ## 2. Build into Next
 
@@ -30,10 +30,10 @@ Blocked: ask mygirleatsmayo with the ask-user-question tool, giving what the pro
 
 ## 3. Leave no trace
 
-mygirleatsmayo's stable app, its config, and his browsers end the check as they began.
+mygirleatsmayo's stable app, its config, and their browsers end the check as they began.
 
 - Change settings in Next only. The default browser and the stable install stay as they are.
-- Next's extension runs in mygirleatsmayo's real browser profiles, on his real history, bookmarks, and sessions. An action such as Remove from History deletes his data; aim it at pages you opened for the check.
+- Next's extension runs in mygirleatsmayo's real browser profiles, on their real history, bookmarks, and sessions. An action such as Remove from History deletes their data; aim it at pages you opened for the check.
 - Close the lils and windows you opened. Quit the browsers you launched; leave running ones running.
 - Leave Next and its extension as you found them. If you added either, remove it when done: `make uninstall-next`, and the extension from each browser you loaded it in.
 - `scripts/focus-loop.mjs` drives the stable app, not Next.
