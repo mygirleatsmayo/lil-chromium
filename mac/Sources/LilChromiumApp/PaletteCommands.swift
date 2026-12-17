@@ -43,11 +43,15 @@ struct PaletteKeys: Equatable {
     /// The command keys in a key-down event. Chrome's ⇧Fn⌫ is ⌃X here. The
     /// character is the one the layout gives with ⌘ held, as menus read it, so
     /// the keys also work on layouts with no Latin letters.
+    // verified: macOS 27.0.1, 2026-12-16 probe — a field's delegate gets ⌘Return
+    // as `noop:`, not `insertNewline:`, so it has to be read here.
     init?(_ event: NSEvent) {
         guard event.type == .keyDown else { return nil }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.specialKey == .deleteForward, modifiers == .shift {
             self = .remove
+        } else if modifiers.contains(.command), event.specialKey == .carriageReturn || event.specialKey == .enter {
+            self = .return(PaletteReturnChord(modifiers))
         } else if !modifiers.isDisjoint(with: [.command, .control]),
                   let key = event.characters(byApplyingModifiers: .command)?.lowercased(), !key.isEmpty {
             self.init(key: key, modifiers: modifiers)

@@ -18,7 +18,7 @@
 - A footer shows the active keys for the selected row.
 - New Palette settings: what shows before you type, where the Search row sits, row count, and a custom global shortcut.
 - The palette opens on your active display.
-- **⌘-Enter never falls back to a normal window.** If no browser can open an incognito lil, the palette stays open and says why.
+- **⌘-Enter opens an incognito lil**, where macOS used to swallow the key. If no browser can open one, the palette stays open and says why.
 
 ### Hoverbar
 - **Hold ← for back history.** Drag to an entry and release, or right-click **←**.

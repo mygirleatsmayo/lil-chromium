@@ -225,6 +225,9 @@ struct PaletteCommandTests {
         KeyCase(characters: "\u{F728}", code: 117, flags: [.shift, .function], keys: .remove),
         KeyCase(characters: "\u{F728}", code: 117, flags: .function, keys: nil),
         KeyCase(characters: "x", code: 7, flags: [], keys: nil),
+        KeyCase(characters: "\r", code: 36, flags: .command, keys: .return(.command)),
+        KeyCase(characters: "\u{3}", code: 76, flags: [.command, .shift, .numericPad], keys: .return([.command, .shift])),
+        KeyCase(characters: "\r", code: 36, flags: .shift, keys: nil),
     ])
     func keysFromEvents(_ test: KeyCase) throws {
         let event = try #require(NSEvent.keyEvent(

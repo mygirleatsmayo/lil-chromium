@@ -388,10 +388,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         if case .browserClosed(let name) = outage { "Open \(name) first to use incognito" } else { outage.text }
     }
 
-    /// Return variants share the `insertNewline:` selector. AppKit flags are
-    /// reduced here to the four keys that participate in the action chord.
-    /// verified: see research (SO 61806458) — distinguish ⌘-Return from Return
-    /// via NSApp.currentEvent.modifierFlags in doCommandBySelector.
+    /// Return and ⇧Return share the `insertNewline:` selector, so the event's
+    /// flags tell them apart. ⌘Return never gets that far (see `PaletteKeys`).
     private func returnChordOnCurrentEvent() -> PaletteReturnChord {
         (NSApp.currentEvent?.modifierFlags).map(PaletteReturnChord.init) ?? currentReturnChord
     }
@@ -426,6 +424,9 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
             if let row = selectedRow, let command = commands(for: row).joined().first(where: { $0.keys == keys }) {
                 run(command, for: row)
             }
+        case .return([.command]), .return([.command, .shift]):
+            settleRows()
+            activateSelection(chord: PaletteReturnChord(keys.modifiers))
         default:
             return false
         }
