@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LilShared
+import Synchronization
 
 #if canImport(Glibc)
 import Glibc
@@ -52,10 +53,7 @@ final class Relay {
         self.lilFronter = lilFronter
     }
 
-    // Map: history-query or history-delete id -> the socket connection
-    // awaiting its reply.
-    private var pendingHistory: [String: SocketConnection] = [:]
-    private let pendingLock = NSLock()
+    private let pendingHistory = PendingHistory()
 
     // The extension port (stdout) is considered up for the life of the process.
     // Accessed from both the socket thread and native-messaging threads, so it
@@ -85,6 +83,7 @@ final class Relay {
         server.onLine = { [weak self] line, conn in
             self?.handleSocketLine(line, from: conn)
         }
+        server.onDisconnect = pendingHistory.remove(for:)
         server.start()
 
         // 3) Wire native messaging (extension) -> relay handler.
@@ -167,10 +166,8 @@ final class Relay {
             if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
         }
         guard extensionUp else { return replyDisconnected() }
-        pendingLock.lock()
-        pendingHistory[id] = conn
-        pendingLock.unlock()
-        if !forwardToExtension(line, kind: kind), takePendingHistory(id) != nil { replyDisconnected() }
+        pendingHistory.insert(conn, for: id)
+        if !forwardToExtension(line, kind: kind), pendingHistory.take(id) != nil { replyDisconnected() }
     }
 
     /// Open a link the extension could not take in this host's browser.
@@ -206,14 +203,6 @@ final class Relay {
         return ok
     }
 
-    /// Atomically claim the connection awaiting the reply to `id`, so only
-    /// one path (its reply, or a failed forward) answers it.
-    private func takePendingHistory(_ id: String) -> SocketConnection? {
-        pendingLock.lock()
-        defer { pendingLock.unlock() }
-        return pendingHistory.removeValue(forKey: id)
-    }
-
     // MARK: - Extension -> relay
 
     private func handleExtensionMessage(_ data: Data) {
@@ -228,13 +217,11 @@ final class Relay {
                 hlog("extension: \(env.type) without id dropped")
                 return
             }
-            guard let conn = takePendingHistory(id) else {
+            guard let conn = pendingHistory.take(id) else {
                 hlog("extension: \(env.type) for unknown id \(id) dropped")
                 return
             }
-            var line = data
-            line.append(0x0A)
-            conn.writeLine(line)
+            conn.writeLine(data, appendNewline: true)
             // The app closes after receiving; we leave close to the peer.
 
         case MessageType.getContext.rawValue:
@@ -403,6 +390,24 @@ final class Relay {
         // braces in case bind used a path that differs from a symlink target).
         unlink(socketPath)
         exit(0)
+    }
+}
+
+/// Requests awaiting a reply, keyed by message ID.
+final class PendingHistory {
+    private let connections = Mutex([String: SocketConnection]())
+
+    func insert(_ conn: SocketConnection, for id: String) {
+        connections.withLock { $0[id] = conn }
+    }
+
+    // Only the reply or a failed forward can claim the requesting connection.
+    func take(_ id: String) -> SocketConnection? {
+        connections.withLock { $0.removeValue(forKey: id) }
+    }
+
+    func remove(for conn: SocketConnection) {
+        connections.withLock { $0 = $0.filter { $0.value !== conn } }
     }
 }
 
