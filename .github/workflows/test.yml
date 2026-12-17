@@ -20,9 +20,10 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 22 # the floor in package.json
+          node-version: 22 # lowest supported major
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
       - run: pnpm test
 
   mac:
@@ -34,3 +35,17 @@ jobs:
       - run: swift test
         working-directory: mac
       - run: make app
+
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the base commit and the history back to it
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # lowest supported major
+      - run: node scripts/check-version.mjs "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}

@@ -8,7 +8,7 @@
     "test": "node --test --test-force-exit extension/test/*.test.js scripts/*.test.mjs scripts/focus-loop/*.test.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "packageManager": "pnpm@11.21.0",
   "devDependencies": {
