@@ -363,10 +363,6 @@ function untrackTab(windowId, tabId) {
   return true;
 }
 
-safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed").then((wins) => {
-  if (tabForgotten) return;
-  for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
-});
 chrome.tabs.onCreated.addListener((tab) => trackTab(tab.windowId, tab.id));
 chrome.tabs.onAttached.addListener((tabId, info) => trackTab(info.newWindowId, tabId));
 chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId, tabId));
@@ -835,17 +831,32 @@ async function getRegistry() {
   return (obj && obj[REGISTRY_KEY]) || {};
 }
 
-async function setRegistry(reg) {
-  await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
-}
-
 // Seed the existing focus map once per worker. Only the worker adds or
 // removes lils, so its keys also tell ordinary windows to skip storage.
 // Registry edits still read fresh data (the nap page can change an entry).
 const priorContexts = new Map();
-const priorContextsLoaded = getRegistry().then((reg) => {
+const priorContextsLoaded = seedWindows();
+
+async function seedWindows() {
+  const initialWindows = safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed");
+  initialWindows.then((wins) => {
+    if (tabForgotten) return;
+    for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
+  });
+  const reg = await getRegistry();
   for (const [id, entry] of Object.entries(reg)) priorContexts.set(Number(id), entry?.priorContext);
-});
+
+  // A worker restart can interrupt a drag before its trailing write. Compare
+  // the live frames with storage, ignoring a snapshot overtaken by a move.
+  initialWindows.then((wins) => {
+    for (const win of wins || []) {
+      const saved = reg[win.id]?.bounds;
+      if (!saved || movedSinceWake.has(win.id)) continue;
+      if (["top", "left", "width", "height"].some((key) => win[key] !== saved[key])) void recordBounds(win);
+    }
+    movedSinceWake = null;
+  });
+}
 
 // Every registry change goes through here: one serialized read → change →
 // write, so no write carries a stale read over another's change. `change(reg)`
@@ -854,12 +865,14 @@ const priorContextsLoaded = getRegistry().then((reg) => {
 // queries) stays outside, so one lil's stall never holds another's update.
 // An unchanged registry is not rewritten.
 let registryQueue = priorContextsLoaded;
-function updateRegistry(change) {
+function updateRegistry(change, lastSize) {
   const run = async () => {
     const reg = await getRegistry();
     const before = JSON.stringify(reg);
     const result = change(reg);
-    if (JSON.stringify(reg) !== before) await setRegistry(reg);
+    const patch = lastSize ? { [LAST_SIZE_KEY]: lastSize } : {};
+    if (JSON.stringify(reg) !== before) patch[REGISTRY_KEY] = reg;
+    if (Object.keys(patch).length) await safe(chrome.storage.local.set(patch), "set registry");
     return result;
   };
   const next = registryQueue.then(run, run);
@@ -903,6 +916,7 @@ async function registerWindow(windowId, url, bounds, extra) {
 }
 
 async function deregisterWindow(windowId) {
+  if (pendingBounds.has(windowId)) void flushBounds();
   await updateRegistry((reg) => {
     priorContexts.delete(windowId);
     delete reg[String(windowId)];
@@ -925,15 +939,11 @@ async function isRegisteredLil(windowId) {
 }
 
 async function getLastSize() {
+  if (pendingSize) return pendingSize;
   const obj = await safe(chrome.storage.local.get(LAST_SIZE_KEY), "get lastSize");
   const s = obj && obj[LAST_SIZE_KEY];
   if (s && typeof s.width === "number" && typeof s.height === "number") return s;
   return { ...DEFAULT_SIZE };
-}
-
-async function setLastSize(width, height) {
-  if (typeof width !== "number" || typeof height !== "number") return;
-  await safe(chrome.storage.local.set({ [LAST_SIZE_KEY]: { width, height } }), "set lastSize");
 }
 
 // ===========================================================================
@@ -1614,21 +1624,42 @@ async function handleNavigation(changeInfo, tab) {
   return (await clearNapRegistry(windowId, leftover.captureKey)) ? leftover.captureKey : null;
 }
 
-// A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
-// and a restored one open at the size the user chose.
-chrome.windows.onBoundsChanged.addListener(async (win) => {
-  if (win?.type !== "popup" || win.state !== "normal" || !(await isRegisteredLil(win.id))) return;
-  const isLil = await updateRegistry((reg) => {
-    const entry = reg[String(win.id)];
-    if (!entry) return false;
-    entry.bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
-    return true;
-  });
-  if (!isLil) return;
-  if (typeof win.width === "number" && typeof win.height === "number") {
-    await setLastSize(win.width, win.height);
-  }
-});
+// Write a single move at once. During a drag keep only each window's latest
+// frame and always flush the last one, even if its lil closes first.
+const BOUNDS_INTERVAL_MS = 200;
+let movedSinceWake = new Set();
+let pendingBounds = new Map();
+let pendingSize;
+let boundsTimer;
+
+async function flushBounds() {
+  clearTimeout(boundsTimer);
+  boundsTimer = setTimeout(() => {
+    boundsTimer = null;
+    if (pendingBounds.size) void flushBounds();
+  }, BOUNDS_INTERVAL_MS);
+  const frames = pendingBounds;
+  pendingBounds = new Map();
+  const size = pendingSize;
+  await updateRegistry((reg) => {
+    for (const [id, bounds] of frames) {
+      if (reg[id]) reg[id].bounds = bounds;
+    }
+  }, size);
+  if (pendingSize === size) pendingSize = null;
+}
+
+async function recordBounds(win) {
+  // A full-screen or zoomed lil keeps the frame it goes back to.
+  if (win?.type !== "popup" || win.state !== "normal") return;
+  movedSinceWake?.add(win.id);
+  if (!(await isRegisteredLil(win.id))) return;
+  const { left, top, width, height } = win;
+  pendingBounds.set(win.id, { left, top, width, height });
+  if (typeof width === "number" && typeof height === "number") pendingSize = { width, height };
+  if (!boundsTimer) await flushBounds();
+}
+chrome.windows.onBoundsChanged.addListener(recordBounds);
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await incognitoLilsLoaded;

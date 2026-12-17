@@ -241,6 +241,38 @@ test("resized lil updates registry bounds", async () => {
   assert.equal(bounds.height, 600);
 });
 
+test("a drag writes the first and final frames and the next lil gets the latest size", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  const writes = [];
+  const { set } = env.chrome.storage.local;
+  env.chrome.storage.local.set = (items) => {
+    if (items.ephemeralWindows) writes.push(items.ephemeralWindows[lil.id].bounds.left);
+    return set(items);
+  };
+  for (let i = 1; i <= 30; i++) {
+    await env.chrome.windows.update(lil.id, { left: i, width: 800 + i });
+  }
+  assert.deepEqual(writes, [1]);
+  await env.clock.advance(200);
+  assert.deepEqual(writes, [1, 30]);
+  assert.equal(env.registry()[lil.id].bounds.width, 830);
+  await env.chrome.windows.update(lil.id, { width: 850 });
+  await env.chrome.windows.update(lil.id, { width: 860 });
+  await env.deliver({ type: "open", url: "https://next.example/" });
+  assert.equal(env.windows().at(-1).width, 860);
+});
+
+test("a worker restart during a drag recovers the live lil's final frame", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  await env.chrome.windows.update(lil.id, { left: 120 });
+  await env.chrome.windows.update(lil.id, { left: 240, width: 810 });
+  await env.restartWorker();
+  assert.equal(env.registry()[lil.id].bounds.left, 240);
+  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 810);
+});
+
 test("a full-screen lil passes its size neither to the next lil nor to its own restore", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
