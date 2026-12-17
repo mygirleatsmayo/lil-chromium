@@ -673,7 +673,7 @@ test("an old component, worker restart or changed window gives a full reply", as
   assert.equal(reply.items.length, 4);
 });
 
-test("visits synced behind the cutoff and titles changed on older tabs appear on the next open", async () => {
+test("a visit synced behind the cutoff forces a full read", async () => {
   const history = datedHistory();
   const env = await boot({ history: history.slice(0, 2) });
   let reply = await historyReply(env);
@@ -683,12 +683,56 @@ test("visits synced behind the cutoff and titles changed on older tabs appear on
   reply = await historyReply(env, reply.cursor);
   assert.equal(reply.delta, false);
   assert.ok(reply.items.some((item) => item.url === synced.url));
+});
 
-  synced.title = "Updated";
-  await env.chrome.tabs.onUpdated.fire(99, { title: synced.title }, { id: 99, url: synced.url });
-  reply = await historyReply(env, reply.cursor);
+test("an older tab's new title costs only its history row and the inclusive tail", async () => {
+  const [latest, other, older] = datedHistory();
+  older.lastVisitTime += 0.75;
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  const fetched = [];
+  env.chrome.history.search = async (query) => {
+    const rows = await search(query);
+    fetched.push(...rows);
+    return rows;
+  };
+
+  older.title = "Updated";
+  await env.chrome.tabs.onUpdated.fire(99, { title: older.title }, { id: 99, url: older.url });
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, true);
+  assert.ok(!fetched.some((item) => item.url === other.url), "no full fetch");
+  assert.deepEqual(reply.items, [latest, older]);
+  assert.deepEqual((await historyReply(env, reply.cursor)).items, [latest]);
+});
+
+test("a title lookup that cannot confirm the exact URL falls back to the full window", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Loading" }, { id: 99, url: older.url });
+  env.chrome.history.getVisits = async () => [{ visitTime: other.lastVisitTime }];
+
+  const reply = await historyReply(env, cold.cursor);
   assert.equal(reply.delta, false);
-  assert.equal(reply.items.find((item) => item.url === synced.url).title, "Updated");
+  assert.deepEqual(reply.items, cold.items);
+});
+
+test("a deletion during an older tab's title lookup discards the whole pending delta", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Loading" }, { id: 99, url: older.url });
+  env.chrome.history.getVisits = async () => {
+    await env.chrome.history.deleteUrl({ url: latest.url });
+    await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [latest.url] });
+    return [{ visitTime: older.lastVisitTime }];
+  };
+
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, [other, older]);
 });
 
 test("palette deletion, History and Clear Browsing Data each invalidate the last snapshot", async () => {

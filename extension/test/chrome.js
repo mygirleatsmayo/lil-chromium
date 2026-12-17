@@ -800,13 +800,17 @@ export function createChrome(options = {}) {
     bookmarks,
     history: {
       ...events.history,
-      async search({ text = "", maxResults, startTime } = {}) {
+      async getVisits({ url }) {
+        return history.filter((h) => h.url === url).map((h) => ({ visitTime: h.lastVisitTime }));
+      },
+      async search({ text = "", maxResults, startTime, endTime } = {}) {
         if (rejectHistorySearch) throw new Error("history.search rejected");
         const q = String(text).toLowerCase();
         let items = history.filter((h) => {
           if (typeof startTime === "number" && typeof h.lastVisitTime === "number" && h.lastVisitTime < startTime) {
             return false;
           }
+          if (h.lastVisitTime >= endTime) return false;
           if (!q) return true;
           return (h.url || "").toLowerCase().includes(q) || (h.title || "").toLowerCase().includes(q);
         });

@@ -842,6 +842,21 @@ chrome.tabs.onUpdated.addListener((_, change, tab) => {
   }
 });
 
+// A text search scans Chromium's whole URL table, even with a result cap.
+// Look up the URL's last visit, then read its millisecond for the title and
+// counts. Other pages can share that millisecond.
+async function retitledPage(url, windowStart) {
+  const visits = await safe(chrome.history.getVisits({ url }), "history.getVisits");
+  let latest = -Infinity;
+  for (const visit of visits || []) latest = Math.max(latest, visit.visitTime);
+  if (!Number.isFinite(latest) || latest < windowStart) return null;
+  const startTime = Math.floor(latest);
+  const rows = await safe(chrome.history.search({
+    text: "", startTime, endTime: startTime + 1, maxResults: 0,
+  }), "history.search");
+  return rows?.find((row) => row.url === url);
+}
+
 async function answerHistoryQuery(msg) {
   const text = typeof msg.text === "string" ? msg.text : "";
   // maxResults 0 = no cap: every item in the window (the palette's
@@ -850,7 +865,7 @@ async function answerHistoryQuery(msg) {
   // back 90 days; 3000 reached 19 days.
   const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
   const palette = text === "" && maxResults === 0;
-  for (;;) {
+  query: for (;;) {
     const { windowDays } = (await getContext()).history;
     const windowStart = historyStartTime(windowDays);
     const prior = paletteSnapshot;
@@ -870,16 +885,21 @@ async function answerHistoryQuery(msg) {
     }
     // Even a full read can race a removal, a window change or a sync.
     if (revision !== historyRevision) continue;
-    if (delta && prior.titles.size) {
-      for (const item of results) prior.titles.delete(item.url);
-      if (prior.titles.size) continue; // msg.cursor no longer matches, so this reads the whole window
-    }
     const items = results.map(historyItem);
     // Include ties and the newest page's late title. Chromium timestamps
     // have fractional milliseconds. Never advance past the start of this read.
     let latest = startTime;
     for (const item of items) latest = Math.max(latest, item.lastVisitTime);
     if (items.length) next.since = Math.min(next.since, Math.floor(latest));
+    if (delta && prior.titles.size) {
+      for (const item of items) prior.titles.delete(item.url);
+      for (const url of prior.titles) {
+        const row = await retitledPage(url, windowStart);
+        // The cursor no longer matches, so retrying reads the full window.
+        if (!row || revision !== historyRevision) continue query;
+        items.push(historyItem(row));
+      }
+    }
     postToHost({ type: "history-result", id: msg.id, items, ...(palette && { cursor: next.cursor, delta, windowStart }) });
     return;
   }
