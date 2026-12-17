@@ -252,7 +252,7 @@ struct PaletteStatusTests {
         #expect(model.status(for: "", rows: []) == .browserClosed(name: "Helium"))
         #expect(model.rows(for: "").isEmpty)
         #expect(model.copy().results(for: "exam").autocompleteOrigin == nil)
-        #expect(!model.snapshot.origins.isEmpty)
+        #expect(model.snapshot.origins.isEmpty == false)
         install([], in: model)
         #expect(model.status(for: "", rows: []) == .noHistory(windowDays: 90))
     }

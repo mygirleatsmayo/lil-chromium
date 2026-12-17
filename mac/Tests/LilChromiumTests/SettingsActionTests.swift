@@ -23,7 +23,7 @@ struct SettingsActionTests {
         let (url, bundleId, complete) = try #require(await received.next())
         #expect(url.absoluteString == "lilchromium://settings")
         #expect(bundleId == "com.lilchromium.app")
-        #expect(!opener.waitForOpens(until: .now()))
+        #expect(opener.waitForOpens(until: .now()) == false)
         let drain = Task.detached { opener.waitForOpens(until: .now() + 2) }
         complete(nil)
         #expect(await drain.value)

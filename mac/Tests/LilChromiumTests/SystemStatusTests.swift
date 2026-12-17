@@ -26,6 +26,6 @@ struct SystemStatusTests {
         let wrapped = NSError(domain: "LSErrorDomain", code: 1, userInfo: [NSUnderlyingErrorKey: cancelled])
         #expect(SystemStatus.isCancellation(cancelled))
         #expect(SystemStatus.isCancellation(wrapped))
-        #expect(!SystemStatus.isCancellation(refused))
+        #expect(SystemStatus.isCancellation(refused) == false)
     }
 }

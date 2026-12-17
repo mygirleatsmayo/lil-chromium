@@ -56,7 +56,7 @@ struct BrowserConnectionTests {
     @Test func aStandInIsNamedButThePrimaryStillNeedsFixing() {
         let connection = connection(running: false, servedBy: "chrome")
         #expect(connection.summary == "Helium isn’t running, using Google Chrome")
-        #expect(!connection.isConnected)
+        #expect(connection.isConnected == false)
         #expect(connection.fix == .openBrowser(name: "Helium"))
     }
 }
