@@ -193,6 +193,23 @@ test("a link from another app returns there from a browser that has not been use
   assert.deepEqual(raised, []);
 });
 
+for (const incognito of [false, true]) {
+  test(`refocusing and closing the source never sends its child back to itself (incognito: ${incognito})`, async () => {
+    const env = await bootInBackground();
+    await env.deliver(fixture("message-open-prior-context"));
+    const source = lilAt(env, "https://example.com/from-mail");
+    await env.deliver({ type: "open", url: "https://nested.example/", left: 20, top: 20, incognito });
+    const nested = lilAt(env, "https://nested.example/");
+    await env.chrome.windows.update(source.id, { focused: true });
+    await env.flush();
+    await env.message({ action: "closeWindow" }, sender(source));
+    await env.flush();
+    const before = focusCalls(env, nested.id);
+    await env.message({ action: "closeWindow" }, sender(nested));
+    assert.equal(focusCalls(env, nested.id), before);
+  });
+}
+
 test("a lil whose source lil is gone returns where the source lil came from", async () => {
   const env = await bootInBackground();
   await env.deliver(fixture("message-open-prior-context"));

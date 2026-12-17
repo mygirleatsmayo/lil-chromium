@@ -1399,17 +1399,20 @@ function windowClosed(windowId, ms) {
 // A lil that came from a window now gone came, before that, from wherever the
 // window itself was opened over.
 async function inheritPriorContext(closedWindowId, closedPrior) {
+  // Refocusing the source can make the two lils each other's prior context.
+  const inherited = (id) => closedPrior?.kind === "lil" && closedPrior.windowId === id ? null : closedPrior;
   const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
   for (const [windowId, prior] of incognitoLils) {
     if (!cameFromClosed(prior)) continue;
-    incognitoLils.set(windowId, closedPrior);
+    incognitoLils.set(windowId, inherited(windowId));
     void saveIncognitoLils();
   }
   await updateRegistry((reg) => {
     for (const [key, entry] of Object.entries(reg)) {
       if (!cameFromClosed(entry.priorContext)) continue;
-      entry.priorContext = closedPrior;
-      priorContexts.set(parseInt(key, 10), closedPrior);
+      const id = Number(key);
+      entry.priorContext = inherited(id);
+      priorContexts.set(id, entry.priorContext);
     }
   });
 }
