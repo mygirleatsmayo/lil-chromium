@@ -1,3 +1,19 @@
+---
+schema: mayo-research-a2a/1
+skill: mayo-research@unversioned
+project: lil-chromium
+worktree: /Users/mygirleatsmayo/projects/.surfx-worktrees/lil-chromium-v0.4/cWlvZo40
+branch: surfx/research-macos-auxiliary-window-focus-be-cWlvZo40
+scope: focused
+status: complete
+created: 26-08-26 19:44
+updated: 26-08-26 19:44
+research_cutoff: 26-08-26
+sources: 19
+agent_harness: Surfx / Cursor CLI
+model: kimi-k3-max
+---
+
 # macOS auxiliary-window focus behavior: real-world comparables and mechanisms
 
 ## Question
