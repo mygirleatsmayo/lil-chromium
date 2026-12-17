@@ -3895,10 +3895,10 @@ test("an extension update gives every open lil its page side back, and no other 
   await env.installed("update");
 
   const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
-  assert.deepEqual(
-    injected.map((e) => [e.tabId, ...e.files]),
-    [awake.tabs[0].id, extra.id].flatMap((id) => [[id, "close-key.js"], [id, "overlay.js"]])
-  );
+  // Tabs are refit concurrently, so only each tab's own order is fixed.
+  const byTab = (id) => injected.filter((e) => e.tabId === id).flatMap((e) => e.files);
+  assert.deepEqual(new Set(injected.map((e) => e.tabId)), new Set([awake.tabs[0].id, extra.id]));
+  for (const id of [awake.tabs[0].id, extra.id]) assert.deepEqual(byTab(id), ["close-key.js", "overlay.js"]);
   assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
   assert.equal(env.registry()[String(napping.id)].slept, true);
 });

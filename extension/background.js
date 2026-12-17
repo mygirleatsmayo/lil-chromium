@@ -801,9 +801,7 @@ async function broadcastToLils(message) {
   );
   await incognitoLilsLoaded;
   for (const id of incognitoLils.keys()) windowIds.add(id);
-  for (const windowId of windowIds) {
-    await broadcastToWindow(windowId, message);
-  }
+  await Promise.all(Array.from(windowIds, (windowId) => broadcastToWindow(windowId, message)));
 }
 
 // The oldest visit `history.search` may return under the configured window.
@@ -2179,7 +2177,7 @@ async function sleepLil(windowId, { keepAwake = null } = {}) {
   // Stage the nap in the registry BEFORE releasing, so the release's nap URL
   // is never recorded over the lil's real url.
   stagedNaps.set(windowId, captureKey);
-  let released = false;
+  let released;
   try {
     await updateRegistry((reg) => {
       const staging = reg[String(windowId)];
@@ -2518,11 +2516,7 @@ async function cleanupOrphanCaptures() {
   for (const entry of Object.values(reg)) {
     if (entry && entry.sleepCaptureKey) referenced.add(entry.sleepCaptureKey);
   }
-  for (const k of keys) {
-    if (!referenced.has(k)) {
-      await safe(idbDelete(k), "idbDelete orphan");
-    }
-  }
+  await Promise.all(keys.filter((k) => !referenced.has(k)).map((k) => safe(idbDelete(k), "idbDelete orphan")));
 }
 
 // ===========================================================================
@@ -3559,19 +3553,19 @@ async function refitOpenLils() {
   await incognitoLilsLoaded;
   const registry = await getRegistry();
   const ids = [...Object.keys(registry).map(Number), ...incognitoLils.keys()];
-  for (const windowId of ids) {
-    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
-    const entry = registry[windowId];
-    for (const tab of tabs) {
-      if (entry?.slept && tab.active) {
-        if (!(await napDocumentMayRemain(windowId))) {
+  await Promise.all(
+    ids.map(async (windowId) => {
+      const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
+      const entry = registry[windowId];
+      await Promise.all(
+        tabs.map(async (tab) => {
+          if (!(entry?.slept && tab.active)) return fitPage(tab.id);
+          if (await napDocumentMayRemain(windowId)) return;
           await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
-        }
-      } else {
-        await fitPage(tab.id);
-      }
-    }
-  }
+        })
+      );
+    })
+  );
 }
 
 // Top-level: runs on every service-worker wake.

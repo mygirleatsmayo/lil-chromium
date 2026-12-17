@@ -203,30 +203,31 @@ async function focusTracePost(run, body) {
  * id gets matched to a CoreGraphics window.
  */
 async function focusTraceWindows(extra) {
-  let all = [];
+  let all;
   try {
     all = (await chrome.windows.getAll({})) || [];
   } catch (_) {
     all = [];
   }
-  const windows = [];
-  for (const win of all) {
-    if (!win || win.id === undefined) continue;
-    let isLil = false;
+  const isLil = async (windowId) => {
     try {
-      isLil = await focusTraceIsLil(win.id);
+      return await focusTraceIsLil(windowId);
     } catch (_) {
-      isLil = false;
+      return false;
     }
-    windows.push({
-      id: win.id,
-      type: win.type,
-      focused: !!win.focused,
-      state: win.state,
-      incognito: !!win.incognito,
-      isLil,
-      bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
-    });
-  }
+  };
+  const windows = await Promise.all(
+    all
+      .filter((win) => win && win.id !== undefined)
+      .map(async (win) => ({
+        id: win.id,
+        type: win.type,
+        focused: !!win.focused,
+        state: win.state,
+        incognito: !!win.incognito,
+        isLil: await isLil(win.id),
+        bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
+      }))
+  );
   return Object.assign({ windows }, extra || {});
 }
