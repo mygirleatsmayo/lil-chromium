@@ -118,3 +118,7 @@ Reviewed `3758dd2...f07f669`. P11, S17, S18, S21, R9, and R10 are resolved.
 - R11 · `extension/background.js:854`: a retitled tab whose last visit is older than the palette's window, such as a pinned mail tab open for more than 7 days with a 7-day window, turns every palette open into a full fetch · fix · When history confirms that a page has no visit inside the window, its title change needs no fetch. Only a lookup that fails or cannot be confirmed falls back to a full fetch.
 - R12 · `extension/manifest.json`: `version_name` went from `0.5.5-review-fixes` down to `0.5.0-final-review`, so a newer build looks older · fix, with R11 · The next build's name does not look older than `0.5.5-review-fixes`.
 - R13 · `extension/background.js:899`: the palette's reply waits on each retitled page's lookup one after another · fix, with R11 · D6 allows it: the lookups do not wait on each other, and no behavior changes.
+
+## Fix round 5
+
+Fix delta `efc4f6d...f41ecee`. `f41ecee` fixes R11, R12 (`0.5.6-history-titles`), and R13. Tests only; no live browser check.
