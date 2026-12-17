@@ -72,12 +72,12 @@ Reviewed `81563f9...e57eae9`. Every finding marked fix is resolved, with one edg
 
 - R3 · P7's check of dropdowns: a dropdown whose markup selects nothing counts as changed, so many tabs sent to a lil never nap · fix · Untouched means what the browser shows after a form reset: the first option that is not disabled.
 - R4 · `hoverbar/address.js`, P3: the refresh on window focus seems never to run, because leaving the lil closes the list · fix · Confirm it, then remove the refresh and its test. Dropping a late reply stays.
-- R5 · `PaletteHistory.swift`, P3: every return to the palette moves the selection to the top row, even when nothing changed · fix · The selection stays on the same item. It moves only when that item is gone.
+- R5 · `PaletteHistory.swift`, P3: every return to the palette moves the selection to the top row, even when nothing changed · not now · mygirleatsmayo may want the palette to close when the user leaves it, which removes the case. Decide that in the palette grill (#69).
 - R6 · the notice page, P1: it shows a file icon for "Incognito access is off" · fix · The incognito message gets an icon that means incognito, in the style of the page.
 
 ## Remediation round 2
 
 Reviewed `e57eae9...5b56a83`. R1, R2, and P4 are resolved. Two new findings, both from the P4 fix in `bf20fe8`:
 
-- R7 · `extension/background.js:606`: a lookup runs before the focus update is queued, so a quick switch from a window to lil A to lil B can be recorded out of order, and closing B then skips A · fix · Focus changes are recorded in the order they happen.
+- R7 · `extension/background.js:606`: a lookup runs before the focus update is queued, so a quick switch from a window to lil A to lil B can be recorded out of order, and closing B then skips A · won't-fix on its own: both switches must fall within the few milliseconds of one lookup, which no one does by hand · If R8's change also settles the order at no extra cost, take it.
 - R8 · `extension/background.js:609`: each switch between ordinary browser windows now reads the lil registry from storage · fix · A switch to a window that is not a lil reads nothing.
