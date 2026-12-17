@@ -126,23 +126,21 @@
     });
   }
 
-  let objectUrl = null;
   (async () => {
     if (!captureKey) return;
     try {
       const blob = await idbGet(captureKey);
       if (blob) {
-        objectUrl = URL.createObjectURL(blob);
+        const objectUrl = URL.createObjectURL(blob);
+        const release = () => URL.revokeObjectURL(objectUrl);
+        shot.addEventListener("load", release, { once: true });
+        shot.addEventListener("error", release, { once: true });
         shot.src = objectUrl;
       }
     } catch (_) {
       /* no capture — the tinted badge still shows */
     }
   })();
-
-  window.addEventListener("beforeunload", () => {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  });
 
   // ---- Wake on any click. The worker owns the bounded transition
   // (`wakeLil`). The direct fallback below fires only on an explicit

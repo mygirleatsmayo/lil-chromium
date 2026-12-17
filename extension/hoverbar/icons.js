@@ -74,6 +74,7 @@ function siteIconSlot() {
 // Fills slots with the browser's cached site icons. Slots asked for together go
 // to the worker in one message, and an icon already seen fills at once.
 function createSiteIcons(send) {
+  const MAX_ICONS = 64; // several menus of results, even on a long-lived page
   const seen = new Map(); // page address -> data URL, or null for none
   let wanted = []; // [{slot, url}]
 
@@ -90,6 +91,7 @@ function createSiteIcons(send) {
     const { icons = [] } = (await send({ action: "siteIcons", urls })) || {};
     urls.forEach((url, i) => seen.set(url, icons[i] || null));
     for (const { slot, url } of batch) put(slot, seen.get(url));
+    while (seen.size > MAX_ICONS) seen.delete(seen.keys().next().value);
   }
   return {
     fill(slot, url) {
