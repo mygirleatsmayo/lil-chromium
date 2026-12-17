@@ -301,10 +301,9 @@ final class PaletteModel {
     /// What removing `row` takes out, or nil for a row that isn't history.
     func removal(of row: PaletteRow) -> PaletteRemoval? {
         guard row.kind == .history, let source,
-              let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
-        let pages = index.pages(of: entry).filter { !removed.contains($0) }
-        return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
-                              pages: Set(pages.map(\.pageKey)), urls: pages.flatMap(index.urls), browser: source)
+              let deletion = index.removal(for: row.actionURL, isOrigin: row.isSite, without: removed) else { return nil }
+        return PaletteRemoval(row: row, origin: deletion.origin, isSite: row.isSite,
+                              pages: deletion.pages, urls: deletion.urls, browser: source)
     }
 
     /// The removal Undo takes back now.

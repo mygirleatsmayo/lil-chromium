@@ -54,4 +54,55 @@ struct HistoryRankingTests {
             #expect(rows.map(\.url) == [items[1].url, items[0].url])
         }
     }
+
+    @Test("Merging visits gives the same rows, completion, ordering and deletion targets as a full read")
+    func mergedHistoryMatchesFullWindow() {
+        let day = 86_400_000.0
+        let now = 1_700_000_000_000.0
+        func visit(_ url: String, _ title: String, _ count: Int, age: Double = 0, typed: Int = 0) -> HistoryItem {
+            HistoryItem(url: url, title: title, lastVisitTime: now - age * day, visitCount: count, typedCount: typed)
+        }
+        let root = visit("https://a.example/", "Original", 5, age: 4)
+        let page = visit("http://www.a.example/doc#one", "Old title", 8, age: 2)
+        let variant = visit("https://a.example/doc", "Guide", 4, age: 1)
+        let other = visit("https://b.example/guide", "Another guide", 31, age: 1)
+        let initial = [
+            root, page, variant, other, visit("https://a.example/about", "Guide", 2),
+            visit("https://a.example/help", "Guide", 1), visit("https://a.example/extra", "Guide", 3),
+            visit("https://c.example/first", "Tideguide", 50, age: 5),
+            visit("https://d.example/", "Expires", 40, age: 6), visit("not a URL", "Invalid", 90),
+        ]
+        var items = Dictionary(uniqueKeysWithValues: initial.map { ($0.url, $0) })
+        var index = Ranking.buildIndex(items: initial, nowMs: now)
+        let batches = [
+            [visit(root.url, "New root", 5, age: 4), visit(variant.url, "Café guide", 10, typed: 4),
+             visit("https://e.example/doc", "Guide", 12), other],
+            [visit(page.url, "Winning guide", 15, age: -0.5), visit(other.url, "Retitled", 31, age: 1)],
+            [], // the moving window expires pages and entire sites with no new visit
+            [visit("https://a.example/doc#three", "Another spelling", 1, age: -2)],
+        ]
+        for (step, batch) in batches.enumerated() {
+            let time = now + Double(step) * day
+            let start = time - 6 * day
+            for item in batch { items[item.url] = item }
+            items = items.filter { $0.value.lastVisitTime >= start }
+            index = index.merging(batch, windowStart: start, nowMs: time)
+            let actual = PaletteModel(), full = PaletteModel()
+            actual.install(index, from: actual.beginRefresh())
+            full.install(Ranking.buildIndex(items: Array(items.values), nowMs: time), from: full.beginRefresh())
+            for order in PaletteOpening.allCases {
+                actual.config.opening = order
+                full.config.opening = order
+                #expect(actual.rows(for: "") == full.rows(for: ""), "step \(step), \(order)")
+            }
+            for query in ["a", "example", "guide", "cafe", "old title", "retitled", "doc", "new root", "expires"] {
+                let a = actual.results(for: query), b = full.results(for: query)
+                #expect(a.rows == b.rows, "step \(step), \(query)")
+                #expect(a.autocompleteOrigin == b.autocompleteOrigin)
+                for row in b.rows where row.kind == .history {
+                    #expect(actual.removal(of: row) == full.removal(of: row))
+                }
+            }
+        }
+    }
 }
