@@ -73,3 +73,4 @@ Reviewed `81563f9...e57eae9`. Every finding marked fix is resolved, with one edg
 - R3 · P7's check of dropdowns: a dropdown whose markup selects nothing counts as changed, so many tabs sent to a lil never nap · fix · Untouched means what the browser shows after a form reset: the first option that is not disabled.
 - R4 · `hoverbar/address.js`, P3: the refresh on window focus seems never to run, because leaving the lil closes the list · fix · Confirm it, then remove the refresh and its test. Dropping a late reply stays.
 - R5 · `PaletteHistory.swift`, P3: every return to the palette moves the selection to the top row, even when nothing changed · fix · The selection stays on the same item. It moves only when that item is gone.
+- R6 · the notice page, P1: it shows a file icon for "Incognito access is off" · fix · The incognito message gets an icon that means incognito, in the style of the page.
