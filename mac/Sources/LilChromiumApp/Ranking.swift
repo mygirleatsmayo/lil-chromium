@@ -100,6 +100,14 @@ enum Ranking {
 
         var origins: some RandomAccessCollection<Entry> { origins(orderedBy: .frecent) }
 
+        /// On each keystroke, copy only the matching row.
+        func firstOrigin(without removed: Removed, where matches: (Origin) -> Bool) -> Entry? {
+            for i in frecent where matches(entries[i].origin) && !removed.contains(entries[i]) {
+                return entries[i]
+            }
+            return nil
+        }
+
         func origins(orderedBy order: PaletteOpening) -> some RandomAccessCollection<Entry> {
             let indices = switch order {
             case .frecent: frecent
