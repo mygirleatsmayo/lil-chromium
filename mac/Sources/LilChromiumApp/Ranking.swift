@@ -158,12 +158,19 @@ enum Ranking {
         func matches(_ terms: [[UInt8]], skipping replaced: Removed = Removed(), offset: Int = 0)
             -> AnyIterator<(index: Int, startsWords: Bool)> {
             var next = 0
+            var winners: [Int: Int] = [:]
             return AnyIterator {
                 while let found = text.firstEntry(containing: terms, from: next) {
                     next = found.entry + 1
                     if replaced.contains(entries[found.entry]) { continue }
-                    if let group = variants[found.entry],
-                       group.first(where: { text.contains(terms, in: $0) }) != found.entry { continue }
+                    if let group = variants[found.entry] {
+                        // A page can have many fragments. Search its spellings once per query.
+                        let key = group[0]
+                        if winners[key] == nil {
+                            winners[key] = group.first { text.contains(terms, in: $0) }
+                        }
+                        if winners[key] != found.entry { continue }
+                    }
                     return (offset + found.entry, found.startsWords)
                 }
                 return nil

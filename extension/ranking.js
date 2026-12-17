@@ -87,12 +87,19 @@ function rankHistory(index, query, { rows, perHost }) {
     found.push(page);
   };
   const insideWords = [];
+  const winners = new Map();
   for (let i = nextPage(index, terms, 0); i !== -1 && found.length < rows; i = nextPage(index, terms, i + 1)) {
     const variants = index.variants.get(i);
-    if (variants && variants.find((j) => {
-      const text = index.text.slice(index.starts[j], index.starts[j + 1]);
-      return terms.every((term) => text.includes(term));
-    }) !== i) continue;
+    if (variants) {
+      if (!winners.has(variants)) {
+        const winner = variants.find((j) => {
+          const text = index.text.slice(index.starts[j], index.starts[j + 1]);
+          return terms.every((term) => text.includes(term));
+        });
+        winners.set(variants, winner);
+      }
+      if (winners.get(variants) !== i) continue;
+    }
     if (terms.every((term) => startsWordIn(index, term, i))) add(index.pages[i]);
     else insideWords.push(index.pages[i]);
   }
