@@ -97,8 +97,8 @@
   // FORM-DIRTY TRACKING — feeds the sleep sweep's formGuard (research §7).
   //
   // On first beforeinput, snapshot defaults; track a Set of modified elements on
-  // input (value vs defaultValue, checked vs defaultChecked, select
-  // defaultSelected, contenteditable textContent); drop an element when it
+  // input (value vs defaultValue, checked vs defaultChecked, a select vs its
+  // form reset, contenteditable textContent); drop an element when it
   // returns to default; clear on submit. Report dirty boolean to the SW,
   // debounced, ONLY on transitions. `pageInUse`: the page was open before its
   // tab entered this lil or before this copy of the overlay came into it, so it
@@ -121,10 +121,13 @@
       }
       if (tag === "TEXTAREA") return el.value === el.defaultValue;
       if (tag === "SELECT") {
-        for (const opt of el.options) {
-          if (opt.selected !== opt.defaultSelected) return false;
-        }
-        return true;
+        const options = [...el.options];
+        if (el.multiple) return options.every((opt) => opt.selected === opt.defaultSelected);
+        // What a form reset selects: the last option the markup selects, else,
+        // in a dropdown, the first that is not disabled.
+        let initial = options.findLast((opt) => opt.defaultSelected);
+        if (!initial && el.size <= 1) initial = options.find((opt) => !opt.matches(":disabled"));
+        return options.find((opt) => opt.selected) === initial;
       }
       if (el.isContentEditable) {
         const def = ceDefaults.has(el) ? ceDefaults.get(el) : "";
@@ -224,8 +227,8 @@
       { signal }
     );
 
-    // A rich editor has no markup default to compare with. A select can
-    // differ even untouched. When adopting a tab, err on the side of a draft.
+    // A rich editor has no markup default to compare with. When adopting a
+    // tab, err on the side of a draft.
     if (pageInUse) {
       if (document.querySelector('[contenteditable]:not([contenteditable="false" i])')) dirty.add(document);
       for (const el of document.querySelectorAll("textarea, select, input:not([type=range], [type=color])")) {
