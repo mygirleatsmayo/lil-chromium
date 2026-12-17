@@ -34,6 +34,7 @@ import Darwin
 
 final class Relay {
     private let native = NativeMessaging()
+    private let urlOpener = HostURLOpener()
 
     // The browser that launched us (detected at startup) and the socket path
     // we bind for it.
@@ -177,7 +178,9 @@ final class Relay {
             hlog("host: incognito open dropped with no extension to open it")
             return
         }
-        openExternal(external)
+        // This runs on a socket thread as the native port is closing. The
+        // child can finish handing the link to Launch Services after our exit.
+        openExternal(external, detached: true)
     }
 
     /// Where an `open` goes when the extension cannot take it: a normal tab of
@@ -308,11 +311,9 @@ final class Relay {
         openExternal(msg)
     }
 
-    /// Launch a URL in a browser via `/usr/bin/open -b <bundleId> <url>`.
-    /// Validates the URL scheme (http/https/file only) and resolves the bundle id
-    /// from the slug table. Fire-and-forget; failures are logged.
-    private func openExternal(_ msg: OpenExternalMessage) {
-        guard msg.isLaunchable else {
+    /// Launch a validated URL in the browser named by the message.
+    private func openExternal(_ msg: OpenExternalMessage, detached: Bool = false) {
+        guard msg.isLaunchable, let url = URL(string: msg.url) else {
             hlog("host: open-external refused non-http(s)/file url")
             return
         }
@@ -321,28 +322,35 @@ final class Relay {
             return
         }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = ["-b", bundleId, msg.url]
-        do {
-            try proc.run()
-            hlog("host: open-external \(msg.browser) \(msg.url)")
-        } catch {
-            hlog("host: open-external launch failed: \(error)")
+        let report = openReport("open-external", destination: "\(msg.browser) \(msg.url)")
+        if detached {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            proc.arguments = ["-b", bundleId, msg.url]
+            do {
+                try proc.run()
+                report(nil)
+            } catch {
+                report(error.localizedDescription)
+            }
+        } else {
+            urlOpener.open(url, bundleId: bundleId, completion: report)
         }
     }
 
     /// Launch Lil Chromium's dedicated Settings URL targeted at this app —
     /// never at a browser. Fire-and-forget; failures are logged.
     private func handleOpenSettings() {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = SettingsAction.openArguments
-        do {
-            try proc.run()
-            hlog("host: open-settings \(SettingsAction.urlString)")
-        } catch {
-            hlog("host: open-settings launch failed: \(error)")
+        urlOpener.openSettings(completion: openReport("open-settings", destination: SettingsAction.urlString))
+    }
+
+    private func openReport(_ action: String, destination: String) -> HostURLOpener.Completion {
+        { error in
+            if let error {
+                hlog("host: \(action) launch failed: \(error)")
+            } else {
+                hlog("host: \(action) \(destination)")
+            }
         }
     }
 
@@ -389,6 +397,9 @@ final class Relay {
         // Remove the socket file explicitly (server.stop unlinks too — belt and
         // braces in case bind used a path that differs from a symlink target).
         unlink(socketPath)
+        if !urlOpener.waitForOpens(until: .now() + .seconds(2)) {
+            hlog("host: timed out waiting for Launch Services")
+        }
         exit(0)
     }
 }

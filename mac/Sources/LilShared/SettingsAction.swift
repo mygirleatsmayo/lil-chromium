@@ -12,11 +12,6 @@ public enum SettingsAction {
     public static var scheme: String { LilChannel.current.settingsScheme }
     public static let host = "settings"
 
-    /// `/usr/bin/open` arguments that target Lil Chromium specifically.
-    public static var openArguments: [String] {
-        ["-b", bundleId, urlString]
-    }
-
     /// True for palette queries that should surface the Settings result:
     /// the complete case-insensitive words “settings” or “preferences”.
     public static func matchesQuery(_ raw: String) -> Bool {
