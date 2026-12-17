@@ -26,6 +26,66 @@ public enum LilCodec {
         try JSONDecoder().decode(type, from: data)
     }
 
+    /// Read the routing keys from the leading plain string members of a JSON
+    /// object. The rest of the payload goes untouched to the recipient.
+    public static func peekEnvelope(from data: Data) -> LilMessage? {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            var index = 0
+
+            func skipWhitespace() {
+                while index < bytes.count {
+                    switch bytes[index] {
+                    case 0x20, 0x09, 0x0A, 0x0D: index += 1
+                    default: return
+                    }
+                }
+            }
+
+            func consume(_ byte: UInt8) -> Bool {
+                skipWhitespace()
+                guard index < bytes.count, bytes[index] == byte else { return false }
+                index += 1
+                return true
+            }
+
+            func plainString() -> String? {
+                guard consume(0x22) else { return nil } // "
+                let start = index
+                while index < bytes.count {
+                    switch bytes[index] {
+                    case 0x22:
+                        defer { index += 1 }
+                        return String(bytes: bytes[start..<index], encoding: .utf8)
+                    case 0...0x1F, 0x5C: return nil // Control byte or escape.
+                    default: index += 1
+                    }
+                }
+                return nil
+            }
+
+            guard consume(0x7B) else { return nil } // {
+            var type: String?
+            var id: String?
+            repeat {
+                guard let key = plainString(), consume(0x3A), // :
+                      let value = plainString() else { return nil }
+                switch key {
+                case "type" where type == nil: type = value
+                case "id" where id == nil: id = value
+                case "type", "id": return nil
+                default: break
+                }
+
+                skipWhitespace()
+                guard index < bytes.count else { return nil }
+                if let type, let id, bytes[index] == 0x2C || bytes[index] == 0x7D {
+                    return LilMessage(type: type, id: id)
+                }
+            } while consume(0x2C) // ,
+            return nil
+        }
+    }
+
     /// Encode `value` as a single newline-terminated JSON line (UTF-8).
     public static func encodeLine<T: Encodable>(_ value: T) throws -> Data {
         var data = try encode(value)

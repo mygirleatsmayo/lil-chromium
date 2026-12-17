@@ -217,7 +217,7 @@ final class Relay {
     // MARK: - Extension -> relay
 
     private func handleExtensionMessage(_ data: Data) {
-        guard let env = try? LilCodec.decode(LilMessage.self, from: data) else {
+        guard let env = LilCodec.peekEnvelope(from: data) ?? (try? LilCodec.decode(LilMessage.self, from: data)) else {
             hlog("extension: undecodable message dropped")
             return
         }

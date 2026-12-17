@@ -6,6 +6,27 @@ import Testing
 /// (docs/MESSAGES.md): what an older component may send, and exactly what bytes
 /// this component puts back on the wire.
 struct MessageTests {
+    @Test(arguments: [
+        (#"{"type":"history-result","id":"a","items":[]}"#, true),
+        (#" { "id" : "été", "extra": "", "type" : "history-result" } "#, true),
+        (#"{"items":[{"type":"open-settings","id":"wrong"}],"id":"a","type":"history-result"}"#, false),
+        (#"{"nested":{"type":"open-settings"},"id":"a"}"#, false),
+        (#"{"type":"history-result","id":"a\u0062"}"#, false),
+        (#"{"t\u0079pe":"history-result","id":"a"}"#, false),
+        (#"{"type":"open-settings"}"#, false),
+        (#"{"count":1,"type":"history-result","id":"a"}"#, false),
+        (#"{"type":"history-result" "id":"a"}"#, false),
+    ])
+    func envelopeRoutingAgreesWithJSONDecoder(json: String, usesPrefix: Bool) {
+        let data = Data(json.utf8)
+        let prefix = LilCodec.peekEnvelope(from: data)
+        let decoded = try? LilCodec.decode(LilMessage.self, from: data)
+        let routed = prefix ?? decoded
+        #expect((prefix != nil) == usesPrefix)
+        #expect(routed?.type == decoded?.type)
+        #expect(routed?.id == decoded?.id)
+    }
+
 
     // MARK: - open
 
