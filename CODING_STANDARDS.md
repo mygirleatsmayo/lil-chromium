@@ -14,7 +14,3 @@ Review enforces these rules. `AGENTS.md` holds what every agent needs while it w
 ## All code
 
 - Mark API/OS behavior you have confirmed on a real system with a `verified:` comment; keep existing ones accurate when changing the code they describe.
-
-## Public text
-
-- The repo, commit messages, PRs, issues, and comments name the owner only as mygirleatsmayo, with they/them pronouns, and carry no other personal data: real names, emails, personal domains, browsing data. CI checks the owner's name against a private pattern; review catches the rest.

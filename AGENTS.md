@@ -13,6 +13,7 @@ lil chromium: a macOS menu-bar agent (the system default browser) that opens lin
 - Validate with `swift test` in `mac/` (behavior tests for config, messages, routing, URL intent, and the palette), `pnpm test` (extension suite: production service worker in Node, no browser), and `pnpm lint`. Fixtures live in the repo-root `fixtures/`, shared by both suites. `make app` is the release build. `make install` goes further: it replaces the live app in /Applications and rewrites every browser's native-host manifest.
 - The app’s `CFBundleShortVersionString` is the extension manifest’s `version`. `CFBundleVersion` is the git commit count. CI checks version bumps in `scripts/check-version.mjs`.
 - Never overwrite mygirleatsmayo's human-facing prose.
+- Public text (repo files, commit messages, PRs, issues, comments) names the owner only as mygirleatsmayo, with they/them, and carries no other personal data: real names, emails, personal domains, browsing data. The `owner-pii` CI job checks the owner's name.
 
 ## mayo SDLC
 
