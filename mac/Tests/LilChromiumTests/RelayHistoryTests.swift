@@ -119,24 +119,30 @@ struct RelayHistoryTests {
 
     /// A delete succeeds only when the browser says so (issue #57): the palette
     /// puts the row back on anything else.
-    @Test(.bug(id: 57), arguments: [nil, HistoryDeleteError.historyDeleteFailed])
-    func aRefusedDeleteIsAFailure(error: HistoryDeleteError?) throws {
+    @Test(.bug(id: 57), arguments: [
+        (#"{"type":"history-deleted","id":"d-1"}"#, nil),
+        (#"{"type":"history-deleted","id":"d-1","error":"history-delete-failed"}"#, RelayClient.RelayError.reportedFailure),
+        (#"{"type":"history-deleted","id":"other"}"#, .decodeFailed),
+        (#"{"type":"history-result","id":"d-1","items":[]}"#, .decodeFailed),
+    ])
+    func deleteRequiresItsOwnAcknowledgement(reply: String, failure: RelayClient.RelayError?) throws {
         let path = "/tmp/lil-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         let server = SocketServer(path: path)
         try #require(server.bindAndListen().ok)
         defer { server.stop() }
         server.onLine = { line, conn in
-            guard let request = try? LilCodec.decodeLine(HistoryDeleteMessage.self, from: line),
-                  request.urls == ["https://a.example/"],
-                  let reply = try? LilCodec.encodeLine(HistoryDeletedMessage(id: request.id, error: error))
-            else { return }
-            conn.writeLine(reply)
+            let request = try? LilCodec.decodeLine(HistoryDeleteMessage.self, from: line)
+            #expect(request?.urls == ["https://a.example/"])
+            conn.writeLine(Data(reply.utf8), appendNewline: true)
         }
         server.start()
 
-        let succeeds = (try? RelayClient.deleteHistory(
-            HistoryDeleteMessage(id: "d-1", urls: ["https://a.example/"]), socketPath: path)) != nil
-        #expect(succeeds == (error == nil))
+        let request = HistoryDeleteMessage(id: "d-1", urls: ["https://a.example/"])
+        if let failure {
+            #expect(throws: failure) { try RelayClient.deleteHistory(request, socketPath: path) }
+        } else {
+            try RelayClient.deleteHistory(request, socketPath: path)
+        }
     }
 
     /// The reply cap bounds the line itself: a line exactly at the cap is

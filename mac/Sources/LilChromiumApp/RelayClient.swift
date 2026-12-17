@@ -346,6 +346,7 @@ enum RelayClient {
     /// per page, so the reply can take as long as a history window's.
     static func deleteHistory(_ message: HistoryDeleteMessage, socketPath: String) throws {
         let result = try ask(message, expecting: HistoryDeletedMessage.self, socketPath: socketPath)
+        guard result.type == MessageType.historyDeleted.rawValue, result.id == message.id else { throw RelayError.decodeFailed }
         if result.error != nil { throw RelayError.reportedFailure }
     }
 
