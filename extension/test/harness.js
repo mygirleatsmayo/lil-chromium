@@ -79,7 +79,9 @@ function sandbox({ chrome, indexedDB, clock }) {
     chrome,
     indexedDB,
     console: quietConsole,
-    setTimeout: clock ? clock.setTimeout : setTimeout,
+    // Idle cleanup (such as discarding the suggestion index) should not
+    // keep Node alive after the last test, just as it cannot keep MV3 awake.
+    setTimeout: clock ? clock.setTimeout : (...args) => setTimeout(...args).unref(),
     clearTimeout: clock ? clock.clearTimeout : clearTimeout,
     setInterval,
     clearInterval,

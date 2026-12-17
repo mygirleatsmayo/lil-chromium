@@ -47,7 +47,7 @@ export async function flush(turns = 8) {
 
 /**
  * Opt-in overlay clock. Tests that need a deadline (copy-reset) step it;
- * everyone else keeps unref'd real timers so reveal/omnibox waits still work.
+ * everyone else keeps unref'd real timers for pointer reveal.
  */
 function createClock() {
   let now = 0;
