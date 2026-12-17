@@ -171,7 +171,9 @@ test("leaving the address field closes its suggestions and drops a reply still p
   assert.equal(page.omni.classList.contains("open"), true);
 
   await type("gith");
-  page.addr.blur(); // as Chromium does when the user leaves the window
+  // verified: Chrome on macOS, 2026-12-16 (R4) — leaving the lil blurs
+  // the address field and closes suggestions before the window blur fires.
+  page.addr.blur();
   assert.equal(page.omni.classList.contains("open"), false);
   page.chrome.releaseOmnibox();
   await page.flush();
