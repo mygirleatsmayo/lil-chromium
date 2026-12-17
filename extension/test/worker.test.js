@@ -1474,15 +1474,15 @@ test("the whitelist context menu uses napping language", async () => {
   const env = await boot();
   await env.installed();
   const item = () => env.menus().find((m) => m.id === "toggle-whitelist");
-  assert.equal(item().title, "Never nap this site");
+  assert.equal(item().title, "Never Nap This Site");
 
   const lil = await openTitledLil(env);
   await env.chrome.windows.update(lil.id, { focused: true });
   await env.flush();
-  assert.equal(item().title, "Never nap example.com");
+  assert.equal(item().title, "Never Nap example.com");
 
   await env.clickMenu("toggle-whitelist", { id: lil.tabs[0].id, windowId: lil.id, url: lil.tabs[0].url });
-  assert.equal(item().title, "Allow napping example.com");
+  assert.equal(item().title, "Allow Napping example.com");
 });
 
 async function applySleepConfig(env, sleepPatch) {

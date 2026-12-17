@@ -385,7 +385,7 @@
 
     // ---- Incognito notice: an incognito lil fell back to a normal one. ----
     const showHint = () =>
-      hoverbar().toast("Opened without incognito. Allow lil-chromium in incognito first.", {
+      hoverbar().toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
         action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
       });
     onWorkerMessage("incognitoHint", showHint, signal);

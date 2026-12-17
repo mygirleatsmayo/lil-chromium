@@ -2554,7 +2554,7 @@ async function promoteTab(tabId, dest, groupId, browser) {
   return handOffToBrowser(tabId, ctx.primaryBrowser || DEFAULT_CONTEXT.primaryBrowser);
 }
 
-// Open a URL into a lil already living in `windowId`. Used by "Open link in this lil".
+// Open a URL into a lil already living in `windowId`. Used by "Open Link in This Lil".
 async function openLinkInThisLil(windowId, url) {
   if (typeof url !== "string" || !url) return;
   const tabs = await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query lil");
@@ -3206,9 +3206,9 @@ chrome.commands.onCommand.addListener(async (command) => {
 // Visibility and click authorization share one policy: a label is shown only
 // where its action would be true. Tab-strip registration is isolated so an
 // unsupported `tab` context cannot prevent the other menus from loading.
-// link (lil windows):   Open link in new lil / this lil / incognito lil
-// page (lil windows):   Let This Lil Nap, Never nap {host} / Allow napping {host}
-// page (NORMAL windows): Send to lil
+// link (lil windows):   Open Link in New Lil / This Lil / Incognito Lil
+// page (lil windows):   Let This Lil Nap, Never Nap {host} / Allow Napping {host}
+// page (NORMAL windows): Send to Lil
 // onClicked handlers verify window context and no-op gracefully.
 // ===========================================================================
 
@@ -3263,19 +3263,19 @@ function createContextMenus() {
       // Hidden until the shared policy runs; Chrome otherwise shows every item.
       chrome.contextMenus.create({
         id: CTX_NEW_LIL,
-        title: "Open link in new lil",
+        title: "Open Link in New Lil",
         contexts: ["link"],
         visible: false,
       });
       chrome.contextMenus.create({
         id: CTX_THIS_LIL,
-        title: "Open link in this lil",
+        title: "Open Link in This Lil",
         contexts: ["link"],
         visible: false,
       });
       chrome.contextMenus.create({
         id: CTX_INCOGNITO_LIL,
-        title: "Open link in incognito lil",
+        title: "Open Link in Incognito Lil",
         contexts: ["link"],
         visible: false,
       });
@@ -3287,13 +3287,13 @@ function createContextMenus() {
       });
       chrome.contextMenus.create({
         id: CTX_WHITELIST,
-        title: "Never nap this site",
+        title: "Never Nap This Site",
         contexts: ["page"],
         visible: false,
       });
       chrome.contextMenus.create({
         id: CTX_SEND_TO_LIL,
-        title: "Send to lil",
+        title: "Send to Lil",
         contexts: ["page"],
         visible: false,
       });
@@ -3340,7 +3340,7 @@ async function updateContextMenusForTab(tab) {
     visible: contextActionAllowed(CTX_SLEEP, snap),
   });
   setItem(CTX_WHITELIST, {
-    title: host ? (whitelisted ? "Allow napping " + host : "Never nap " + host) : "Never nap this site",
+    title: host ? (whitelisted ? "Allow Napping " + host : "Never Nap " + host) : "Never Nap This Site",
     visible: contextActionAllowed(CTX_WHITELIST, snap),
   });
   setItem(CTX_SEND_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TO_LIL, snap) });
@@ -3360,7 +3360,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (tabs && tabs[0]) await updateContextMenusForTab(tabs[0]);
 });
 
-// Re-parent the current NORMAL-window tab into a new lil (Send to lil).
+// Re-parent the current NORMAL-window tab into a new lil (Send to Lil).
 async function sendTabToLil(tabId, srcWindowId) {
   const { left, top } = await cascadeOrigin(srcWindowId);
   return openLil({
