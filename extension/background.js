@@ -603,7 +603,9 @@ async function priorContextOf(previousWindowId) {
 // Move a lil the user brought forward to the front of the focus history: a lil
 // that came from it now comes from wherever it did, so its own way back is not
 // lost and no two lils lead to each other. Resolves to what this replaced.
+// Memory answers for any other window, so switching to one reads no storage.
 async function recordFocusHistory(windowId, previousWindowId) {
+  if (!(await isEphemeralWindow(windowId))) return undefined;
   const prior = await priorContextOf(previousWindowId);
   if (prior === undefined) return undefined;
   return updatePriorContexts((priors) =>

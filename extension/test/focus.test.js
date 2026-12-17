@@ -248,6 +248,25 @@ test("a closing lil whose key macOS hands to an older lil leaves the history as 
   assert.deepEqual(priorContext(env, oldest), fixture("message-open-prior-context").priorContext);
 });
 
+test("switching between ordinary windows reads nothing from storage, whatever lils are open", async () => {
+  let reads = 0;
+  const env = await bootInBackground({ storageGate: () => void reads++ });
+  const one = await env.chrome.windows.create({ url: "https://one.example/", type: "normal" });
+  const two = await env.chrome.windows.create({ url: "https://two.example/", type: "normal" });
+  await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
+  const lil = lilAt(env, "https://lil.example/");
+  const switchTo = async (win) => {
+    reads = 0;
+    await env.chrome.windows.update(win.id, { focused: true });
+    await env.flush();
+    return reads;
+  };
+
+  assert.deepEqual([await switchTo(one), await switchTo(two), await switchTo(one)], [0, 0, 0]);
+  await switchTo(lil);
+  assert.deepEqual(priorContext(env, lil), { kind: "normal-window", windowId: one.id });
+});
+
 test("a lil whose source lil is gone returns where the source lil came from", async () => {
   const env = await bootInBackground();
   await env.deliver(fixture("message-open-prior-context"));
