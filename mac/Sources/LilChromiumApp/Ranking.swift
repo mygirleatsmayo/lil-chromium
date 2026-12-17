@@ -84,13 +84,13 @@ enum Ranking {
 
     /// One origin is the unit of aggregation. Keep the inputs so a changed
     /// title, losing URL variant or expired visit can change the winner.
-    fileprivate final class Site: Sendable {
-        let visits: [Visit]
+    final class Site: Sendable {
+        fileprivate let visits: [Visit]
         let first, last: Double
         let count: Int
         let row: Entry
 
-        init?(origin: Origin, visits: [Visit], pages: Set<String>?, rows: inout [Entry]) {
+        fileprivate init?(origin: Origin, visits: [Visit], pages: Set<String>?, rows: inout [Entry]) {
             self.visits = visits.sorted(by: Visit.isBefore)
             // The best remaining visit supplies the scheme, host spelling and
             // port. When the last visit ages out the whole site disappears.
@@ -144,13 +144,13 @@ enum Ranking {
             text = SearchText(entries)
         }
 
-        func matches(_ terms: [[UInt8]], skipping replaced: Removed) -> AnyIterator<(Entry, Bool)> {
+        func matches(_ terms: [[UInt8]], skipping replaced: Removed = Removed(), offset: Int = 0)
+            -> AnyIterator<(index: Int, startsWords: Bool)> {
             var next = 0
             return AnyIterator {
                 while let found = text.firstEntry(containing: terms, from: next) {
                     next = found.entry + 1
-                    let entry = entries[found.entry]
-                    if !replaced.contains(entry) { return (entry, found.startsWords) }
+                    if !replaced.contains(entries[found.entry]) { return (offset + found.entry, found.startsWords) }
                 }
                 return nil
             }
@@ -159,7 +159,7 @@ enum Ranking {
 
     struct HistoryIndex {
         private let referenceTime: Double
-        fileprivate var sites: [Origin: Site] = [:]
+        private(set) var sites: [Origin: Site] = [:]
         private var oldest = Double.infinity
         fileprivate var base = Rows([])
         fileprivate var changes = Rows([])
@@ -348,22 +348,28 @@ enum Ranking {
             rows.append(entry)
         }
 
+        // Number changes after the base so even a very common inside-word
+        // match costs just an offset until we know it needs a row.
+        let split = index.base.entries.count
+        func entry(_ i: Int) -> Entry {
+            i < split ? index.base.entries[i] : index.changes.entries[i - split]
+        }
         let base = index.base.matches(terms, skipping: index.replaced)
-        let changes = index.changes.matches(terms, skipping: Removed())
+        let changes = index.changes.matches(terms, offset: split)
         var original = base.next(), changed = changes.next()
-        var insideWords: [Entry] = []
+        var insideWords: [Int] = []
         while rows.count < limit {
-            let match: (Entry, Bool)
-            if let a = original, changed.map({ Entry.isBefore(a.0, $0.0) }) ?? true {
+            let match: (index: Int, startsWords: Bool)
+            if let a = original, changed.map({ Entry.isBefore(entry(a.index), entry($0.index)) }) ?? true {
                 match = a
                 original = base.next()
             } else if let b = changed {
                 match = b
                 changed = changes.next()
             } else { break }
-            if match.1 { add(match.0) } else { insideWords.append(match.0) }
+            if match.startsWords { add(entry(match.index)) } else { insideWords.append(match.index) }
         }
-        for entry in insideWords where rows.count < limit { add(entry) }
+        for i in insideWords where rows.count < limit { add(entry(i)) }
         return rows
     }
 

@@ -90,6 +90,7 @@ struct HistoryRankingTests {
             let actual = PaletteModel(), full = PaletteModel()
             actual.install(index, from: actual.beginRefresh())
             full.install(Ranking.buildIndex(items: Array(items.values), nowMs: time), from: full.beginRefresh())
+            #expect(index.sites.mapValues(\.count) == full.index.sites.mapValues(\.count))
             for order in PaletteOpening.allCases {
                 actual.config.opening = order
                 full.config.opening = order
@@ -104,5 +105,19 @@ struct HistoryRankingTests {
                 }
             }
         }
+    }
+
+    @Test("A large update, then a revisit, leaves no stale or duplicate search hits")
+    func compaction() {
+        func page(_ id: Int, _ title: String) -> HistoryItem {
+            HistoryItem(url: "https://example.com/\(id)", title: title, lastVisitTime: 1, visitCount: 1, typedCount: 0)
+        }
+        let initial = Ranking.buildIndex(items: [page(0, "Before"), page(600, "Unchanged")], nowMs: 1)
+        let many = initial.merging((0..<550).map { page($0, "Batch \($0)") }, windowStart: 0, nowMs: 1)
+        let latest = many.merging([page(0, "After")], windowStart: 0, nowMs: 1)
+        #expect(Ranking.rank(query: "before", index: latest, limit: 5).isEmpty)
+        #expect(Ranking.rank(query: "after", index: latest, limit: 5).map(\.url) == [page(0, "").url])
+        #expect(Ranking.rank(query: "unchanged", index: latest, limit: 5).count == 1)
+        #expect(latest.sites.values.first?.count == 551)
     }
 }
