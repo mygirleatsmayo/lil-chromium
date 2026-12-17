@@ -171,8 +171,9 @@ test("leaving the address field closes its suggestions and drops a reply still p
   assert.equal(page.omni.classList.contains("open"), true);
 
   await type("gith");
-  // verified: Chrome on macOS, 2026-12-16 (R4) — leaving the lil blurs
-  // the address field and closes suggestions before the window blur fires.
+  // verified: Helium 0.23.1.1 on macOS 27.0.1, 2026-12-17 — clicking another
+  // window blurred the address field and closed suggestions before window blur.
+  // A late reply left them closed, even after switching back to the lil.
   page.addr.blur();
   assert.equal(page.omni.classList.contains("open"), false);
   page.chrome.releaseOmnibox();
