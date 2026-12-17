@@ -844,14 +844,19 @@ chrome.tabs.onUpdated.addListener((_, change, tab) => {
 
 // A text search scans Chromium's whole URL table, even with a result cap.
 // Look up the URL's last visit, then read its millisecond for the title and
-// counts. Other pages can share that millisecond.
+// counts. Other pages can share that millisecond. null confirms there is no
+// visit in the window. undefined means we couldn't confirm the row.
 // verified: Helium 0.23.1.1, 2026-12-17 — this range found an older tab's
 // updated history title even with a fractional visit time.
 async function retitledPage(url, windowStart) {
   const visits = await safe(chrome.history.getVisits({ url }), "history.getVisits");
+  if (!visits) return undefined;
   let latest = -Infinity;
-  for (const visit of visits || []) latest = Math.max(latest, visit.visitTime);
-  if (!Number.isFinite(latest) || latest < windowStart) return null;
+  for (const visit of visits) {
+    if (!Number.isFinite(visit.visitTime)) return undefined;
+    latest = Math.max(latest, visit.visitTime);
+  }
+  if (latest < windowStart) return null;
   const startTime = Math.floor(latest);
   const rows = await safe(chrome.history.search({
     text: "", startTime, endTime: startTime + 1, maxResults: 0,
@@ -867,7 +872,7 @@ async function answerHistoryQuery(msg) {
   // back 90 days; 3000 reached 19 days.
   const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
   const palette = text === "" && maxResults === 0;
-  query: for (;;) {
+  for (;;) {
     const { windowDays } = (await getContext()).history;
     const windowStart = historyStartTime(windowDays);
     const prior = paletteSnapshot;
@@ -895,12 +900,10 @@ async function answerHistoryQuery(msg) {
     if (items.length) next.since = Math.min(next.since, Math.floor(latest));
     if (delta && prior.titles.size) {
       for (const item of items) prior.titles.delete(item.url);
-      for (const url of prior.titles) {
-        const row = await retitledPage(url, windowStart);
-        // The cursor no longer matches, so retrying reads the full window.
-        if (!row || revision !== historyRevision) continue query;
-        items.push(historyItem(row));
-      }
+      const rows = await Promise.all(Array.from(prior.titles, (url) => retitledPage(url, windowStart)));
+      // The cursor no longer matches, so retrying reads the full window.
+      if (revision !== historyRevision || rows.includes(undefined)) continue;
+      for (const row of rows) if (row) items.push(historyItem(row));
     }
     postToHost({ type: "history-result", id: msg.id, items, ...(palette && { cursor: next.cursor, delta, windowStart }) });
     return;

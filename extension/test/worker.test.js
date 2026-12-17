@@ -707,6 +707,53 @@ test("an older tab's new title costs only its history row and the inclusive tail
   assert.deepEqual((await historyReply(env, reply.cursor)).items, [latest]);
 });
 
+test("title changes with no visit in the window cost only the inclusive tail", async () => {
+  const [latest, other, unvisited, expired] = datedHistory();
+  const env = await boot({ history: [latest, other, expired] });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  const batches = [];
+  env.chrome.history.search = async (query) => {
+    const rows = await search(query);
+    batches.push(rows);
+    return rows;
+  };
+
+  await env.chrome.tabs.onUpdated.fire(98, { title: "Inbox" }, { id: 98, url: expired.url });
+  await env.chrome.tabs.onUpdated.fire(99, { title: "Unread" }, { id: 99, url: unvisited.url });
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, true);
+  assert.deepEqual(reply.items, [latest]);
+  assert.deepEqual(batches, [[latest]]);
+});
+
+test("one pending title lookup does not block another tab's lookup", async () => {
+  const [latest, other, older] = datedHistory();
+  const env = await boot({ history: [latest, other, older] });
+  const cold = await historyReply(env);
+  other.title = "Inbox";
+  older.title = "Unread";
+  await env.chrome.tabs.onUpdated.fire(98, { title: other.title }, { id: 98, url: other.url });
+  await env.chrome.tabs.onUpdated.fire(99, { title: older.title }, { id: 99, url: older.url });
+
+  const pending = Promise.withResolvers();
+  const getVisits = env.chrome.history.getVisits;
+  const started = new Set();
+  env.chrome.history.getVisits = async ({ url }) => {
+    started.add(url);
+    if (started.size === 1) await pending.promise;
+    return getVisits({ url });
+  };
+  const result = historyReply(env, cold.cursor);
+  await env.flush();
+  const beforeRelease = new Set(started);
+  pending.resolve();
+  assert.deepEqual(beforeRelease, new Set([other.url, older.url]));
+  const reply = await result;
+  assert.equal(reply.delta, true);
+  assert.deepEqual(reply.items, [latest, other, older]);
+});
+
 test("a title lookup that cannot confirm the exact URL falls back to the full window", async () => {
   const [latest, other, older] = datedHistory();
   const env = await boot({ history: [latest, other, older] });
