@@ -67,8 +67,8 @@ make install        # builds the app, installs to /Applications, and writes nati
 | Promote to your browser | **Open in {Browser}** button or **⌘O**; moves the live tab, no reload |
 | Promote into a tab group / other browser | **▾** caret next to the button |
 | Links inside a lil | Open in a **new lil** (default) · **⌘-click** flips that · right-click menu has both (configurable in Settings, and sign-in popups are always left alone) |
-| Send a normal tab to a lil | Right-click the page → **Send to lil** |
-| Incognito lil | **⌘-Enter** in the palette, or right-click a link → **Open in incognito lil**; needs the extension's "Allow in Incognito" toggle |
+| Send a normal tab to a lil | Right-click the page → **Send to Lil** |
+| Incognito lil | **⌘-Enter** in the palette, or right-click a link → **Open Link in Incognito Lil**; needs the extension's "Allow in Incognito" toggle |
 | Let a lil nap to free its memory | ▾ menu or right-click → **Let This Lil Nap**; you get a screenshot and the napping mascot, and a click wakes it. Auto-nap is configurable in Settings → **Lil Nap** |
 | Keep or expire a lil | ▾ menu → **Keep**: forever, 6h, 12h, 24h, or until quit (default in Settings) |
 | Bookmark, reload, or copy the URL | Buttons in the hoverbar (or **⌘D** to bookmark) |
