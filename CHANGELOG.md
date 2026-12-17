@@ -33,6 +33,7 @@
 - The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
 - **The Fallback browser setting is gone.** If no browser relay is up, links open as normal tabs in your primary browser.
 - Local files blocked by the browser's extension settings now open a page with an **Allow Access** button.
+- **Fewer surprises after an extension restart or update.** Links still open, open lils keep their hoverbar, and a lil with unsent text stays awake.
 
 ### Extension permissions
 - New: `bookmarks` for the bookmark star, `favicon` for site icons in menus, and `scripting` to load the hoverbar and close shortcut only inside lils.
