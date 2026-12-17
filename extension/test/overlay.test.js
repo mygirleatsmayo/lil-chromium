@@ -157,6 +157,23 @@ test("a long whitespace run in typed text trims in linear time", async () => {
   assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
 });
 
+test("returning to the address field refreshes suggestions without another keystroke", async () => {
+  const omnibox = [{ url: "https://old.example/", title: "Deleted", host: "old.example" }];
+  const page = await mountOverlay({ omnibox });
+  page.key(page.window, "l", { metaKey: true });
+  page.addr.value = "del";
+  page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  await page.flush();
+  assert.match(page.omni.textContent, /Deleted/);
+
+  page.window.dispatchEvent(new page.window.Event("blur"));
+  omnibox.length = 0;
+  page.window.dispatchEvent(new page.window.Event("focus"));
+  await page.flush();
+  assert.doesNotMatch(page.omni.textContent, /Deleted/);
+  assert.match(page.omni.textContent, /Search .*del/);
+});
+
 test("Escape drops a suggestions reply still pending", async () => {
   const page = await mountOverlay({ holdOmnibox: true });
   page.key(page.window, "l", { metaKey: true });

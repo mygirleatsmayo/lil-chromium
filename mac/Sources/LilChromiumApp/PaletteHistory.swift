@@ -37,6 +37,19 @@ final class PaletteHistory {
 
     // MARK: - Snapshots
 
+    /// The nonactivating panel can stay open while history is cleared elsewhere.
+    /// Start watching after it first becomes key, since show() already refreshes.
+    func watchForReturn(to panel: NSPanel) {
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(returned), name: NSWindow.didBecomeKeyNotification, object: panel)
+    }
+
+    @objc private func returned() {
+        refresh()
+        onChange?() // hide unconfirmed rows and supersede any pending ranking
+    }
+
     /// Read the history window off the main actor: the relay read waits until
     /// the reply lands, and parsing every URL in the window is the expensive
     /// part (done once here, not per keystroke). `patience` is how long to keep
@@ -121,6 +134,7 @@ final class PaletteHistory {
     /// The palette closed: Undo is gone with it, and so is a failure that was
     /// on show.
     func paletteClosed() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         failure = nil
         deleteRemoved()
     }

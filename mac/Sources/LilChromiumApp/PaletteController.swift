@@ -116,6 +116,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         render(model.rows(for: ""), resetSelection: true)
 
         panel.appear()
+        history.watchForReturn(to: panel)
         panel.makeFirstResponder(field)
         // Hover reflects only where the pointer is now, never a past session.
         syncHoverToPointer()

@@ -155,6 +155,20 @@ struct PaletteRemovalTests {
 }
 
 struct PaletteHistoryTests {
+    @Test("Returning to the palette hides rows deleted in another window before a new reply arrives")
+    @MainActor func returningToPalette() {
+        let model = model()
+        let history = PaletteHistory(model: model, fetch: { _ in
+            RelayClient.HistoryWindow(browser: "helium", result: .init(id: "empty", items: []))
+        })
+        let panel = NSPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        history.watchForReturn(to: panel)
+        defer { history.paletteClosed() }
+        #expect(titles(model, "page").contains("Page A"))
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+        #expect(titles(model, "page").contains("Page A") == false)
+    }
+
     @Test("The palette hides unconfirmed rows, merges only its own window and resets on a window change",
           .timeLimit(.minutes(1)))
     @MainActor func refresh() async {

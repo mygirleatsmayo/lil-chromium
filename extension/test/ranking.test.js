@@ -82,6 +82,20 @@ test("one typing burst reads history once, and the next reads it afresh (#61)", 
   assert.deepEqual(await suggest(env, "gizmo"), ["https://old.example/a", "https://read2.example/a"]);
 });
 
+test("deletion during a suggestion read drops the stale reply", async () => {
+  const page = visit({ url: "https://old.example/a", title: "Gizmo" });
+  const env = await bootWith([page]);
+  const history = env.chrome.history;
+  const search = history.search;
+  history.search = async (query) => {
+    const stale = await search(query);
+    await history.deleteUrl({ url: page.url });
+    await history.onVisitRemoved.fire({ allHistory: false, urls: [page.url] });
+    return stale;
+  };
+  assert.deepEqual(await suggest(env, "gizmo"), []);
+});
+
 test("a failed history read is tried again on the next keystroke (#61)", async () => {
   const env = await bootWith([visit({ url: "https://a.example/a", title: "Gizmo" })]);
   const history = env.chrome.history;

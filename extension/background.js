@@ -3120,9 +3120,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true });
           return;
         case "omnibox": {
+          const revision = historyRevision;
           const suggestions = await omniboxSuggest(msg.query);
           const ctx = await getContext();
-          sendResponse({ suggestions, searchEngine: ctx.searchEngine });
+          sendResponse({ suggestions: revision === historyRevision ? suggestions : [], searchEngine: ctx.searchEngine });
           return;
         }
         case "historyReport": {
