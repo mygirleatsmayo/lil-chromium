@@ -106,3 +106,7 @@ Reviewed `3758dd2`. Findings for the last fix round, with R9 and R10:
 - S22 · `extension/background.js:29`: the extension finds its channel from its display name · won't-fix: `scripts/channel.sh` sets that name and the host together, and no rename is planned
 - P11 · `extension/background.js:836`, `:873`: a title change in an older tab, such as an inbox that shows its unread count, turns the next palette open into a full fetch · fix · An open after a title change stays a small request and a small merge. It falls back to a full fetch only when the new state cannot be confirmed.
 - P12 · #61, "at most 3 rows per host and 7 rows in all": the hoverbar shows 7 history rows plus the Search row · won't-fix: #61 lists this under "Kept", and v0.4 shows the same · Search does not count toward the 7.
+
+## Fix round 4
+
+Fix delta `c16b089...2b484d9`. `3b7ec8f` fixes P11, `e0e096c` S17, `c9d1262` S18, `bf19275` S21, `0f108dc` R9, and `57fc47d` R10. The fixer saw #53's moved tab work in Helium on http, https, and file pages, and saw S18 and R9 in AppKit captures. The screen was asleep, so R10 cites the earlier fixer's trace instead of a new one.
