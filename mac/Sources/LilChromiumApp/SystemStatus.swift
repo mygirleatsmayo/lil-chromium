@@ -64,7 +64,7 @@ final class SystemStatus: ObservableObject {
     func becomeDefaultBrowser() async -> Bool {
         defaultBrowserProblem = nil
         do {
-            // Only "http": macOS moves https along with it, and asking for https
+            // verified: macOS moves https along with http, and asking for https
             // as well typically errors.
             try await NSWorkspace.shared.setDefaultApplication(
                 at: Bundle.main.bundleURL, toOpenURLsWithScheme: "http")

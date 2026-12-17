@@ -183,7 +183,8 @@ enum RelayClient {
         }
     }
 
-    /// Serial, so a release never overtakes its press.
+    /// Send in order. The host serves each socket on its own thread, so
+    /// the press usually arrives first but can still lose the race.
     private static let closeButtonQueue = DispatchQueue(label: "com.lilchromium.close-button", qos: .userInteractive)
 
     /// Report a press or release of a close button to that browser's relay.

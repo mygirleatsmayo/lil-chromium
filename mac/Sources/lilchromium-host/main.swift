@@ -27,7 +27,7 @@ import Darwin
 //                             while this process lives).
 //   stdin "history-result", "history-deleted"
 //                          -> route to the connection that asked.
-//   stdin "restore-focus"  -> reactivate the recorded external app.
+//   stdin "restore-focus"  -> reactivate the last external app.
 //   stdin "front-lil"      -> bring a new lil forward alone; reply focus-lil.
 //   unknown from socket     -> forward to extension.
 //   unknown from extension  -> drop.
@@ -363,9 +363,8 @@ final class Relay {
         }
     }
 
-    /// Ask macOS to reactivate the recorded external process — or, when none
-    /// was recorded, the app the activation history saw the user leave —
-    /// falling back only to another live process of the same bundle.
+    /// Prefer the last external app in the host's activation history.
+    /// The recorded process is a fallback when that history is empty.
     private func handleRestoreFocus(_ data: Data) {
         guard let msg = try? LilCodec.decode(RestoreFocusMessage.self, from: data) else {
             hlog("host: undecodable restore-focus dropped")
@@ -374,8 +373,7 @@ final class Relay {
         Task { @MainActor in
             let outcome = ExternalAppRestorer.restore(msg.priorContext, history: activationHistory.lastExternal)
             // LILFOCUS (issue #30): host receipt, activation result, and the
-            // frontmost application the request actually produced. Public
-            // NSWorkspace reads only — no Accessibility, no private API.
+            // frontmost application the request actually produced.
             hlog("[\(FocusTrace.tag)] restore-focus target=\(FocusTrace.describe(msg.priorContext)) outcome=\(outcome.rawValue)")
             FocusTrace.logFrontmostAfterSettling(label: "restore-focus")
         }
