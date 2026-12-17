@@ -81,3 +81,9 @@ Reviewed `e57eae9...5b56a83`. R1, R2, and P4 are resolved. Two new findings, bot
 
 - R7 · `extension/background.js:606`: a lookup runs before the focus update is queued, so a quick switch from a window to lil A to lil B can be recorded out of order, and closing B then skips A · won't-fix on its own: both switches must fall within the few milliseconds of one lookup, which no one does by hand · If R8's change also settles the order at no extra cost, take it.
 - R8 · `extension/background.js:609`: each switch between ordinary browser windows now reads the lil registry from storage · fix · A switch to a window that is not a lil reads nothing.
+
+## Fix round 3
+
+`208801b` fixes R3, `fef5d42` R4, `d8ddcd0` R6, and `9dffe89` R8. `5f560ca` also settles R7. The fixer saw R3, R6, P4, and the last two cases of P1 on a real screen.
+
+- R9 · `PaletteController.swift:393`, P1: when the browser reports that the private window failed, the palette says it could not confirm that an incognito lil opened · fix, with the next round · A reported failure reads "Couldn't open an incognito lil". Only a missing answer keeps the unsure wording.
