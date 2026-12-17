@@ -65,7 +65,7 @@ private struct SearchEngineSettings: View {
                 Text(preset.name).tag(preset.id)
             }
         }
-        .onChange(of: store.reloadToken) { _ in
+        .onChange(of: store.reloadToken) {
             editor = SearchEngineEditor(config: store.config.searchEngine)
         }
         if editor.showsCustomField {
