@@ -2887,7 +2887,7 @@ for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
 // Reading and indexing the whole window costs far more than ranking it, so the
 // keystrokes of one burst share an index. The next burst reads history afresh.
 const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
-let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
+let suggestionBurst = null; // { windowDays, expires, index: Promise<index | null> }
 let suggestionExpiry;
 
 async function loadHistoryIndex(windowDays) {
@@ -2902,7 +2902,11 @@ async function loadHistoryIndex(windowDays) {
 // even if the user only opened the field to copy the address.
 async function suggestionIndex() {
   const { windowDays } = (await getContext()).history;
-  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex(windowDays) };
+  const now = Date.now();
+  if (suggestionBurst?.windowDays !== windowDays || now >= suggestionBurst.expires) {
+    suggestionBurst = { windowDays, index: loadHistoryIndex(windowDays) };
+  }
+  suggestionBurst.expires = now + SUGGESTION_BURST_MS;
   clearTimeout(suggestionExpiry);
   suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
   const burst = suggestionBurst;

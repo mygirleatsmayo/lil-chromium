@@ -77,6 +77,7 @@ test("one typing burst reads history once, and the next reads it afresh (#61)", 
   await suggest(env, "gizmo");
   assert.equal(reads, 1, "each keystroke extends the burst");
 
+  env.clock.clearAll(); // Simulate a suspended worker whose expiry timer hasn't run.
   await env.clock.advance(11_000);
   assert.deepEqual(await suggest(env, "gizmo"), ["https://old.example/a", "https://read2.example/a"]);
 });
