@@ -696,19 +696,22 @@ async function handlePortMessage(msg) {
   reconnectDelay = RECONNECT_MIN; // the host is alive
   if (!msg || typeof msg !== "object") return;
   try {
-    if (msg.type === "open") {
+    if (msg.type === "open-incognito" || (msg.type === "open" && msg.incognito)) {
+      const status = await openIncognitoLil({
+        url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext,
+      });
+      if (msg.type === "open-incognito") postToHost({ type: "incognito-result", id: msg.id, status });
+    } else if (msg.type === "open") {
       focusTrace("open-request", {
         url: msg.url,
         left: msg.left,
         top: msg.top,
-        incognito: !!msg.incognito,
+        incognito: false,
         appSuppliedPriorContext: normalizePriorContext(msg.priorContext),
       });
-      if (msg.incognito) {
-        await openIncognitoLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
-      } else {
-        await openLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
-      }
+      await openLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
+    } else if (msg.type === "open-extension-details") {
+      await openExtensionDetails();
     } else if (msg.type === "history-query") {
       await answerHistoryQuery(msg);
     } else if (msg.type === "history-delete") {

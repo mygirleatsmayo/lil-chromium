@@ -15,7 +15,8 @@ import Darwin
 /// `broadcastConfigAsync` returns at once. A connect timeout keeps the UI responsive when the relay is down.
 enum RelayClient {
 
-    enum RelayError: Error {
+    enum RelayError: Error, Equatable {
+        case incognitoFailed(IncognitoResultMessage.Status, browser: String)
         case socketCreateFailed
         case connectFailed
         case connectTimeout
@@ -199,39 +200,54 @@ enum RelayClient {
         }
     }
 
-    /// Fire-and-forget send of an `open` message. Tries each routed socket in
-    /// order (primary, then other live hosts newest-first); throws only if
-    /// every socket fails so the caller can fall back to launching a browser.
-    /// `incognito` (palette ⌘-Enter) sets `open.incognito` on the wire; the
-    /// extension decides how to honor it (gated on isAllowedIncognitoAccess).
+    /// The access switch belongs to the browser that refused the request.
+    static func openExtensionDetails(in browser: String) async throws {
+        try await offConcurrencyPool {
+            let message = LilMessage(type: MessageType.openExtensionDetails.rawValue)
+            let fd = try connect(path: LilPaths.socketPath(forBrowser: browser), timeoutMs: 300)
+            defer { Darwin.close(fd) }
+            guard writeAll(fd, try LilCodec.encodeLine(message)) else { throw RelayError.writeFailed }
+        }
+    }
+
+    /// Route once. A normal link only needs a successful write. For an
+    /// incognito link, wait for this browser's answer before closing the palette.
     static func sendOpen(
         url: String,
         left: Int,
         top: Int,
         incognito: Bool = false,
         priorContext: PriorContext? = nil,
+        targets: [(slug: String, path: String)] = routedSockets(),
         connectTimeoutMs: Int = 300
     ) throws {
-        let line = try LilCodec.encodeLine(
-            OpenMessage(
-                url: url,
-                left: left,
-                top: top,
-                incognito: incognito ? true : nil,
-                priorContext: priorContext
-            )
-        )
+        let id = incognito ? UUID().uuidString : nil
+        let line = try LilCodec.encodeLine(OpenMessage(
+            url: url, left: left, top: top, incognito: incognito ? true : nil, priorContext: priorContext, id: id
+        ))
         var lastError: Error = RelayError.connectFailed
-        for target in routedSockets() {
+        for target in targets {
+            let fd: Int32
             do {
-                let fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
-                defer { Darwin.close(fd) }
-                if !writeAll(fd, line) { throw RelayError.writeFailed }
-                return
+                fd = try connect(path: target.path, timeoutMs: connectTimeoutMs)
             } catch {
                 lastError = error
                 continue
             }
+            defer { Darwin.close(fd) }
+            guard writeAll(fd, line) else {
+                lastError = RelayError.writeFailed
+                continue
+            }
+            guard let id else { return }
+            // Never retry after delivery: a missing reply can still mean it opened.
+            guard let reply = readLine(fd),
+                  let result = try? LilCodec.decodeLine(IncognitoResultMessage.self, from: reply),
+                  result.type == MessageType.incognitoResult.rawValue, result.id == id else {
+                throw RelayError.incognitoFailed(.failed, browser: target.slug)
+            }
+            guard result.status == .opened else { throw RelayError.incognitoFailed(result.status, browser: target.slug) }
+            return
         }
         throw lastError
     }

@@ -3839,6 +3839,23 @@ for (const [reason, options] of [
   });
 }
 
+for (const [status, options, url] of [
+  ["opened", {}],
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["file-access-disabled", { fileAccess: false }, "file:///private.txt"],
+  ["failed", { rejectWindowCreate: () => true }],
+]) {
+  test(`the palette hears whether its incognito lil opened: ${status}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    const request = fixture("message-open-incognito");
+    if (url) request.url = url;
+    await env.deliver(request);
+    assert.deepEqual(env.outgoing().at(-1), { ...fixture("message-incognito-result"), status });
+    assert.deepEqual(env.windows().map((w) => w.incognito), status === "opened" ? [true] : []);
+  });
+}
+
 test("a failed lil creation registers nothing", async () => {
   // Fresh-lil path: the window never opens.
   const blocked = await boot({ rejectWindowCreate: (opts) => opts.type === "popup" });

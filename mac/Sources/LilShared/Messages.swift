@@ -11,6 +11,9 @@ import Foundation
 
 public enum MessageType: String, Codable, Sendable {
     case open
+    case openIncognito = "open-incognito"
+    case incognitoResult = "incognito-result"
+    case openExtensionDetails = "open-extension-details"
     case historyQuery = "history-query"
     case historyResult = "history-result"
     // Issue #57: the palette's Remove from History.
@@ -110,6 +113,7 @@ public struct LilMessage: Codable, Sendable {
 /// from the wire when nil — never encoded as an explicit `null`.
 public struct OpenMessage: Codable, Sendable {
     public let type: String
+    public let id: String?
     public let url: String
     public let left: Int
     public let top: Int
@@ -119,7 +123,7 @@ public struct OpenMessage: Codable, Sendable {
     // Explicit CodingKeys: both init(from:) and encode(to:) are custom, so we
     // declare the keys rather than depend on synthesis.
     private enum CodingKeys: String, CodingKey {
-        case type, url, left, top, incognito, priorContext
+        case type, id, url, left, top, incognito, priorContext
     }
 
     public init(
@@ -127,9 +131,13 @@ public struct OpenMessage: Codable, Sendable {
         left: Int,
         top: Int,
         incognito: Bool? = nil,
-        priorContext: PriorContext? = nil
+        priorContext: PriorContext? = nil,
+        id: String? = nil
     ) {
-        self.type = MessageType.open.rawValue
+        // An older worker must ignore the request: it could otherwise open
+        // the URL in a normal window when incognito access is off.
+        self.type = incognito == true && id != nil ? MessageType.openIncognito.rawValue : MessageType.open.rawValue
+        self.id = id
         self.url = url
         self.left = left
         self.top = top
@@ -141,6 +149,7 @@ public struct OpenMessage: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.type = (try? c.decode(String.self, forKey: .type)) ?? MessageType.open.rawValue
+        self.id = try c.decodeIfPresent(String.self, forKey: .id)
         self.url = try c.decode(String.self, forKey: .url)
         self.left = (try? c.decode(Int.self, forKey: .left)) ?? 0
         self.top = (try? c.decode(Int.self, forKey: .top)) ?? 0
@@ -154,11 +163,32 @@ public struct OpenMessage: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(id, forKey: .id)
         try c.encode(url, forKey: .url)
         try c.encode(left, forKey: .left)
         try c.encode(top, forKey: .top)
         try c.encodeIfPresent(incognito, forKey: .incognito)
         try c.encodeIfPresent(priorContext, forKey: .priorContext)
+    }
+}
+
+/// The palette closes only after a positive acknowledgement.
+public struct IncognitoResultMessage: Codable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case opened, failed
+        case incognitoDisabled = "incognito-disabled"
+        case fileAccessDisabled = "file-access-disabled"
+        case disconnected = "extension-disconnected"
+    }
+
+    public let type: String
+    public let id: String
+    public let status: Status
+
+    public init(id: String, status: Status) {
+        type = MessageType.incognitoResult.rawValue
+        self.id = id
+        self.status = status
     }
 }
 

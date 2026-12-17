@@ -122,6 +122,7 @@ final class PaletteFooterView: NSView {
     let returnHint = PaletteHintButton()
     let actionsHint = PaletteHintButton()
     let undoHint = PaletteHintButton()
+    let accessHint = PaletteHintButton()
     private let message = NSTextField.paletteLabel(size: 12, color: .secondaryLabelColor, truncating: .byTruncatingMiddle)
 
     init() {
@@ -133,7 +134,7 @@ final class PaletteFooterView: NSView {
         addSubview(hairline)
 
         // Hidden views leave a stack's layout, so the message gets the room.
-        let left = NSStackView(views: [message, undoHint])
+        let left = NSStackView(views: [message, undoHint, accessHint])
         left.spacing = 12
         let right = NSStackView(views: [returnHint, actionsHint])
         right.spacing = 16
@@ -162,7 +163,8 @@ final class PaletteFooterView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used from a nib") }
 
-    func show(message text: String?, undo: Bool) {
+    func show(message text: String?, undo: Bool, access: Bool = false) {
+        accessHint.show(access ? "Allow Access" : nil, keys: nil)
         message.isHidden = text == nil
         message.show(text ?? "")
         undoHint.show(undo ? PaletteHint(title: "Undo", keys: .undo) : nil)

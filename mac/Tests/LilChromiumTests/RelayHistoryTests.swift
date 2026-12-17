@@ -66,7 +66,7 @@ struct RelayHistoryTests {
         try #require(server.bindAndListen().ok)
         defer { server.stop() }
 
-        let pending = PendingHistory()
+        let pending = PendingReplies()
         let disconnected = DispatchSemaphore(value: 0)
         server.onLine = { _, conn in
             pending.insert(conn, for: "unanswered")

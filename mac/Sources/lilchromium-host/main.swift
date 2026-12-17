@@ -19,13 +19,13 @@ import Darwin
 //   socket "open"          -> forward to extension (stdout); if it cannot take
 //                             the link, open it in this browser (incognito:
 //                             drop it).
-//   socket "history-query", "history-delete"
+//   socket "history-query", "history-delete", "open-incognito"
 //                          -> forward to extension; remember the requesting
 //                             connection by id so the matching reply can be
 //                             routed back to it.
 //   socket "ping"          -> answer directly with pong (extensionConnected:true
 //                             while this process lives).
-//   stdin "history-result", "history-deleted"
+//   stdin "history-result", "history-deleted", "incognito-result"
 //                          -> route to the connection that asked.
 //   stdin "restore-focus"  -> reactivate the last external app.
 //   stdin "front-lil"      -> bring a new lil forward alone; reply focus-lil.
@@ -54,7 +54,7 @@ final class Relay {
         self.lilFronter = lilFronter
     }
 
-    private let pendingHistory = PendingHistory()
+    private let pendingReplies = PendingReplies()
 
     // The extension port (stdout) is considered up for the life of the process.
     // Accessed from both the socket thread and native-messaging threads, so it
@@ -84,7 +84,7 @@ final class Relay {
         server.onLine = { [weak self] line, conn in
             self?.handleSocketLine(line, from: conn)
         }
-        server.onDisconnect = pendingHistory.remove(for:)
+        server.onDisconnect = pendingReplies.remove(for:)
         server.start()
 
         // 3) Wire native messaging (extension) -> relay handler.
@@ -132,6 +132,11 @@ final class Relay {
             ask(line, id: id, kind: env.type, for: conn,
                 ifDisconnected: HistoryDeletedMessage(id: id, error: .extensionDisconnected))
 
+        case MessageType.openIncognito.rawValue:
+            guard let id = env.id else { return }
+            ask(line, id: id, kind: env.type, for: conn,
+                ifDisconnected: IncognitoResultMessage(id: id, status: .disconnected))
+
         case MessageType.open.rawValue:
             FocusTrace.logOpen(line)
             // The app counts a written line as delivered, so a link the
@@ -176,8 +181,8 @@ final class Relay {
             if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
         }
         guard extensionUp else { return replyDisconnected() }
-        pendingHistory.insert(conn, for: id)
-        if !forwardToExtension(line, kind: kind), pendingHistory.take(id) != nil { replyDisconnected() }
+        pendingReplies.insert(conn, for: id)
+        if !forwardToExtension(line, kind: kind), pendingReplies.take(id) != nil { replyDisconnected() }
     }
 
     /// Open a link the extension could not take in this host's browser.
@@ -224,12 +229,12 @@ final class Relay {
         }
 
         switch env.type {
-        case MessageType.historyResult.rawValue, MessageType.historyDeleted.rawValue:
+        case MessageType.historyResult.rawValue, MessageType.historyDeleted.rawValue, MessageType.incognitoResult.rawValue:
             guard let id = env.id else {
                 hlog("extension: \(env.type) without id dropped")
                 return
             }
-            guard let conn = pendingHistory.take(id) else {
+            guard let conn = pendingReplies.take(id) else {
                 hlog("extension: \(env.type) for unknown id \(id) dropped")
                 return
             }
@@ -412,7 +417,7 @@ final class Relay {
 }
 
 /// Requests awaiting a reply, keyed by message ID.
-final class PendingHistory {
+final class PendingReplies {
     private let connections = Mutex([String: SocketConnection]())
 
     func insert(_ conn: SocketConnection, for id: String) {
