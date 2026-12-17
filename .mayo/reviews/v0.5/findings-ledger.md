@@ -87,3 +87,9 @@ Reviewed `e57eae9...5b56a83`. R1, R2, and P4 are resolved. Two new findings, bot
 `208801b` fixes R3, `fef5d42` R4, `d8ddcd0` R6, and `9dffe89` R8. `5f560ca` also settles R7. The fixer saw R3, R6, P4, and the last two cases of P1 on a real screen.
 
 - R9 · `PaletteController.swift:393`, P1: when the browser reports that the private window failed, the palette says it could not confirm that an incognito lil opened · fix, with the next round · A reported failure reads "Couldn't open an incognito lil". Only a missing answer keeps the unsure wording.
+
+## Remediation round 3
+
+Reviewed `5b56a83...298ac43`. R3, R4, R6, R7, and R8 are resolved. Only R9 and R10 are open; neither changes how the app works, so the final full review runs before them.
+
+- R10 · `extension/test/overlay.test.js:174`: the test relies on the browser clearing focus from a field when its window loses focus, with no `verified:` note of where that was seen · fix, with R9
