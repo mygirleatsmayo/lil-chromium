@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LilShared
+import Synchronization
 
 #if canImport(Glibc)
 import Glibc
@@ -33,6 +34,7 @@ import Darwin
 
 final class Relay {
     private let native = NativeMessaging()
+    private let urlOpener = HostURLOpener()
 
     // The browser that launched us (detected at startup) and the socket path
     // we bind for it.
@@ -52,10 +54,7 @@ final class Relay {
         self.lilFronter = lilFronter
     }
 
-    // Map: history-query or history-delete id -> the socket connection
-    // awaiting its reply.
-    private var pendingHistory: [String: SocketConnection] = [:]
-    private let pendingLock = NSLock()
+    private let pendingHistory = PendingHistory()
 
     // The extension port (stdout) is considered up for the life of the process.
     // Accessed from both the socket thread and native-messaging threads, so it
@@ -85,6 +84,7 @@ final class Relay {
         server.onLine = { [weak self] line, conn in
             self?.handleSocketLine(line, from: conn)
         }
+        server.onDisconnect = pendingHistory.remove(for:)
         server.start()
 
         // 3) Wire native messaging (extension) -> relay handler.
@@ -167,10 +167,8 @@ final class Relay {
             if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
         }
         guard extensionUp else { return replyDisconnected() }
-        pendingLock.lock()
-        pendingHistory[id] = conn
-        pendingLock.unlock()
-        if !forwardToExtension(line, kind: kind), takePendingHistory(id) != nil { replyDisconnected() }
+        pendingHistory.insert(conn, for: id)
+        if !forwardToExtension(line, kind: kind), pendingHistory.take(id) != nil { replyDisconnected() }
     }
 
     /// Open a link the extension could not take in this host's browser.
@@ -180,7 +178,9 @@ final class Relay {
             hlog("host: incognito open dropped with no extension to open it")
             return
         }
-        openExternal(external)
+        // This runs on a socket thread as the native port is closing. The
+        // child can finish handing the link to Launch Services after our exit.
+        openExternal(external, detached: true)
     }
 
     /// Where an `open` goes when the extension cannot take it: a normal tab of
@@ -206,18 +206,10 @@ final class Relay {
         return ok
     }
 
-    /// Atomically claim the connection awaiting the reply to `id`, so only
-    /// one path (its reply, or a failed forward) answers it.
-    private func takePendingHistory(_ id: String) -> SocketConnection? {
-        pendingLock.lock()
-        defer { pendingLock.unlock() }
-        return pendingHistory.removeValue(forKey: id)
-    }
-
     // MARK: - Extension -> relay
 
     private func handleExtensionMessage(_ data: Data) {
-        guard let env = try? LilCodec.decode(LilMessage.self, from: data) else {
+        guard let env = LilCodec.peekEnvelope(from: data) ?? (try? LilCodec.decode(LilMessage.self, from: data)) else {
             hlog("extension: undecodable message dropped")
             return
         }
@@ -228,13 +220,11 @@ final class Relay {
                 hlog("extension: \(env.type) without id dropped")
                 return
             }
-            guard let conn = takePendingHistory(id) else {
+            guard let conn = pendingHistory.take(id) else {
                 hlog("extension: \(env.type) for unknown id \(id) dropped")
                 return
             }
-            var line = data
-            line.append(0x0A)
-            conn.writeLine(line)
+            conn.writeLine(data, appendNewline: true)
             // The app closes after receiving; we leave close to the peer.
 
         case MessageType.getContext.rawValue:
@@ -321,11 +311,9 @@ final class Relay {
         openExternal(msg)
     }
 
-    /// Launch a URL in a browser via `/usr/bin/open -b <bundleId> <url>`.
-    /// Validates the URL scheme (http/https/file only) and resolves the bundle id
-    /// from the slug table. Fire-and-forget; failures are logged.
-    private func openExternal(_ msg: OpenExternalMessage) {
-        guard msg.isLaunchable else {
+    /// Launch a validated URL in the browser named by the message.
+    private func openExternal(_ msg: OpenExternalMessage, detached: Bool = false) {
+        guard msg.isLaunchable, let url = URL(string: msg.url) else {
             hlog("host: open-external refused non-http(s)/file url")
             return
         }
@@ -334,28 +322,35 @@ final class Relay {
             return
         }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = ["-b", bundleId, msg.url]
-        do {
-            try proc.run()
-            hlog("host: open-external \(msg.browser) \(msg.url)")
-        } catch {
-            hlog("host: open-external launch failed: \(error)")
+        let report = openReport("open-external", destination: "\(msg.browser) \(msg.url)")
+        if detached {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            proc.arguments = ["-b", bundleId, msg.url]
+            do {
+                try proc.run()
+                report(nil)
+            } catch {
+                report(error.localizedDescription)
+            }
+        } else {
+            urlOpener.open(url, bundleId: bundleId, completion: report)
         }
     }
 
     /// Launch Lil Chromium's dedicated Settings URL targeted at this app —
     /// never at a browser. Fire-and-forget; failures are logged.
     private func handleOpenSettings() {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = SettingsAction.openArguments
-        do {
-            try proc.run()
-            hlog("host: open-settings \(SettingsAction.urlString)")
-        } catch {
-            hlog("host: open-settings launch failed: \(error)")
+        urlOpener.openSettings(completion: openReport("open-settings", destination: SettingsAction.urlString))
+    }
+
+    private func openReport(_ action: String, destination: String) -> HostURLOpener.Completion {
+        { error in
+            if let error {
+                hlog("host: \(action) launch failed: \(error)")
+            } else {
+                hlog("host: \(action) \(destination)")
+            }
         }
     }
 
@@ -402,7 +397,28 @@ final class Relay {
         // Remove the socket file explicitly (server.stop unlinks too — belt and
         // braces in case bind used a path that differs from a symlink target).
         unlink(socketPath)
+        if !urlOpener.waitForOpens(until: .now() + .seconds(2)) {
+            hlog("host: timed out waiting for Launch Services")
+        }
         exit(0)
+    }
+}
+
+/// Requests awaiting a reply, keyed by message ID.
+final class PendingHistory {
+    private let connections = Mutex([String: SocketConnection]())
+
+    func insert(_ conn: SocketConnection, for id: String) {
+        connections.withLock { $0[id] = conn }
+    }
+
+    // Only the reply or a failed forward can claim the requesting connection.
+    func take(_ id: String) -> SocketConnection? {
+        connections.withLock { $0.removeValue(forKey: id) }
+    }
+
+    func remove(for conn: SocketConnection) {
+        connections.withLock { $0 = $0.filter { $0.value !== conn } }
     }
 }
 

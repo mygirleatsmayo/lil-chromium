@@ -22,12 +22,16 @@ final class SocketConnection {
         self.id = id
     }
 
-    /// Write a newline-terminated JSON line. Returns false if the peer is gone.
+    /// Write a JSON line, optionally supplying its terminator separately.
     @discardableResult
-    func writeLine(_ data: Data) -> Bool {
+    func writeLine(_ data: Data, appendNewline: Bool = false) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         if closed { return false }
+        return writeAll(data) && (!appendNewline || writeAll(Data([0x0A])))
+    }
+
+    private func writeAll(_ data: Data) -> Bool {
         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
             guard let base = raw.baseAddress else { return true }
             var total = 0
@@ -66,6 +70,7 @@ final class SocketServer {
     /// Called (on a connection thread) for each complete inbound line, with the
     /// connection it arrived on so replies can be routed back.
     var onLine: ((Data, SocketConnection) -> Void)?
+    var onDisconnect: ((SocketConnection) -> Void)?
 
     init(path: String) {
         self.path = path
@@ -223,6 +228,7 @@ final class SocketServer {
             }
         }
         conn.close()
+        onDisconnect?(conn)
     }
 
     // MARK: - Shutdown

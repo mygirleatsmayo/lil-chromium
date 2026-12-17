@@ -29,9 +29,9 @@ struct RelayHistoryTests {
             guard let query = try? LilCodec.decodeLine(HistoryQueryMessage.self, from: line) else { return }
             // Longer than any single-read timeout the client used to allow.
             Thread.sleep(forTimeInterval: 2.5)
-            let reply = try! LilCodec.encodeLine(HistoryResultMessage(id: query.id, items: items))
+            let reply = try! LilCodec.encode(HistoryResultMessage(id: query.id, items: items))
             #expect(reply.count > 8 * 1024 * 1024, "the reply must exceed the old 8 MB read cap")
-            conn.writeLine(reply)
+            conn.writeLine(reply, appendNewline: true)
         }
         server.start()
 
@@ -39,6 +39,43 @@ struct RelayHistoryTests {
 
         #expect(received.count == count)
         #expect(received.last == items.last)
+    }
+
+    @Test func disconnectClearsAnUnansweredHistoryRequest() throws {
+        let path = "/tmp/lil-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
+        let server = SocketServer(path: path)
+        try #require(server.bindAndListen().ok)
+        defer { server.stop() }
+
+        let pending = PendingHistory()
+        let disconnected = DispatchSemaphore(value: 0)
+        server.onLine = { _, conn in
+            pending.insert(conn, for: "unanswered")
+            pending.insert(conn, for: "answered")
+            conn.writeLine(Data([0x0A]))
+        }
+        server.onDisconnect = { conn in
+            pending.remove(for: conn)
+            disconnected.signal()
+        }
+        server.start()
+
+        var address = try #require(UnixSocket.makeAddress(path: path))
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        try #require(UnixSocket.withSockaddr(&address) { connect(fd, $0, $1) } == 0)
+        let request = Data("{}\n".utf8)
+        try #require(request.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == request.count)
+        var byte: UInt8 = 0
+        try #require(read(fd, &byte, 1) == 1)
+        #expect(pending.take("answered") != nil)
+
+        shutdown(fd, SHUT_RDWR)
+        try #require(disconnected.wait(timeout: .now() + 2) == .success)
+        #expect(pending.take("unanswered") == nil)
     }
 
     /// A relay that reports a failure (no extension connected, or a failed
