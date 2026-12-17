@@ -1,3 +1,19 @@
+---
+schema: mayo-research-a2a/1
+skill: mayo-research@unversioned
+project: lil-chromium
+worktree: /Users/mygirleatsmayo/projects/lil-chromium
+branch: main
+scope: focused
+status: partial
+created: 26-08-25 16:00
+updated: 26-08-25 16:00
+research_cutoff: 26-08-24
+sources: 28
+agent_harness: Cursor
+model: cursor-grok-4.6-high
+---
+
 # Chromium-on-macOS focus semantics and extension-page session restore
 
 ## Question
