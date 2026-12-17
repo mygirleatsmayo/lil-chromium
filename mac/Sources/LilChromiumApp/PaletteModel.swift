@@ -50,6 +50,15 @@ enum PaletteStatus: Equatable {
         }
     }
 
+    /// Why no browser answers, once none has: the Primary browser is closed, or
+    /// it runs without the extension.
+    static func primaryOutage(config: LilConfig = .load()) -> PaletteStatus {
+        let name = ContextPayload.displayName(forSlug: config.primaryBrowser, in: config)
+        let isRunning = BrowserTable.bundleId(forSlug: config.primaryBrowser)
+            .map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } ?? false
+        return isRunning ? .disconnected(name: name) : .browserClosed(name: name)
+    }
+
     var actionTitle: String? {
         switch self {
         case .browserClosed(let name): "Open \(name)"
