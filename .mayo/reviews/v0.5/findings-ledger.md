@@ -57,3 +57,11 @@ Both reviews read `81563f9`. That commit is the pre-fix point for the first fix 
 ## Not review findings
 
 - Never nap list, own tickets, #82 and #83: an entry covers a whole domain with its subdomains. Settings drops a typed path without a word, so `example.com/page` becomes `example.com`, and `www.example.com` can sit beside it although `example.com` already covers it. mygirleatsmayo wants to keep one path awake, not a whole domain. The section also shows switches and sites as one flat list. At the least, say that entries are domains.
+
+## Remediation round 1
+
+Reviewed `81563f9...e57eae9`. Every finding marked fix is resolved, with one edge of P3 settled here.
+
+- P3, remaining edge · the ⌘K menu for a row stays usable after the user leaves with it open, deletes that page elsewhere, and returns straight to it · won't-fix: an unlikely chain, and it only opens the page · P3 is resolved.
+- R1 · `PaletteHistory.swift:45`: closing the ⌘K menu refreshes the palette although the user never left it, so on a slow reply the history rows vanish and the selection resets · fix · Refresh only when the user comes back from outside the palette.
+- R2 · `Messages.swift:139`: an incognito open built without an ID is sent as a plain open, which an older extension opens in a normal window · fix · An incognito request cannot be built without an ID. Decoding older messages still works.
