@@ -51,7 +51,8 @@ const readonly = (names) => Object.fromEntries(names.map((name) => [name, "reado
 const unusedVars = { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true };
 
 export default [
-  { ignores: [".mayo/"] },
+  // Build output holds copies of the extension; lint the source only.
+  { ignores: [".mayo/", "mac/build/", "mac/.build/"] },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
   js.configs.recommended,
   {
