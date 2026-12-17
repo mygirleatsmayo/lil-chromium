@@ -179,7 +179,7 @@ enum Ranking {
             return a.item.url < b.item.url
         }
 
-        var pages: [String: (entry: Entry, count: Int)] = [:]
+        var pages: [String: (item: HistoryItem, origin: Origin, frecency: Double)] = [:]
         pages.reserveCapacity(visited.count)
         var origins: [Origin: OriginVisits] = [:]
         var variants: [String: [String]] = [:]
@@ -201,14 +201,11 @@ enum Ranking {
             // strings across all its pages.
             let key = parts.pageKey == item.url ? item.url : parts.pageKey
             if let previous = pages[key] {
-                variants[key, default: [previous.entry.url]].append(item.url)
+                variants[key, default: [previous.item.url]].append(item.url)
                 // One row per page: its most visited entry (issue #51).
-                guard item.visitCount > previous.count else { continue }
+                guard item.visitCount > previous.item.visitCount else { continue }
             }
-            let page = Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
-                             origin: site.origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
-                             pageKey: key, frecency: score)
-            pages[key] = (page, item.visitCount)
+            pages[key] = (item, site.origin, score)
         }
 
         var entries: [Entry] = []
@@ -217,7 +214,7 @@ enum Ranking {
             // The row opens the most frecent page with its path removed, so its
             // scheme, host and port come from history, never assumed (#54).
             let rootKey = pageKey(site.url)
-            let rootTitle = pages[rootKey]?.entry.ownTitle ?? ""
+            let rootTitle = pages[rootKey]?.item.title ?? ""
             let title = [rootTitle, site.title, capitalizedHost(site.origin.host)].first { !$0.isEmpty } ?? ""
             // The row is the origin's root page, so it matches as that page. A
             // title borrowed from another page only labels it; matching on it
@@ -225,7 +222,12 @@ enum Ranking {
             entries.append(Entry(title: title, url: site.url, origin: site.origin, isOrigin: true,
                                  hasOwnTitle: !rootTitle.isEmpty, pageKey: rootKey, frecency: site.frecency))
         }
-        entries.append(contentsOf: pages.values.lazy.map(\.entry))
+        for (key, page) in pages {
+            let item = page.item
+            entries.append(Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
+                                 origin: page.origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
+                                 pageKey: key, frecency: page.frecency))
+        }
         entries.sort(by: Entry.isBefore)
         return HistoryIndex(entries: entries, visits: origins, variants: variants)
     }
