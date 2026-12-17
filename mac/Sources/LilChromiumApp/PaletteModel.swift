@@ -22,7 +22,7 @@ struct PaletteRow: Equatable {
     let origin: Ranking.Origin?
 
     /// Whether a history row stands for its whole origin rather than one page.
-    var isSite = false
+    var isOrigin = false
 }
 
 /// The line the palette shows in place of history rows, when it has none. Each
@@ -307,8 +307,8 @@ final class PaletteModel {
     /// What removing `row` takes out, or nil for a row that isn't history.
     func removal(of row: PaletteRow) -> PaletteRemoval? {
         guard row.kind == .history, let source,
-              let deletion = index.removal(for: row.actionURL, isOrigin: row.isSite, without: removed) else { return nil }
-        return PaletteRemoval(row: row, origin: deletion.origin, isSite: row.isSite,
+              let deletion = index.removal(for: row.actionURL, isOrigin: row.isOrigin, without: removed) else { return nil }
+        return PaletteRemoval(row: row, origin: deletion.origin,
                               pages: deletion.pages, urls: deletion.urls, browser: source)
     }
 
@@ -562,7 +562,7 @@ final class PaletteModel {
             actionURL: r.url,
             host: r.origin.host,
             origin: r.origin,
-            isSite: r.isOrigin
+            isOrigin: r.isOrigin
         )
     }
 

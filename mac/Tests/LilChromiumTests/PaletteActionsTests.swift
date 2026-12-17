@@ -34,7 +34,7 @@ private func titles(_ model: PaletteModel, _ query: String) -> [String] { model.
 struct PaletteRemovalTests {
 
     private func removal(_ title: String, _ query: String, in model: PaletteModel) throws -> PaletteRemoval {
-        let row = try #require(model.rows(for: query).first { $0.title == title && !$0.isSite })
+        let row = try #require(model.rows(for: query).first { $0.title == title && !$0.isOrigin })
         return try #require(model.removal(of: row))
     }
 
