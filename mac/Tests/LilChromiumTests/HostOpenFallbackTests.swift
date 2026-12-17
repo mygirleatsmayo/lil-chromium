@@ -18,7 +18,7 @@ struct HostOpenFallbackTests {
         #expect(external.isLaunchable)
     }
 
-    @Test(arguments: ["opened", "denied", "stale"])
+    @Test(arguments: ["opened", "denied", "failed", "stale"])
     func incognitoNeedsItsOwnConfirmation(reply: String) throws {
         let path = "/tmp/lil-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         let server = SocketServer(path: path)
@@ -30,8 +30,12 @@ struct HostOpenFallbackTests {
             guard let envelope = try? LilCodec.decodeLine(LilMessage.self, from: line),
                   let id = envelope.id else { return }
             #expect(envelope.type == request.type)
-            let result = IncognitoResultMessage(id: reply == "stale" ? "another" : id,
-                                               status: reply == "denied" ? denied.status : .opened)
+            let status: IncognitoResultMessage.Status = switch reply {
+            case "denied": denied.status
+            case "failed": .failed
+            default: .opened
+            }
+            let result = IncognitoResultMessage(id: reply == "stale" ? "another" : id, status: status)
             if let line = try? LilCodec.encodeLine(result) { conn.writeLine(line) }
         }
         server.start()
@@ -41,6 +45,8 @@ struct HostOpenFallbackTests {
         }
         if reply == "opened" {
             try send()
+        } else if reply == "stale" {
+            #expect(throws: RelayClient.RelayError.incognitoUnconfirmed) { try send() }
         } else {
             let status: IncognitoResultMessage.Status = reply == "denied" ? .incognitoDisabled : .failed
             #expect(throws: RelayClient.RelayError.incognitoFailed(status, browser: "helium")) { try send() }

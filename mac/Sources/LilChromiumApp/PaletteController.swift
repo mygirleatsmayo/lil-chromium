@@ -385,15 +385,20 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
                 if !Task.isCancelled { close() }
             } catch {
                 guard !Task.isCancelled else { return }
-                if case RelayClient.RelayError.incognitoFailed(let status, let browser) = error {
+                switch error {
+                case RelayClient.RelayError.incognitoFailed(let status, let browser):
                     switch status {
                     case .incognitoDisabled, .fileAccessDisabled:
                         let setting = status == .incognitoDisabled ? "Allow in Incognito" : "Allow access to file URLs"
                         show(note: "Turn on “\(setting)” for Lil Chromium.", for: .seconds(7), accessBrowser: browser)
-                    case .failed, .disconnected, .opened:
-                        show(note: "Couldn’t confirm an incognito lil opened.", for: .seconds(5))
+                    case .failed, .disconnected:
+                        show(note: "Couldn’t open an incognito lil.", for: .seconds(5))
+                    case .opened:
+                        break
                     }
-                } else {
+                case RelayClient.RelayError.incognitoUnconfirmed:
+                    show(note: "Couldn’t confirm an incognito lil opened.", for: .seconds(5))
+                default:
                     show(note: incognitoFailure(.primaryOutage()), for: .seconds(5))
                 }
             }

@@ -16,6 +16,7 @@ import Darwin
 enum RelayClient {
 
     enum RelayError: Error, Equatable {
+        case incognitoUnconfirmed
         case incognitoFailed(IncognitoResultMessage.Status, browser: String)
         case socketCreateFailed
         case connectFailed
@@ -244,7 +245,7 @@ enum RelayClient {
             guard let reply = readLine(fd),
                   let result = try? LilCodec.decodeLine(IncognitoResultMessage.self, from: reply),
                   result.type == MessageType.incognitoResult.rawValue, result.id == id else {
-                throw RelayError.incognitoFailed(.failed, browser: target.slug)
+                throw RelayError.incognitoUnconfirmed
             }
             guard result.status == .opened else { throw RelayError.incognitoFailed(result.status, browser: target.slug) }
             return
