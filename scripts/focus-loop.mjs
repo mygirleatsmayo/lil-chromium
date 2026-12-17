@@ -31,9 +31,6 @@
 //
 // See .mayo/tickets/evidence/issue-30-real-mac-focus-loop/README.md.
 
-// Every step waits on the focus state the step before it left.
-/* eslint-disable no-await-in-loop */
-
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -167,6 +164,7 @@ class Run {
     while (Date.now() < deadline) {
       const hit = this.records.slice(from).find(match);
       if (hit) return hit;
+      // eslint-disable-next-line no-await-in-loop -- polls
       await sleep(50);
     }
     return null;
@@ -293,6 +291,7 @@ class Run {
 
     let problem = null;
     for (const step of scenario.steps) {
+      // eslint-disable-next-line no-await-in-loop -- each step starts from the focus the last one left
       problem = await this.runStep(scenario, step, probes, state);
       if (problem) break;
     }
@@ -318,6 +317,7 @@ class Run {
   /** Confirm the operator's arrangement matches the scenario before scoring it. */
   async confirmArrangement(scenario) {
     const source = this.opts.sourceApp;
+    /* eslint-disable no-await-in-loop -- checks again after the operator adjusts the windows */
     for (let attempt = 0; attempt < 3; attempt++) {
       const snapshot = await probe(this.probe, `arrangement:${scenario.id}`);
       const extensionWindows = await this.extensionWindows(`arrangement:${scenario.id}`);
@@ -338,6 +338,7 @@ class Run {
       );
       await this.ask("Adjust the windows to match, then press Enter.");
     }
+    /* eslint-enable no-await-in-loop */
     return false;
   }
 
@@ -358,6 +359,7 @@ class Run {
         skip("no operator");
         continue;
       }
+      // eslint-disable-next-line no-await-in-loop -- scenarios share one screen and one operator
       if (scenario.arrangement && !(await this.confirmArrangement(scenario))) {
         skip("arrangement never matched");
         continue;
@@ -366,6 +368,7 @@ class Run {
       const repetitions = [];
       const count = this.opts.reps || scenario.defaultReps;
       for (let i = 0; i < count; i++) {
+        // eslint-disable-next-line no-await-in-loop -- each repetition runs on the windows the last one left
         const rep = await this.runRepetition(scenario, i);
         repetitions.push(rep);
         // A repetition whose lil is still open has changed the arrangement the
@@ -387,6 +390,7 @@ class Run {
     const left = [...this.openedLils];
     const stuck = [];
     for (const windowId of left) {
+      // eslint-disable-next-line no-await-in-loop -- each close settles and drains the host log before the next
       if ((await this.tearDown(windowId)) !== "closed") stuck.push(windowId);
     }
     if (left.length) this.record("teardown-sweep", { attempted: left, stuck });
