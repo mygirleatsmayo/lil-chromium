@@ -223,7 +223,7 @@ enum RelayClient {
     ) throws {
         let id = incognito ? UUID().uuidString : nil
         let line = try LilCodec.encodeLine(OpenMessage(
-            url: url, left: left, top: top, incognito: incognito ? true : nil, priorContext: priorContext, id: id
+            url: url, left: left, top: top, incognitoID: id, priorContext: priorContext
         ))
         var lastError: Error = RelayError.connectFailed
         for target in targets {

@@ -47,9 +47,11 @@ struct HostOpenFallbackTests {
         }
     }
 
-    /// A normal window would keep a private link in its history.
-    @Test func anIncognitoLinkNeverOpensInANormalWindow() {
-        let open = OpenMessage(url: "https://example.com/private", left: 0, top: 0, incognito: true)
+    /// A normal window would keep a private link in its history. An app from
+    /// before `open-incognito` asks with a plain `open`.
+    @Test func anOlderAppsIncognitoLinkNeverOpensInANormalWindow() throws {
+        let line = #"{"type":"open","url":"https://example.com/private","left":0,"top":0,"incognito":true}"#
+        let open = try LilCodec.decode(OpenMessage.self, from: Data(line.utf8))
 
         #expect(Relay.fallback(for: open, browser: "helium") == nil)
     }

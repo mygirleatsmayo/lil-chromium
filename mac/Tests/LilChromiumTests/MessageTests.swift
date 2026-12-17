@@ -51,11 +51,13 @@ struct MessageTests {
         #expect(out.keys.sorted() == ["left", "top", "type", "url"])
     }
 
-    /// Palette ⌘-Enter: the incognito flag reaches the extension.
-    @Test func incognitoOpenCarriesTheFlag() throws {
-        let encoded = try LilCodec.encode(OpenMessage(url: "https://example.com", left: 1, top: 2, incognito: true))
-        let out = try jsonObject(encoded)
-        #expect(out["incognito"] as? Bool == true)
+    /// Palette ⌘-Enter: its own message type, which an older extension ignores
+    /// instead of opening the link in a normal window.
+    @Test func incognitoOpenMatchesTheSharedFixture() throws {
+        let sent = OpenMessage(url: "https://private.example/", left: 10, top: 20, incognitoID: "o-1")
+        let wire = try jsonObject(Fixture.data("message-open-incognito"))
+
+        #expect(try jsonObject(LilCodec.encode(sent)) as NSDictionary == wire as NSDictionary)
     }
 
     @Test func openCarriesTheExternalAppThatPrecededTheLil() throws {

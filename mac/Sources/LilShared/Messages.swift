@@ -126,22 +126,22 @@ public struct OpenMessage: Codable, Sendable {
         case type, id, url, left, top, incognito, priorContext
     }
 
+    /// `incognitoID` makes this an incognito request, which needs an ID to match
+    /// its answer. It is never a plain `open`: an older worker could then open
+    /// the URL in a normal window.
     public init(
         url: String,
         left: Int,
         top: Int,
-        incognito: Bool? = nil,
-        priorContext: PriorContext? = nil,
-        id: String? = nil
+        incognitoID: String? = nil,
+        priorContext: PriorContext? = nil
     ) {
-        // An older worker must ignore the request: it could otherwise open
-        // the URL in a normal window when incognito access is off.
-        self.type = incognito == true && id != nil ? MessageType.openIncognito.rawValue : MessageType.open.rawValue
-        self.id = id
+        self.type = (incognitoID == nil ? MessageType.open : .openIncognito).rawValue
+        self.id = incognitoID
         self.url = url
         self.left = left
         self.top = top
-        self.incognito = incognito
+        self.incognito = incognitoID == nil ? nil : true
         self.priorContext = priorContext
     }
 
