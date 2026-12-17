@@ -31,6 +31,9 @@
 //
 // See .mayo/tickets/evidence/issue-30-real-mac-focus-loop/README.md.
 
+// Every step waits on the focus state the step before it left.
+/* eslint-disable no-await-in-loop */
+
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";

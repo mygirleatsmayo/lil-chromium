@@ -229,6 +229,7 @@ async function refreshContextIfStale() {
   // Wait up to ~600ms for handlePortMessage to update the cache.
   const before = contextTs;
   for (let i = 0; i < 6; i++) {
+    // eslint-disable-next-line no-await-in-loop -- polls
     await delay(100);
     if (contextTs !== before) return;
   }
@@ -529,9 +530,11 @@ async function focusByWayOf({ left, top }, win) {
   await safe(chrome.windows.update(win.id, { left, top }), "windows.update via");
   await focusWindow(win.id);
   const deadline = Date.now() + VIA_ACTIVE_MS;
+  /* eslint-disable no-await-in-loop -- polls */
   while (Date.now() < deadline && !(await safe(chrome.windows.get(win.id), "windows.get via"))?.focused) {
     await new Promise((resolve) => setTimeout(resolve, 4));
   }
+  /* eslint-enable no-await-in-loop */
   await safe(chrome.windows.update(win.id, home), "windows.update home");
 }
 
@@ -870,6 +873,7 @@ async function answerHistoryQuery(msg) {
   // back 90 days; 3000 reached 19 days.
   const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
   const palette = text === "" && maxResults === 0;
+  /* eslint-disable no-await-in-loop -- each pass retries a read a change raced */
   for (;;) {
     const { windowDays } = (await getContext()).history;
     const windowStart = historyStartTime(windowDays);
@@ -906,6 +910,7 @@ async function answerHistoryQuery(msg) {
     postToHost({ type: "history-result", id: msg.id, items, ...(palette && { cursor: next.cursor, delta, windowStart }) });
     return;
   }
+  /* eslint-enable no-await-in-loop */
 }
 
 // The palette's Remove from History (issue #57): delete every visit to each
@@ -1235,6 +1240,7 @@ function signalCreationChange() {
 // its own: its own creation, or one whose window is not yet known. Re-checked
 // on every creation change, not fixed when the wait starts.
 async function isLilAfterCreation(windowId) {
+  /* eslint-disable no-await-in-loop -- waits for each creation change in turn */
   for (;;) {
     // Take the signal before checking, so a change during the check still wakes us.
     const changed = creationChange.promise;
@@ -1243,6 +1249,7 @@ async function isLilAfterCreation(windowId) {
     if (![...lilCreations].some(couldBeSender)) return false;
     await changed;
   }
+  /* eslint-enable no-await-in-loop */
 }
 
 /**
@@ -1589,6 +1596,9 @@ async function restoreWindows() {
     // Slept lils reopen straight to their sleep page (screenshot still in IDB).
     const slept = entry.slept && entry.sleepCaptureKey && entry.originalUrl;
 
+    // One at a time, in registry order: concurrent windows.create calls finish
+    // in any order, so the lils would stack differently from launch to launch.
+    // eslint-disable-next-line no-await-in-loop
     const win = await openLil({
       url: slept ? napUrlOf(entry, ctx) : entry.url,
       recordUrl: entry.url,
@@ -1788,6 +1798,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 // Reusable settle helper. Retries tabs.get / windows.get up to SETTLE_RETRIES
 // with small delays until both resolve. Returns {tab, win} or null.
 async function settleTabAndWindow(tabId) {
+  /* eslint-disable no-await-in-loop -- retries */
   for (let i = 0; i < SETTLE_RETRIES; i++) {
     const tab = await safe(chrome.tabs.get(tabId), "settle tabs.get");
     if (tab && tab.windowId !== undefined && tab.windowId >= 0) {
@@ -1796,6 +1807,7 @@ async function settleTabAndWindow(tabId) {
     }
     await delay(SETTLE_DELAY_MS);
   }
+  /* eslint-enable no-await-in-loop */
   // Last attempt without the extra delay.
   const tab = await safe(chrome.tabs.get(tabId), "settle tabs.get final");
   if (tab && tab.windowId !== undefined) {
@@ -2466,6 +2478,9 @@ async function runSweep() {
     const focusedTop =
       lastFocused && lastFocused.focused && lastFocused.id !== undefined ? lastFocused.id : null;
 
+    // One lil at a time: nothing waits on the sweep, and naps queue on the
+    // capture throttle anyway.
+    /* eslint-disable no-await-in-loop */
     for (const [key, entry] of Object.entries(reg)) {
       const windowId = parseInt(key, 10);
       if (!entry) continue;
@@ -2497,6 +2512,7 @@ async function runSweep() {
       // Page guards (local, whitelist) run inside sleepLil, on the page it naps.
       await sleepLil(windowId, { keepAwake: (parsed) => pageKeepsAwake(ctx.sleep, parsed) });
     }
+    /* eslint-enable no-await-in-loop */
 
     await cleanupOrphanCaptures();
   } catch (err) {
