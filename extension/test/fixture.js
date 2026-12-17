@@ -22,7 +22,7 @@ export function fixtureBytes(name) {
     return fs.readFileSync(file);
   } catch (err) {
     if (err && err.code === "ENOENT") {
-      throw new Error(`fixture fixtures/${name}.json not found (looked in ${fixtureDirectory()})`);
+      throw new Error(`fixture fixtures/${name}.json not found (looked in ${fixtureDirectory()})`, { cause: err });
     }
     throw err;
   }

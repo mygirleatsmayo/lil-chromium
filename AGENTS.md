@@ -10,8 +10,8 @@ lil chromium: a macOS menu-bar agent (the system default browser) that opens lin
   - **URL intent and history ranking**: `fixtures/url-intent.json` and `fixtures/history-ranking.json`; Swift and JavaScript both pass them.
 - Source of truth: the `main` worktree owns `docs/`, `.mayo/`, `GLOSSARY.md`, and this `AGENTS.md`; land them on `main` too, never only on a trial or release worktree.
 - Review rules: `CODING_STANDARDS.md`.
-- Validate with `swift test` in `mac/` (behavior tests for config, messages, routing, URL intent, and the palette) and `pnpm test` (extension suite: production service worker in Node, no browser). Fixtures live in the repo-root `fixtures/`, shared by both suites. `make app` is the release build. `make install` goes further: it replaces the live app in /Applications and rewrites every browser's native-host manifest.
-- `version_name` in `extension/manifest.json` is the extension build that the hoverbar's caret menu shows, and nothing generates it. Every PR that changes `extension/` updates it, with a new `version` or a descriptive PR slug (`0.4.2-palette-hoverbar`), so a live check can tell which build runs.
+- Validate with `swift test` in `mac/` (behavior tests for config, messages, routing, URL intent, and the palette), `pnpm test` (extension suite: production service worker in Node, no browser), and `pnpm lint`. Fixtures live in the repo-root `fixtures/`, shared by both suites. `make app` is the release build. `make install` goes further: it replaces the live app in /Applications and rewrites every browser's native-host manifest.
+- The app’s `CFBundleShortVersionString` is the extension manifest’s `version`. `CFBundleVersion` is the git commit count. CI checks version bumps in `scripts/check-version.mjs`.
 - Never overwrite mygirleatsmayo's human-facing prose.
 
 ## mayo SDLC

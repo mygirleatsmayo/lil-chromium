@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mountSleepPage, flush } from "./sleep-page-harness.js";
 
 const ORIGINAL_URL = "https://example.com/docs";
-const ORIGINAL_TITLE = "Example Docs";
 const CAPTURE_KEY = "7-1700000000000";
 const WINDOW_KEY = "7";
 

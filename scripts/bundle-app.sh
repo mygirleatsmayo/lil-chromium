@@ -8,6 +8,7 @@
 #            Contents/Resources/extension     (the extension this build speaks to)
 #            Contents/Resources/Assets.car    (the app icon)
 #            Contents/Info.plist, Contents/PkgInfo
+# If what this bundle contains changes, update SHIPPED in scripts/check-version.mjs.
 #
 # Requirements: a Swift toolchain (swift build) on macOS. Run from anywhere.
 

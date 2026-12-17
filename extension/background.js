@@ -229,6 +229,7 @@ async function refreshContextIfStale() {
   // Wait up to ~600ms for handlePortMessage to update the cache.
   const before = contextTs;
   for (let i = 0; i < 6; i++) {
+    // eslint-disable-next-line no-await-in-loop -- polls
     await delay(100);
     if (contextTs !== before) return;
   }
@@ -433,7 +434,7 @@ async function storedPriorContext(windowId) {
 
 // LILFOCUS: let the diagnostic seam tell lils from ordinary windows without
 // exporting the registry to it.
-focusTraceInit({ isLil: (windowId) => isEphemeralWindow(windowId) });
+focusTraceInit({ isLil: isEphemeralWindow });
 
 // Focus history (ADR-0004, issue #31). A lil follows ordinary macOS focus
 // history as if it were its own app: each time the user brings a registered
@@ -529,7 +530,9 @@ async function focusByWayOf({ left, top }, win) {
   await safe(chrome.windows.update(win.id, { left, top }), "windows.update via");
   await focusWindow(win.id);
   const deadline = Date.now() + VIA_ACTIVE_MS;
+  // eslint-disable-next-line no-await-in-loop -- poll until Chromium reports focus
   while (Date.now() < deadline && !(await safe(chrome.windows.get(win.id), "windows.get via"))?.focused) {
+    // eslint-disable-next-line no-await-in-loop -- space out focus checks
     await new Promise((resolve) => setTimeout(resolve, 4));
   }
   await safe(chrome.windows.update(win.id, home), "windows.update home");
@@ -801,9 +804,7 @@ async function broadcastToLils(message) {
   );
   await incognitoLilsLoaded;
   for (const id of incognitoLils.keys()) windowIds.add(id);
-  for (const windowId of windowIds) {
-    await broadcastToWindow(windowId, message);
-  }
+  await Promise.all(Array.from(windowIds, (windowId) => broadcastToWindow(windowId, message)));
 }
 
 // The oldest visit `history.search` may return under the configured window.
@@ -873,6 +874,7 @@ async function answerHistoryQuery(msg) {
   const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
   const palette = text === "" && maxResults === 0;
   for (;;) {
+    // eslint-disable-next-line no-await-in-loop -- each retry needs the current history window
     const { windowDays } = (await getContext()).history;
     const windowStart = historyStartTime(windowDays);
     const prior = paletteSnapshot;
@@ -885,6 +887,7 @@ async function answerHistoryQuery(msg) {
     // too, so a stale reply can never claim a later search's cursor.
     const next = { cursor: crypto.randomUUID(), windowDays, windowStart, since: Date.now(), titles: new Set() };
     if (palette) paletteSnapshot = next;
+    // eslint-disable-next-line no-await-in-loop -- retry only if history changed during the search
     const results = await safe(chrome.history.search({ text, maxResults, startTime }), "history.search");
     if (!results) {
       postToHost({ type: "history-result", id: msg.id, items: [], error: "history-search-failed" });
@@ -900,6 +903,7 @@ async function answerHistoryQuery(msg) {
     if (items.length) next.since = Math.min(next.since, Math.floor(latest));
     if (delta && prior.titles.size) {
       for (const item of items) prior.titles.delete(item.url);
+      // eslint-disable-next-line no-await-in-loop -- check the whole batch before deciding to retry
       const rows = await Promise.all(Array.from(prior.titles, (url) => retitledPage(url, windowStart)));
       // The cursor no longer matches, so retrying reads the full window.
       if (revision !== historyRevision || rows.includes(undefined)) continue;
@@ -1240,9 +1244,11 @@ async function isLilAfterCreation(windowId) {
   for (;;) {
     // Take the signal before checking, so a change during the check still wakes us.
     const changed = creationChange.promise;
+    // eslint-disable-next-line no-await-in-loop -- recheck registration after each creation change
     if (await isEphemeralWindow(windowId)) return true;
     const couldBeSender = (c) => c.windowId === undefined || c.windowId === windowId;
     if (![...lilCreations].some(couldBeSender)) return false;
+    // eslint-disable-next-line no-await-in-loop -- wait for the next creation change before rechecking
     await changed;
   }
 }
@@ -1591,6 +1597,11 @@ async function restoreWindows() {
     // Slept lils reopen straight to their sleep page (screenshot still in IDB).
     const slept = entry.slept && entry.sleepCaptureKey && entry.originalUrl;
 
+    // One at a time, in registry order: openLil awaits other calls before
+    // windows.create, so concurrent restores would create, and stack, the lils
+    // in a different order on each launch. It also keeps at most one creation
+    // pending, so isLilAfterCreation waits less.
+    // eslint-disable-next-line no-await-in-loop -- preserve stacking order across restores
     const win = await openLil({
       url: slept ? napUrlOf(entry, ctx) : entry.url,
       recordUrl: entry.url,
@@ -1791,11 +1802,14 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
 // with small delays until both resolve. Returns {tab, win} or null.
 async function settleTabAndWindow(tabId) {
   for (let i = 0; i < SETTLE_RETRIES; i++) {
+    // eslint-disable-next-line no-await-in-loop -- retry until the tab has a window
     const tab = await safe(chrome.tabs.get(tabId), "settle tabs.get");
     if (tab && tab.windowId !== undefined && tab.windowId >= 0) {
+      // eslint-disable-next-line no-await-in-loop -- check the window from this attempt
       const win = await safe(chrome.windows.get(tab.windowId), "settle windows.get");
       if (win && win.id !== undefined) return { tab, win };
     }
+    // eslint-disable-next-line no-await-in-loop -- give Chromium time to attach the tab before retrying
     await delay(SETTLE_DELAY_MS);
   }
   // Last attempt without the extra delay.
@@ -2179,7 +2193,7 @@ async function sleepLil(windowId, { keepAwake = null } = {}) {
   // Stage the nap in the registry BEFORE releasing, so the release's nap URL
   // is never recorded over the lil's real url.
   stagedNaps.set(windowId, captureKey);
-  let released = false;
+  let released;
   try {
     await updateRegistry((reg) => {
       const staging = reg[String(windowId)];
@@ -2468,6 +2482,9 @@ async function runSweep() {
     const focusedTop =
       lastFocused && lastFocused.focused && lastFocused.id !== undefined ? lastFocused.id : null;
 
+    // One lil at a time. Order does not matter here, but concurrency would
+    // gain nothing: nothing waits on the sweep, and naps queue on the capture
+    // throttle anyway.
     for (const [key, entry] of Object.entries(reg)) {
       const windowId = parseInt(key, 10);
       if (!entry) continue;
@@ -2477,6 +2494,7 @@ async function runSweep() {
         const idleMs = now - (entry.lastInteraction || 0);
         if (idleMs > entry.expiry * 3600 * 1000) {
           log("ephemeral close", windowId, "idle(min)=" + Math.round(idleMs / 60000));
+          // eslint-disable-next-line no-await-in-loop -- close one expired lil at a time to limit pending removals
           await closeLil(windowId, "windows.remove ephemeral");
           continue; // gone — skip sleep checks
         }
@@ -2491,12 +2509,15 @@ async function runSweep() {
       if (idleMs <= ctx.sleep.afterMinutes * 60 * 1000) continue; // not idle enough
       if (windowId === focusedTop) continue; // focused window
 
+      // eslint-disable-next-line no-await-in-loop -- check the active tab when its nap comes up
       const tabs = await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query sweep");
       const tab = tabs && tabs[0];
       if (!tab) continue;
       if (ctx.sleep.audioGuard && tab.audible) continue; // playing audio
+      // eslint-disable-next-line no-await-in-loop -- check the form just before napping this lil
       if (ctx.sleep.formGuard && (await hasUnsentInput(tab.id))) continue; // unsubmitted form
       // Page guards (local, whitelist) run inside sleepLil, on the page it naps.
+      // eslint-disable-next-line no-await-in-loop -- naps share the capture throttle
       await sleepLil(windowId, { keepAwake: (parsed) => pageKeepsAwake(ctx.sleep, parsed) });
     }
 
@@ -2518,11 +2539,7 @@ async function cleanupOrphanCaptures() {
   for (const entry of Object.values(reg)) {
     if (entry && entry.sleepCaptureKey) referenced.add(entry.sleepCaptureKey);
   }
-  for (const k of keys) {
-    if (!referenced.has(k)) {
-      await safe(idbDelete(k), "idbDelete orphan");
-    }
-  }
+  await Promise.all(keys.filter((k) => !referenced.has(k)).map((k) => safe(idbDelete(k), "idbDelete orphan")));
 }
 
 // ===========================================================================
@@ -3559,19 +3576,19 @@ async function refitOpenLils() {
   await incognitoLilsLoaded;
   const registry = await getRegistry();
   const ids = [...Object.keys(registry).map(Number), ...incognitoLils.keys()];
-  for (const windowId of ids) {
-    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
-    const entry = registry[windowId];
-    for (const tab of tabs) {
-      if (entry?.slept && tab.active) {
-        if (!(await napDocumentMayRemain(windowId))) {
+  await Promise.all(
+    ids.map(async (windowId) => {
+      const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
+      const entry = registry[windowId];
+      await Promise.all(
+        tabs.map(async (tab) => {
+          if (!(entry?.slept && tab.active)) return fitPage(tab.id);
+          if (await napDocumentMayRemain(windowId)) return;
           await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
-        }
-      } else {
-        await fitPage(tab.id);
-      }
-    }
-  }
+        })
+      );
+    })
+  );
 }
 
 // Top-level: runs on every service-worker wake.
