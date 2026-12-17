@@ -9,11 +9,15 @@ A live check runs branch code on a real screen, on a machine Lucas also uses. Tw
 
 ## 1. Probe the screen
 
-Machines change: an always-unlocked host may take agent work, and Lucas's MacBook may stop staying unlocked on power. Read the state on every run.
+Machines change: an always-unlocked host, perhaps with no display, may take agent work, and Lucas's MacBook may stop staying unlocked on power. Read the state on every run.
 
-1. Read the lock flag: `ioreg -n Root -d1 | grep -o '"CGSSessionScreenIsLocked"=[A-Za-z]*'`. No output, or `=No`: the screen is yours; go to step 3.
-2. `=Yes` can mean only that the display slept. Wake it with `caffeinate -u -t 2`, then read the flag again. Still `=Yes`: the session is locked and you are blocked. Ask Lucas with the ask-user-question tool; unlocking is his.
-3. Hold the display and system awake for the check: `caffeinate -di -t <seconds> &`. It ends by itself.
+1. Find the session: `stat -f%Su /dev/console` names the user logged in at the screen. `root`: no one is, so no window can open; you are blocked.
+2. Count displays: `system_profiler SPDisplaysDataType | grep -c 'Online: Yes'`. `0`: a headless host, with nothing to see or capture; you are blocked.
+3. Read the lock flag: `ioreg -n Root -d1 | grep -o '"CGSSessionScreenIsLocked"=[A-Za-z]*'`. No output, or `=No`: the screen is yours; go to step 5.
+4. `=Yes` can mean only that the display slept. Wake it with `caffeinate -u -t 2`, then read the flag again. Still `=Yes`: the session is locked; you are blocked.
+5. Hold the display and system awake for the check: `caffeinate -di -t <seconds> &`. It ends by itself.
+
+Blocked: ask Lucas with the ask-user-question tool, giving what the probe read. A login, a display, or an unlock is his to supply.
 
 ## 2. Build into Next
 
