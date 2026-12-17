@@ -24,7 +24,8 @@
 - **Hold ← for back history.** Drag to an entry and release, or right-click **←**.
 - **Bookmark star** (or **⌘D**): saves the page and opens a panel to rename it, pick a folder, or remove it.
 - The hoverbar follows a tab moved into or out of a lil without reloading.
-- Pages outside lils load far less script: 14 KB instead of 48 KB.
+- **Suggestions answer every key at once**, even with a long history. Before, each key waited more than a tenth of a second.
+- Pages outside lils load no script at all.
 
 ### App
 - **Needs macOS 26 or later.** Settings, Welcome, and the menus now have the current macOS look.
