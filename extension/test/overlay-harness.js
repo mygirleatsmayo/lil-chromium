@@ -271,6 +271,7 @@ function createChrome(options = {}) {
       for (const reply of heldOmnibox.splice(0)) reply();
     },
     runtime: {
+      id: "lil",
       lastError: undefined,
       getManifest() {
         return MANIFEST;
@@ -404,7 +405,7 @@ export async function mountOverlay(options = {}) {
   window.Element.prototype.scrollIntoView = () => {};
   const intervals = new Set();
 
-  const chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
+  let chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
   const clipboard = createClipboard(options);
   const navigator = Object.create(window.navigator, {
     clipboard: { value: clipboard, configurable: true },
@@ -459,10 +460,10 @@ export async function mountOverlay(options = {}) {
     NaN,
   };
   sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
+  let world = vm.createContext(sandbox);
   const runFile = (name) => {
     const file = path.resolve(path.dirname(OVERLAY_PATH), name);
-    vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
+    vm.runInContext(fs.readFileSync(file, "utf8"), world, { filename: file });
   };
   const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
   // The browser decides injection from the manifest; a page it skips gets no overlay at all.
@@ -488,9 +489,31 @@ export async function mountOverlay(options = {}) {
   return {
     window,
     document,
-    chrome,
+    get chrome() {
+      return chrome;
+    },
     clipboard,
     traversals,
+    // The extension is updated or reloaded: the scripts in the page run on, cut
+    // off from it.
+    cutOff() {
+      delete chrome.runtime.id;
+      delete chrome.runtime.onMessage;
+      chrome.runtime.sendMessage = () => {
+        throw new Error("Extension context invalidated.");
+      };
+    },
+    // The worker's injectOverlay: a new copy, in a world of its own.
+    async injectOverlay() {
+      delete window.__lilChromiumOverlayLoaded;
+      window.__lilChromiumPageInUse = true;
+      chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
+      const fresh = { ...sandbox, chrome };
+      fresh.globalThis = fresh;
+      world = vm.createContext(fresh);
+      runFile("overlay.js");
+      await flush();
+    },
     get host() {
       return hosts()[0] || null;
     },

@@ -360,3 +360,35 @@ test("a local file lil gets no hoverbar when the browser denies file access", as
   assert.equal(page.host, null);
   assert.deepEqual(page.chrome.messages, []);
 });
+
+test("a copy cut off by an extension update stands down at its next use and gives the page its keys back", async () => {
+  const page = await mountOverlay();
+  assert.equal(page.footprint().hoverbars, 1);
+  page.cutOff();
+
+  const shortcut = page.key(page.window, "l", { metaKey: true });
+
+  assert.equal(shortcut.defaultPrevented, false, "⌘L is the browser's again");
+  const { hoverbars, pageListeners } = page.footprint();
+  assert.deepEqual({ hoverbars, pageListeners }, { hoverbars: 0, pageListeners: 0 });
+});
+
+test("the copy that follows an extension update takes over, and keeps what the old one knew of unsent text", async () => {
+  const page = await mountOverlay({ clock: true });
+  const before = page.footprint();
+  // Rich text: only the copy that saw it typed can tell it from the page's own.
+  const draft = page.document.createElement("div");
+  draft.setAttribute("contenteditable", "true");
+  page.document.body.appendChild(draft);
+  draft.textContent = "hello";
+  draft.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  page.cutOff();
+
+  await page.injectOverlay();
+  await page.reveal();
+  await page.clock.advance(500);
+
+  assert.deepEqual(page.footprint(), before, "one hoverbar, one set of listeners");
+  const reports = page.chrome.messages.filter((m) => m.action === "formDirty");
+  assert.deepEqual(reports.map((m) => m.dirty), [true]);
+});

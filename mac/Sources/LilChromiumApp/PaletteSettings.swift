@@ -32,9 +32,9 @@ struct PaletteSettings: View {
             }
             Section("Results") {
                 Picker("Before you type", selection: $store.config.palette.opening) {
-                    Text("Frequent sites").tag(PaletteOpening.frecent)
+                    Text("Frequent & recent sites").tag(PaletteOpening.frecent)
                     Text("Recent sites").tag(PaletteOpening.recent)
-                    Text("Most visited sites").tag(PaletteOpening.mostVisited)
+                    Text("Top sites").tag(PaletteOpening.mostVisited)
                     Text("Nothing").tag(PaletteOpening.empty)
                 }
                 Picker(selection: $store.config.palette.searchRow) {

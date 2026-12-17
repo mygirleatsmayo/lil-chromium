@@ -1474,15 +1474,15 @@ test("the whitelist context menu uses napping language", async () => {
   const env = await boot();
   await env.installed();
   const item = () => env.menus().find((m) => m.id === "toggle-whitelist");
-  assert.equal(item().title, "Never nap this site");
+  assert.equal(item().title, "Never Nap This Site");
 
   const lil = await openTitledLil(env);
   await env.chrome.windows.update(lil.id, { focused: true });
   await env.flush();
-  assert.equal(item().title, "Never nap example.com");
+  assert.equal(item().title, "Never Nap example.com");
 
   await env.clickMenu("toggle-whitelist", { id: lil.tabs[0].id, windowId: lil.id, url: lil.tabs[0].url });
-  assert.equal(item().title, "Allow napping example.com");
+  assert.equal(item().title, "Allow Napping example.com");
 });
 
 async function applySleepConfig(env, sleepPatch) {
@@ -1599,6 +1599,25 @@ test("automatic Lil Nap independently skips a dirty-form lil when the form guard
 
   assert.equal(lilTab(env, lil).url, "https://idle.example/");
   assert.equal(env.registry()[String(lil.id)].slept, undefined);
+});
+
+test("unsent form text keeps a lil awake after the worker restarts, until its page is gone", async () => {
+  const env = await boot();
+  const lil = await openTitledLil(env, { url: "https://idle.example/", title: "Idle Docs" });
+  await applySleepConfig(env, { enabled: true, afterMinutes: 45, audioGuard: false, formGuard: true, whitelist: [] });
+  await env.message({ action: "formDirty", dirty: true }, sender(lil));
+  await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.restartWorker();
+  await parkIdle(env, lil, 46);
+
+  await env.alarm();
+  assert.equal(lilTab(env, lil).url, "https://idle.example/", "the text is still in the page");
+
+  // The form is submitted: its page goes before it can report itself clean.
+  await env.committed({ tabId: lil.tabs[0].id });
+  await parkIdle(env, lil, 46);
+  await env.alarm();
+  assert.equal(env.registry()[String(lil.id)].slept, true);
 });
 
 test("automatic Lil Nap independently skips a whitelisted domain", async () => {
@@ -2839,6 +2858,26 @@ test("a relay that missed the broadcast catches up from the file on reconnect", 
   assert.equal(pushes[0].message.context.hoverBar.tint, "#4455ff");
 });
 
+test("without the app the worker retries ever more slowly, and a host that answers resets the wait", async () => {
+  const env = await boot({ clock: true, hostMissing: true });
+  const connects = () => env.journal().filter((e) => e.op === "runtime.connectNative").length;
+  const nextConnectAfter = async (ms) => {
+    const before = connects();
+    await env.clock.advance(ms - 1);
+    assert.equal(connects(), before, `no retry before ${ms} ms`);
+    await env.clock.advance(1);
+    assert.equal(connects(), before + 1, `a retry at ${ms} ms`);
+  };
+
+  for (const ms of [250, 500, 1000, 2000, 4000, 5000, 5000]) await nextConnectAfter(ms);
+
+  env.installHost();
+  await nextConnectAfter(5000);
+  await env.deliver(fixture("message-context"));
+  await env.disconnect();
+  await nextConnectAfter(250);
+});
+
 test("new-window target from a lil is re-parented into a cascaded lil", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
@@ -3493,6 +3532,19 @@ test("a worker that wakes with a normal window focused reads it as the context t
   assert.ok(!env.outgoing().some((msg) => msg.type === "restore-focus"));
 });
 
+test("a worker that wakes with a lil focused still converts a Command+T tab opened from it", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
+  await env.restartWorker();
+
+  const created = await env.chrome.tabs.create({ windowId: normal.id, active: true, url: "chrome://newtab/" });
+  await env.flush();
+
+  assert.equal(env.windows().find((w) => w.tabs.some((t) => t.id === created.id)).type, "popup");
+});
+
 test("a worker that wakes with a normal window focused still converts a Command+T tab opened there from a lil", async () => {
   const env = await boot({ windows: [{ type: "normal", url: "https://host.example/", focused: true }] });
   await env.deliver(fixture("message-context"));
@@ -3560,6 +3612,49 @@ test("an incognito lil is focused, in-memory only, and never restored", async ()
     restarted.windows().map((w) => w.tabs[0].url),
     ["https://normal.example/"]
   );
+});
+
+test("an incognito lil is still one after the worker restarts, and nothing of it is on disk", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.clickMenu("open-link-incognito-lil", normal.tabs[0], { linkUrl: "https://private.example/" });
+  const secret = env.windows().find((w) => w.incognito);
+
+  await env.restartWorker();
+
+  assert.deepEqual(await env.message({ action: "isEphemeral" }, sender(secret)), { ephemeral: true, incognito: true });
+  assert.doesNotMatch(JSON.stringify(await env.chrome.storage.local.get(null)), /private\.example|incognito/i);
+
+  const before = env.journal().length;
+  await env.closeTab(secret.tabs[0].id);
+  const focused = env.journal().slice(before).filter((e) => e.op === "windows.update" && e.update.focused);
+  assert.deepEqual(focused.map((e) => e.windowId), [normal.id], "closing it still goes back to where it came from");
+  assert.deepEqual(env.session().incognitoLils, {}, "a closed one is forgotten");
+});
+
+test("an extension update gives every open lil its page side back, and no other window", async () => {
+  const env = await boot();
+  const napping = await openTitledLil(env, { url: "https://nap.example/", title: "Nap" });
+  await env.message({ action: "sleepThisLil" }, sender(napping));
+  const napUrl = lilTab(env, napping).url;
+  assert.match(napUrl, /sleep\.html/);
+  await env.deliver({ type: "open", url: "https://awake.example/", left: 10, top: 10 });
+  const awake = env.windows().find((w) => w.tabs[0].url === "https://awake.example/");
+  await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+
+  // Chromium closes the extension's own pages, which leaves the lil a new tab.
+  await env.restartWorker(() => env.chrome.tabs.update(napping.tabs[0].id, { url: "chrome://newtab/" }));
+  const before = env.journal().length;
+  await env.installed("update");
+
+  const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
+  assert.deepEqual(
+    injected.map((e) => [e.tabId, ...e.files]),
+    [[awake.tabs[0].id, "overlay.js"], [awake.tabs[0].id, "close-key.js"]]
+  );
+  assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
+  assert.equal(env.registry()[String(napping.id)].slept, true);
 });
 
 test("an incognito lil keeps its external predecessor in memory and restores it on close", async () => {

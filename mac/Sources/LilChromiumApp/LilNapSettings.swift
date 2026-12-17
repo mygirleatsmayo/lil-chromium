@@ -18,7 +18,7 @@ struct LilNapSettings: View {
                     Text("Let idle lils nap")
                     Text("A napping lil frees its page’s memory. Click it to wake it.")
                 }
-                Picker("Lil Nap after", selection: $store.config.sleep.afterMinutes) {
+                Picker("Nap after", selection: $store.config.sleep.afterMinutes) {
                     ForEach(minuteChoices, id: \.self) { Text("\($0) minutes").tag($0) }
                 }
                 .disabled(!store.config.sleep.enabled)

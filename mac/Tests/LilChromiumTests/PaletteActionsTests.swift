@@ -94,18 +94,17 @@ struct PaletteRemovalTests {
         #expect(titles(model, "page").contains("Page A"))
     }
 
-    @Test("A failed delete brings the rows back and says so", .bug(id: 57))
+    @Test("A failed delete brings the rows back and says so", .bug(id: 57), .timeLimit(.minutes(1)))
     @MainActor func aFailedDeleteBringsTheRowsBack() async throws {
         let model = model()
-        await confirmation { asked in
+        try await confirmation { asked in
             let history = PaletteHistory(model: model, fetch: { throw CancellationError() }, delete: { urls, browser in
                 #expect(urls.count == 2)
                 #expect(browser == "helium")
                 asked()
                 throw CancellationError()
             })
-            let removal = try? removal("Page A", "page", in: model)
-            history.remove(removal!)
+            history.remove(try removal("Page A", "page", in: model))
             #expect(titles(model, "page").contains("Page A") == false)
             let failed = AsyncStream<Void> { stream in
                 history.onChange = { if history.failure != nil { stream.yield(); stream.finish() } }

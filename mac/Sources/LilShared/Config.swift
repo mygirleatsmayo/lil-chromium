@@ -16,8 +16,8 @@ import Foundation
 // JSON key not declared on the struct. The v3 contract requires all writers
 // (app AND host) to PRESERVE unknown fields. `save()` therefore never encodes
 // the whole struct over the file: it reads the current JSON object, merges only
-// the top-level keys this struct owns (nested objects are replaced whole), and
-// atomically rewrites. See ConfigMerge.swift for the merge machinery.
+// the top-level keys this struct owns, and atomically rewrites. ConfigMerge.swift
+// has the merge machinery and says which nested objects are replaced whole.
 
 /// One browser the app has discovered (or that appears in config). Treated as
 /// read-only truth by hosts and the extension.

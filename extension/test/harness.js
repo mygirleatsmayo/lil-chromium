@@ -47,6 +47,9 @@ function createClock() {
     clearTimeout(id) {
       timers.delete(id);
     },
+    clearAll() {
+      timers.clear();
+    },
     async advance(ms) {
       const target = now + ms;
       for (;;) {
@@ -132,30 +135,36 @@ export async function boot(options = {}) {
   const chrome = createChrome(options);
   const indexedDB = createIndexedDB({ deleteGate: options.idbDeleteGate });
   const clock = options.clock === true ? createClock() : null;
-  const context = vm.createContext(sandbox({ chrome, indexedDB, clock }));
-
-  // The worker pulls in focus-trace.js with importScripts, exactly as a
-  // service worker does; sibling scripts share the worker's global scope.
-  context.importScripts = (...names) => {
-    for (const name of names) {
-      const file = path.resolve(path.dirname(WORKER_PATH), name);
-      vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
-    }
-  };
-
-  // The worker fetches the browser's own icon cache, and posts LILFOCUS
-  // diagnostics, which the stub records instead of pretending to be a network.
   const posts = [];
-  context.fetch = async (url, init = {}) => {
-    if (url.startsWith(chrome.runtime.getURL("_favicon/"))) {
-      return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("icon").buffer };
-    }
-    posts.push({ url, init });
-    if (options.fetchFails) throw new Error("collector unreachable");
-    return { ok: true, status: 204 };
-  };
 
-  vm.runInContext(fs.readFileSync(WORKER_PATH, "utf8"), context, { filename: WORKER_PATH });
+  // One run of the worker script, in memory of its own.
+  function run() {
+    const context = vm.createContext(sandbox({ chrome, indexedDB, clock }));
+
+    // The worker pulls in focus-trace.js with importScripts, exactly as a
+    // service worker does; sibling scripts share the worker's global scope.
+    context.importScripts = (...names) => {
+      for (const name of names) {
+        const file = path.resolve(path.dirname(WORKER_PATH), name);
+        vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+      }
+    };
+
+    // The worker fetches the browser's own icon cache, and posts LILFOCUS
+    // diagnostics, which the stub records instead of pretending to be a network.
+    context.fetch = async (url, init = {}) => {
+      if (url.startsWith(chrome.runtime.getURL("_favicon/"))) {
+        return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode("icon").buffer };
+      }
+      posts.push({ url, init });
+      if (options.fetchFails) throw new Error("collector unreachable");
+      return { ok: true, status: 204 };
+    };
+
+    vm.runInContext(fs.readFileSync(WORKER_PATH, "utf8"), context, { filename: WORKER_PATH });
+  }
+
+  run();
   await flush();
   const state = chromeState(chrome);
   return {
@@ -224,8 +233,21 @@ export async function boot(options = {}) {
     messageLater(msg, sender = {}) {
       return state.sendRuntimeMessage(msg, sender);
     },
-    async installed() {
-      await state.events.runtime.onInstalled.fire({ reason: "install" });
+    // Chromium stops an idle worker and starts a fresh one for the next event:
+    // windows, tabs and storage stay, the worker's memory does not. `meanwhile`
+    // runs while there is no worker to hear of it.
+    async restartWorker(meanwhile) {
+      state.dropWorker();
+      clock?.clearAll();
+      await meanwhile?.();
+      run();
+      await flush();
+    },
+    installHost() {
+      state.native.installed = true;
+    },
+    async installed(reason = "install") {
+      await state.events.runtime.onInstalled.fire({ reason });
       await flush();
     },
     async startup() {

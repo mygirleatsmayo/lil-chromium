@@ -47,8 +47,9 @@ struct GeneralSettings: View {
 
 /// Provider picker + Custom draft. Selection is the stored `provider` id, not a
 /// template match. The draft lives in this view so a refresh of the config
-/// cannot overwrite text the user is still typing. Paste uses the standard
-/// field editor via MainMenu's nil-targeted Edit menu — no custom paste path.
+/// cannot overwrite text the user is still typing; a reload starts it over.
+/// Paste uses the standard field editor via MainMenu's nil-targeted Edit menu —
+/// no custom paste path.
 private struct SearchEngineSettings: View {
     @ObservedObject var store: SettingsStore
     @State private var editor: SearchEngineEditor
@@ -63,6 +64,9 @@ private struct SearchEngineSettings: View {
             ForEach(SearchProviders.all) { preset in
                 Text(preset.name).tag(preset.id)
             }
+        }
+        .onChange(of: store.reloadToken) {
+            editor = SearchEngineEditor(config: store.config.searchEngine)
         }
         if editor.showsCustomField {
             TextField(text: draftBinding, prompt: Text(verbatim: "https://example.com/search?q=%s")) {
