@@ -1,4 +1,6 @@
+import { fileURLToPath } from "node:url";
 import js from "@eslint/js";
+import { includeIgnoreFile } from "eslint/config";
 import globals from "globals";
 
 // The extension's own files are classic scripts that share one global scope per
@@ -51,8 +53,10 @@ const readonly = (names) => Object.fromEntries(names.map((name) => [name, "reado
 const unusedVars = { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true };
 
 export default [
-  // Build output holds copies of the extension; lint the source only.
-  { ignores: [".mayo/", "mac/build/", "mac/.build/"] },
+  // Skip what git ignores: build output holds copies of the extension, and
+  // installed skills are third-party code.
+  includeIgnoreFile(fileURLToPath(new URL(".gitignore", import.meta.url))),
+  { ignores: [".mayo/"] },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
   js.configs.recommended,
   {
