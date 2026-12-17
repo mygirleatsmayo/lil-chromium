@@ -1,17 +1,11 @@
 // lil-chromium overlay content script.
 //
-// Runs on every http/https/file page. Asks the SW whether this tab lives in a
-// lil (ephemeral popup window), and asks again whenever the SW says that may
-// have changed. Outside a lil it only waits for that message: no UI, timers or
-// page listeners (normal browsing must stay untouched). In a lil it reports
-// what the worker needs to know of the page, has the worker add the hoverbar's
-// files (hoverbar/*.js), and builds the bar the first time the pointer or ⌘L
-// asks for it.
-
+// The worker injects this into lil pages. A move or a return from the
+// back/forward cache can bring the same document back without a reload.
 (() => {
-  // Guard against double injection (SPA re-inject, doc replacement, etc.).
-  if (window.__lilChromiumOverlayLoaded) return;
-  window.__lilChromiumOverlayLoaded = true;
+  if (!["http:", "https:", "file:"].includes(location.protocol)) return;
+  if (window.__lilChromiumOverlayLoaded) return void window.__lilChromiumOverlayLoaded();
+  window.__lilChromiumOverlayLoaded = followTab;
 
   const REVEAL_DELAY_MS = 80;
   // Fallback only until the worker's context arrives; the live value is
@@ -41,26 +35,27 @@
     if (reachesWorker()) chrome.runtime.sendMessage(message, () => void chrome.runtime.lastError);
   }
 
-  // Handle the worker's `action` messages, until `signal` (if any) aborts.
-  function onWorkerMessage(action, handler, signal) {
+  // Handle the worker's `action` messages until this page leaves the lil.
+  function onWorkerMessage(action, handler) {
     const listener = (msg) => {
       if (msg && msg.action === action) handler(msg);
     };
     if (!reachesWorker()) return;
     chrome.runtime.onMessage.addListener(listener);
-    if (signal) signal.addEventListener("abort", () => chrome.runtime?.onMessage?.removeListener(listener));
+    signal.addEventListener("abort", () => chrome.runtime?.onMessage?.removeListener(listener));
   }
 
   // Everything this page runs only in a lil hangs off this controller's signal;
-  // aborting it takes all of that down. Null outside a lil.
-  let lil = null;
+  // aborting it takes all of that down, including the recheck listener.
+  const lil = new AbortController();
+  const { signal } = lil;
+  let mounted = false;
   let lastCheck = 0;
-  let hoverbarFiles = null; // asked for once: a second copy would redeclare the first
 
   function leaveLil() {
-    const left = lil;
-    lil = null;
-    left?.abort();
+    if (signal.aborted) return;
+    delete window.__lilChromiumOverlayLoaded;
+    lil.abort();
   }
 
   // Match the page to the window its tab is in now. Moving a tab does not
@@ -70,11 +65,11 @@
     const resp = await send({ action: "isEphemeral" });
     // Only the newest check counts, and one that failed changes nothing.
     if (check !== lastCheck || !resp || typeof resp.ephemeral !== "boolean") return;
-    if (resp.ephemeral === (lil !== null)) return;
+    if (signal.aborted) return;
     if (!resp.ephemeral) return leaveLil();
-    lil = new AbortController();
-    const { signal } = lil;
-    startFormDirtyTracking(signal, check > 1 || !!window.__lilChromiumPageInUse);
+    if (mounted) return;
+    mounted = true;
+    startFormDirtyTracking(signal, check > 1 || !!globalThis.__lilChromiumPageInUse);
     startInteractionReporting(signal);
     mountUI(signal);
   }
@@ -266,12 +261,12 @@
     };
     let back = { rows: [], more: false }; // the Back menu, as last heard
     let bar = null;
-    const loadFiles = () => (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+    const loadFiles = () => (globalThis.__lilChromiumHoverbarFiles ||= send({ action: "loadHoverbar" }));
     async function withBar(use) {
       if (typeof createHoverbar !== "function") await loadFiles();
       if (signal.aborted || !reachesWorker()) return;
       if (typeof createHoverbar !== "function") {
-        hoverbarFiles = null; // retry a failed injection on the next request
+        globalThis.__lilChromiumHoverbarFiles = null; // retry a failed injection on the next request
         return;
       }
       bar ||= createHoverbar({ signal, send, context, back });
@@ -286,7 +281,7 @@
       if (bar) bar.setContext(next);
     }
     const fetchContext = () => send({ action: "getContext" }).then((resp) => setContext(resp && resp.context));
-    onWorkerMessage("contextUpdate", (msg) => setContext(msg.context), signal);
+    onWorkerMessage("contextUpdate", (msg) => setContext(msg.context));
     void fetchContext();
 
     // ---- Reveal zone. Zero turns pointer reveal off (never near the top, so a
@@ -392,14 +387,14 @@
       { signal }
     );
 
-    onWorkerMessage("bookmarksChanged", () => bar && bar.refresh(), signal);
+    onWorkerMessage("bookmarksChanged", () => bar && bar.refresh());
 
     // ---- Incognito notice: an incognito lil fell back to a normal one. ----
     const showHint = () =>
       withBar((bar) => bar.toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
         action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
       }));
-    onWorkerMessage("incognitoHint", showHint, signal);
+    onWorkerMessage("incognitoHint", showHint);
     // Ask for one that was sent before this page could listen.
     void send({ action: "pendingIncognitoHint" }).then((resp) => {
       if (resp && resp.hint && !signal.aborted) showHint();

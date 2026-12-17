@@ -6,10 +6,10 @@ import { boot } from "./harness.js";
 import { mountOverlay } from "./overlay-harness.js";
 import { fixture } from "./fixture.js";
 
-const IDLE = { hoverbars: 0, pageListeners: 0, workerListeners: 1, intervals: 0 };
+const IDLE = { hoverbars: 0, pageListeners: 0, workerListeners: 0, intervals: 0 };
 const GROUP = { id: 7, title: "Work", color: "blue" };
 
-// A normal window holding one other tab and `url`, with the overlay on `url`.
+// A normal window holding one other tab and `url`, with no page script.
 async function pageInNormalWindow({ url = "https://move.example/", ...options } = {}) {
   const group = { ...GROUP };
   const env = await boot({ tabGroups: [group], ...options });
@@ -19,6 +19,7 @@ async function pageInNormalWindow({ url = "https://move.example/", ...options } 
   group.windowId = normal.id;
   const { id: tabId } = await env.chrome.tabs.create({ windowId: normal.id, url, active: true });
   const page = await mountOverlay({ url, clock: true, worker: { env, tabId } });
+  await env.committed({ tabId, url, documentId: "page" });
   const tab = () => env.windows().flatMap((w) => w.tabs).find((t) => t.id === tabId);
   return {
     env,
@@ -61,7 +62,7 @@ for (const [url, menuItem] of [
 ]) {
   test(`${url} gets the hoverbar and its reports when ${menuItem} moves it`, async () => {
     const t = await pageInNormalWindow({ url });
-    assert.deepEqual(t.page.footprint(), IDLE, "an ordinary page only listens for the worker");
+    assert.deepEqual(t.page.footprint(), IDLE, "an ordinary page runs no script");
 
     await t.sendToLil(menuItem);
     assert.equal(t.isInLil(), true);
@@ -100,6 +101,18 @@ for (const [label, dest, extra] of [
     assert.deepEqual(actionsSince(t.page, before), []);
   });
 }
+
+test("dragging a tab out after a worker restart leaves the ordinary page alone", async () => {
+  const t = await pageInNormalWindow();
+  const { id, windowId } = t.tab();
+  await t.sendToLil();
+  await t.page.reveal();
+  assert.equal(t.page.footprint().hoverbars, 1);
+  await t.env.restartWorker();
+  await t.env.chrome.tabs.move(id, { windowId, index: -1 });
+  await t.page.flush();
+  assert.deepEqual(t.page.footprint(), IDLE);
+});
 
 test("a tab promoted into a new window loses the hoverbar", async () => {
   const t = await pageInNormalWindow();
@@ -179,14 +192,27 @@ test("only the newest answer counts when a tab moves again before the first arri
 test("a cached page revived by back/forward catches up on a move it missed", async () => {
   const t = await pageInNormalWindow();
   // In the back/forward cache, a page receives no messages.
-  const receive = t.env.chrome.tabs.sendMessage;
-  t.env.chrome.tabs.sendMessage = () => {};
+  const execute = t.env.chrome.scripting.executeScript;
+  t.env.chrome.scripting.executeScript = async () => [];
   await t.sendToLil();
-  t.env.chrome.tabs.sendMessage = receive;
+  t.env.chrome.scripting.executeScript = execute;
   await t.page.reveal();
   assert.equal(t.page.footprint().hoverbars, 0);
 
-  await t.env.committed({ tabId: t.tab().id, transitionQualifiers: ["forward_back"] });
+  await t.env.committed({ tabId: t.tab().id, url: t.tab().url, documentId: "cached", transitionQualifiers: ["forward_back"] });
   await t.page.reveal();
   assert.equal(t.page.footprint().hoverbars, 1);
+});
+
+test("a lil page revived in an ordinary window after missing the move stands down", async () => {
+  const t = await pageInNormalWindow();
+  await t.sendToLil();
+  await t.page.reveal();
+  const receive = t.env.chrome.tabs.sendMessage;
+  t.env.chrome.tabs.sendMessage = () => {};
+  await t.promote();
+  t.env.chrome.tabs.sendMessage = receive;
+  assert.equal(t.page.footprint().hoverbars, 1);
+  await t.env.committed({ tabId: t.tab().id, url: t.tab().url, transitionQualifiers: ["forward_back"] });
+  assert.deepEqual(t.page.footprint(), IDLE);
 });

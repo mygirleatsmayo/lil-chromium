@@ -3648,6 +3648,8 @@ test("an incognito lil is still one after the worker restarts, and nothing of it
   assert.deepEqual(await env.message({ action: "isEphemeral" }, sender(secret)), { ephemeral: true, incognito: true });
   assert.doesNotMatch(JSON.stringify(await env.chrome.storage.local.get(null)), /private\.example|incognito/i);
 
+  await env.committed({ tabId: secret.tabs[0].id, documentId: "private", url: secret.tabs[0].url });
+  assert.ok(env.journal().some((e) => e.files?.includes("overlay.js") && e.tabId === secret.tabs[0].id));
   const before = env.journal().length;
   await env.closeTab(secret.tabs[0].id);
   const focused = env.journal().slice(before).filter((e) => e.op === "windows.update" && e.update.focused);
@@ -3663,6 +3665,7 @@ test("an extension update gives every open lil its page side back, and no other 
   assert.match(napUrl, /sleep\.html/);
   await env.deliver({ type: "open", url: "https://awake.example/", left: 10, top: 10 });
   const awake = env.windows().find((w) => w.tabs[0].url === "https://awake.example/");
+  const extra = await env.chrome.tabs.create({ windowId: awake.id, active: false, url: "https://extra.example/" });
   await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
 
   // Chromium closes the extension's own pages, which leaves the lil a new tab.
@@ -3673,7 +3676,7 @@ test("an extension update gives every open lil its page side back, and no other 
   const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
   assert.deepEqual(
     injected.map((e) => [e.tabId, ...e.files]),
-    [[awake.tabs[0].id, "overlay.js"], [awake.tabs[0].id, "close-key.js"]]
+    [awake.tabs[0].id, extra.id].flatMap((id) => [[id, "close-key.js"], [id, "overlay.js"]])
   );
   assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
   assert.equal(env.registry()[String(napping.id)].slept, true);

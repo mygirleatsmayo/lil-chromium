@@ -342,16 +342,19 @@ const closingWindows = new Set();
 // The seed is a snapshot in flight: once a tab has been forgotten it is
 // dropped, as it could resurrect that tab as a phantom id.
 const windowTabs = new Map(); // windowId -> Set<tabId>
+const tabWindows = new Map(); // tabId -> windowId for webNavigation events
 let tabForgotten = false;
 
 function trackTab(windowId, tabId) {
   if (!windowTabs.has(windowId)) windowTabs.set(windowId, new Set());
   windowTabs.get(windowId).add(tabId);
+  tabWindows.set(tabId, windowId);
 }
 
 // Forget a tab; true when it was the last one the window held.
 function untrackTab(windowId, tabId) {
   tabForgotten = true;
+  tabWindows.delete(tabId);
   const ids = windowTabs.get(windowId);
   if (!ids) return false;
   ids.delete(tabId);
@@ -2629,10 +2632,12 @@ function updateLedger(tabId, change) {
 }
 
 async function tabIsInLil(tabId) {
-  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
-  if (!tab) return false;
-  await lilCreationSettled(tab.windowId);
-  return isEphemeralWindow(tab.windowId);
+  // A commit can wake the worker before its window snapshot arrives.
+  const windowId = tabWindows.get(tabId) ?? (await safe(chrome.tabs.get(tabId), "tabs.get commit"))?.windowId;
+  if (windowId === undefined) return false;
+  await lilCreationSettled(windowId);
+  if (tabWindows.has(tabId) && tabWindows.get(tabId) !== windowId) return false;
+  return isEphemeralWindow(windowId);
 }
 
 // The nap page takes the place of the page it covers, and waking puts that
@@ -3146,49 +3151,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// Put the overlay in a page that loaded without it. One already there keeps
-// running, and this does nothing.
-async function injectOverlay(tabId) {
-  const target = { tabId };
-  // The overlay must know that the page may already hold unsent text.
-  const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
-  await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
+// An adopted tab or a page that survived an update may already hold unsent
+// text. A fresh navigation targets the exact document, at document_idle.
+async function injectOverlay(target, pageInUse) {
+  if (pageInUse) {
+    const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
+    await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
+  }
   await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
 }
 
-// A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
-// keeps its page. So whenever that answer may have changed, have the page ask
-// again; asking, rather than being told, reuses the wait for a lil still being
-// created. Every move lands here: into a lil, out of it as a tab, a tab group
-// or a new window, and the browser's own.
-chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
-// A page open since before an extension update has no overlay to ask.
-chrome.tabs.onAttached.addListener((tabId) => {
-  void tabIsInLil(tabId).then((inLil) => inLil && injectOverlay(tabId));
-});
-// Back/forward can revive a cached page, which heard nothing while its tab moved.
-chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
-  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
-    sendToTab(tabId, { action: "recheckEphemeral" });
+// A move keeps the current page. Back/forward can also revive one that
+// missed the move. Ask any surviving scripts to stand down even if the
+// worker restarted and has no memory of injecting them.
+async function fitPage(tabId, commit) {
+  const restored = commit?.transitionQualifiers.includes("forward_back");
+  if (!(await tabIsInLil(tabId))) {
+    if (!commit || (restored && commit.frameId === 0)) sendToTab(tabId, { action: "recheckEphemeral" });
+    return;
   }
-});
 
-// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
-// and in the ones a tab brings along when it moves into a lil.
-async function watchCloseKey(tabId, documentId) {
-  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
-  if (windowId === undefined) return;
-  await lilCreationSettled(windowId);
-  if (!(await isEphemeralWindow(windowId))) return;
-  await injectCloseKey(documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true });
+  // ⌘W must work in every frame, even while the page is still loading.
+  const target = commit ? { tabId, documentIds: [commit.documentId] } : { tabId };
+  void injectCloseKey(!commit || (restored && commit.frameId === 0) ? { tabId, allFrames: true } : target);
+  if (commit && (commit.frameId !== 0 || !/^(https?|file):/.test(commit.url))) return;
+  await injectOverlay(target, !commit || restored);
 }
 
 // Rejects on the browser's own pages, where ⌘W stays the browser's.
 function injectCloseKey(target) {
   return safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
 }
-chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
-chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
+
+// Creating a lil can itself attach a tab. Never hold that event waiting for registration.
+chrome.webNavigation.onCommitted.addListener((details) => void fitPage(details.tabId, details));
+chrome.tabs.onAttached.addListener((tabId) => void fitPage(tabId));
 
 chrome.commands.onCommand.addListener(async (command) => {
   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");
@@ -3448,15 +3445,20 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 // verified: Chrome 159 headless on macOS 27, 2026-12-16 — on an unpacked reload
 // the swap is done by the time onInstalled fires.
 async function refitOpenLils() {
-  for (const [key, entry] of Object.entries(await getRegistry())) {
-    const windowId = Number(key);
-    const [tab] = (await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query refit")) || [];
-    if (!tab) continue;
-    if (!entry.slept) {
-      await injectOverlay(tab.id);
-      await injectCloseKey({ tabId: tab.id, allFrames: true });
-    } else if (!(await napDocumentMayRemain(windowId))) {
-      await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
+  await incognitoLilsLoaded;
+  const registry = await getRegistry();
+  const ids = [...Object.keys(registry).map(Number), ...incognitoLils.keys()];
+  for (const windowId of ids) {
+    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
+    const entry = registry[windowId];
+    for (const tab of tabs) {
+      if (entry?.slept && tab.active) {
+        if (!(await napDocumentMayRemain(windowId))) {
+          await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
+        }
+      } else {
+        await fitPage(tab.id);
+      }
     }
   }
 }
