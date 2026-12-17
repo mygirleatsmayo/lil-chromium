@@ -20,23 +20,24 @@ import LilShared
 ///
 /// Threading: this type is main-thread confined by contract. All public/private
 /// methods must be called on the main thread (the palette is UI code, so this
-/// holds naturally); the only work that leaves the main thread is the disk read
-/// and the URLSession request, both of which hop back to main before touching
-/// any cache state. NSCache itself is thread-safe regardless.
+/// holds naturally). Background disk and network work hops back to main before
+/// touching the in-memory caches.
 @MainActor
 final class FaviconCache {
 
     /// Fetches one URL and calls back on any queue. The seam tests replace.
     typealias Fetch = (URL, @escaping @Sendable (Data?, URLResponse?) -> Void) -> Void
 
+    private nonisolated static let directory = LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true)
+
     static let shared: FaviconCache = {
-        // URLSession with default config (respects system proxy/TLS).
-        let config = URLSessionConfiguration.default
+        // The PNG files already cache responses across launches.
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 8
-        config.requestCachePolicy = .returnCacheDataElseLoad
         let session = URLSession(configuration: config)
         return FaviconCache(
-            diskDir: LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true),
+            diskDir: directory,
             fetch: { url, done in
                 session.dataTask(with: url) { data, response, _ in done(data, response) }.resume()
             }
@@ -55,9 +56,9 @@ final class FaviconCache {
     /// every waiter gets its result, so a row built mid-fetch still fills in.
     private var waiters: [String: [(NSImage?) -> Void]] = [:]
 
-    /// When each host's last fetch failed. Rows ask again on every redraw, so
+    /// When each failed fetch can retry. Rows ask again on every redraw, so
     /// without this a dead network would be asked on every keystroke.
-    private var failures: [String: Date] = [:]
+    private let retryDates = NSCache<NSString, NSDate>()
     private static let retryAfter: TimeInterval = 60
 
     enum Source { case memory, disk, network }
@@ -66,6 +67,35 @@ final class FaviconCache {
         self.diskDir = diskDir
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
         fetchData = fetch
+        memory.countLimit = 250
+        memory.totalCostLimit = 8 * 1024 * 1024
+        retryDates.countLimit = memory.countLimit
+    }
+
+    /// Count the encoded data and estimate four bytes per decoded pixel.
+    /// Skip oversized images even if NSCache chooses to defer eviction.
+    private func remember(_ image: NSImage, for host: String, data: Data) {
+        let cost = image.representations.reduce(Double(data.count)) {
+            $0 + Double($1.pixelsWide) * Double($1.pixelsHigh) * 4
+        }
+        guard cost <= Double(memory.totalCostLimit) else { return }
+        memory.setObject(image, forKey: Self.key(host), cost: Int(cost))
+    }
+
+    /// Run once at launch. Only regular PNG files belong to this cache.
+    nonisolated static func trimDiskCache(in folder: URL = directory, keeping limit: Int = 500) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
+        ), files.count > limit else { return }
+        let icons = files.compactMap { file -> (url: URL, used: Date)? in
+            guard file.pathExtension == "png", let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, let date = values.contentModificationDate else { return nil }
+            return (file, date)
+        }
+        for icon in icons.sorted(by: { $0.used > $1.used }).dropFirst(limit) {
+            try? FileManager.default.removeItem(at: icon.url)
+        }
     }
 
     /// Return an image for `host`. Calls `completion` on the main thread with the
@@ -84,10 +114,15 @@ final class FaviconCache {
         if FileManager.default.fileExists(atPath: diskURL.path) {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let data = try? Data(contentsOf: diskURL)
+                // verified: reading a PNG on macOS 27 can leave its access date
+                // unchanged. Record disk hits for the next launch's trim.
+                if data != nil {
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskURL.path)
+                }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     if let data = data, let img = NSImage(data: data) {
-                        self.memory.setObject(img, forKey: Self.key(host))
+                        self.remember(img, for: host, data: data)
                         completion(img)
                     } else {
                         // Corrupt cache file → refetch.
@@ -100,7 +135,7 @@ final class FaviconCache {
         }
 
         // 3. Network fetch.
-        if let failed = failures[host], Date().timeIntervalSince(failed) < Self.retryAfter {
+        if let retry = retryDates.object(forKey: Self.key(host)), retry.timeIntervalSinceNow > 0 {
             completion(nil)
         } else {
             fetch(host: host, completion: completion)
@@ -111,6 +146,7 @@ final class FaviconCache {
     /// Drop a host's icon: a site removed from history leaves no trace here.
     func forget(_ host: String) {
         memory.removeObject(forKey: Self.key(host))
+        retryDates.removeObject(forKey: Self.key(host))
         try? FileManager.default.removeItem(at: diskPath(for: host))
     }
 
@@ -138,12 +174,12 @@ final class FaviconCache {
                     let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                     let img = NSImage(data: data)
                 else {
-                    self.failures[host] = Date()
+                    self.retryDates.setObject(NSDate(timeIntervalSinceNow: Self.retryAfter), forKey: Self.key(host))
                     callbacks.forEach { $0(nil) }
                     return
                 }
-                self.failures[host] = nil
-                self.memory.setObject(img, forKey: Self.key(host))
+                self.retryDates.removeObject(forKey: Self.key(host))
+                self.remember(img, for: host, data: data)
                 // Persist to disk off the main thread (best-effort).
                 DispatchQueue.global(qos: .utility).async {
                     try? data.write(to: diskURL, options: .atomic)
