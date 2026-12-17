@@ -705,7 +705,7 @@ async function handlePortMessage(msg) {
         appSuppliedPriorContext: normalizePriorContext(msg.priorContext),
       });
       if (msg.incognito) {
-        await openIncognitoLil(msg.url, msg.left, msg.top, msg.priorContext);
+        await openIncognitoLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
       } else {
         await openLil({ url: msg.url, left: msg.left, top: msg.top, appSuppliedPriorContext: msg.priorContext });
       }
@@ -1232,7 +1232,7 @@ async function createLil(spec, creation) {
     spec.priorContext !== undefined
       ? normalizePriorContext(spec.priorContext)
       : await capturePriorContext(spec.appSuppliedPriorContext);
-  if (!adopting && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
+  if (!adopting && !spec.incognito && (await fileAccessDenied(spec.url))) spec = fileAccessSpec(spec);
   const size = spec.size || (await getLastSize());
   const bounds = await clampBounds(spec.left, spec.top, size.width, size.height);
   const focus = spec.focus !== false;
@@ -1451,14 +1451,9 @@ function isFileAccessPageUrl(url) {
 }
 
 // The same lil, opened on the file-access page. The registry keeps the file
-// itself, so a restart after the toggle is on opens the file. Extension pages
-// cannot load in incognito windows ("spanning" mode), so an incognito lil's
-// page opens in a normal one: it never names the file and is not restored.
+// itself, so a restart after the toggle is on opens the file.
 function fileAccessSpec(spec) {
   const page = chrome.runtime.getURL("file-access.html");
-  if (spec.incognito) {
-    return { ...spec, url: page, incognito: false, registration: { ...spec.registration, expiry: "quit" } };
-  }
   return {
     ...spec,
     url: page + "?" + new URLSearchParams({ u: spec.url }),
@@ -1470,12 +1465,15 @@ function fileAccessSpec(spec) {
 // its own, so the page the user is on stays. Resolves to null on failure.
 async function navigateLil(tabId, windowId, url, label) {
   if (!(await fileAccessDenied(url))) return safe(chrome.tabs.update(tabId, { url }), label);
+  if (incognitoLils.has(windowId)) {
+    sendToTab(tabId, { action: "incognitoHint", reason: "file-access-disabled" });
+    return null;
+  }
   const { left, top } = await cascadeOrigin(windowId);
   return openLil({
     url,
     left,
     top,
-    incognito: incognitoLils.has(windowId),
     priorContext: { kind: "lil", windowId },
   });
 }
@@ -1504,32 +1502,15 @@ async function openExtensionDetails(lilWindowId) {
 // ===========================================================================
 // INCOGNITO LILS (v3).
 //
-// Gated on isAllowedIncognitoAccess(); if off, fall back to a NORMAL lil and
-// tell the content overlay to show a hint toast pointing at the toggle.
+// Never retry in a normal window. The caller owns the surface for failures.
 // ===========================================================================
 
-async function openIncognitoLil(url, left, top, appSuppliedPriorContext) {
-  if (typeof url !== "string" || !url) return null;
-  // A normal lil whose overlay surfaces the incognito-toggle hint.
-  const fallback = async () => {
-    const win = await openLil({ url, left, top, appSuppliedPriorContext });
-    if (win) queueIncognitoHint(win.id);
-    return win;
-  };
+async function openIncognitoLil(spec) {
   const allowed = await safe(chrome.extension.isAllowedIncognitoAccess(), "isAllowedIncognitoAccess");
-  if (!allowed) return fallback();
-  // A failed create means the toggle raced off (or worse) → normal fallback.
-  return (await openLil({ url, left, top, incognito: true, appSuppliedPriorContext })) || fallback();
-}
-
-// When we fall back to a normal lil in place of an incognito one, the overlay
-// asks for pending hints once it mounts (it can't receive a message before the
-// content script loads). We hold a one-shot per window id.
-const pendingIncognitoHints = new Set();
-function queueIncognitoHint(windowId) {
-  pendingIncognitoHints.add(windowId);
-  // Best-effort immediate push too, in case the overlay is already mounted.
-  broadcastToWindow(windowId, { action: "incognitoHint" });
+  if (allowed === false) return "incognito-disabled";
+  if (!allowed) return "failed";
+  if (await fileAccessDenied(spec.url)) return "file-access-disabled";
+  return (await openLil({ ...spec, incognito: true })) ? "opened" : "failed";
 }
 
 // Send a message to whatever tab currently occupies a lil window.
@@ -2671,29 +2652,24 @@ async function openLinkInNewLil(tab, url) {
   });
 }
 
-// Context-menu incognito: never load the URL into a normal lil. If Chromium
-// blocks incognito access, explain on the source page and leave the URL there.
+// Only a lil has a hoverbar. A normal tab gets a temporary notice with
+// just the failure reason in its address, never the link or file name.
 async function openLinkInIncognitoLil(tab, url) {
-  if (typeof url !== "string" || !url || !tab || tab.windowId === undefined) return null;
-  const explain = () => {
-    broadcastToWindow(tab.windowId, { action: "incognitoHint" });
-    return null;
-  };
-  const allowed = await safe(chrome.extension.isAllowedIncognitoAccess(), "isAllowedIncognitoAccess");
-  if (!allowed) return explain();
+  if (typeof url !== "string" || !url || tab?.windowId === undefined) return false;
   const { left, top } = await cascadeOrigin(tab.windowId);
   const fromLil = await isEphemeralWindow(tab.windowId);
-  const win =
-    (await openLil({
-      url,
-      left,
-      top,
-      incognito: true,
-      priorContext: fromLil
-        ? { kind: "lil", windowId: tab.windowId }
-        : { kind: "normal-window", windowId: tab.windowId },
-    })) || explain();
-  return win;
+  const priorContext = { kind: fromLil ? "lil" : "normal-window", windowId: tab.windowId };
+  const reason = await openIncognitoLil({ url, left, top, priorContext });
+  if (reason === "opened") return true;
+  if (fromLil) {
+    sendToTab(tab.id, { action: "incognitoHint", reason });
+  } else {
+    await openLil({
+      url: chrome.runtime.getURL("file-access.html?incognito=" + reason),
+      left, top, priorContext, registration: { expiry: "quit" },
+    });
+  }
+  return false;
 }
 
 // ===========================================================================
@@ -3199,22 +3175,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "reopenIncognito": {
-          // Caret-menu "Reopen in incognito lil": open same URL incognito, close current.
-          const url = msg.url || (sender && sender.tab ? sender.tab.url : "");
-          if (senderWindowId !== undefined) {
-            const { left, top } = await cascadeOrigin(senderWindowId);
-            await openIncognitoLil(url, left, top);
-            // windows.onRemoved deregisters it, after the incognito lil has
-            // inherited where this one came from.
-            await removeLil(senderWindowId, "windows.remove reopen");
-          }
-          sendResponse({ ok: true });
-          return;
-        }
-        case "pendingIncognitoHint": {
-          // Overlay polls on mount for a one-shot hint (fallback path).
-          const has = pendingIncognitoHints.delete(senderWindowId);
-          sendResponse({ hint: has });
+          const opened = await openLinkInIncognitoLil(sender.tab, msg.url || sender.tab?.url);
+          // Only a successful replacement inherits the original's prior context.
+          if (opened) await removeLil(senderWindowId, "windows.remove reopen");
+          sendResponse({ ok: opened });
           return;
         }
         case "wakeLil": {

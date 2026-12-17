@@ -390,15 +390,12 @@
 
     onWorkerMessage("bookmarksChanged", () => bar && bar.refresh());
 
-    // ---- Incognito notice: an incognito lil fell back to a normal one. ----
-    const showHint = () =>
-      withBar((bar) => bar.toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
-        action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
+    onWorkerMessage("incognitoHint", ({ reason }) => {
+      if (reason === "failed") return withBar((bar) => bar.toast("Couldn’t open an incognito lil. Try again."));
+      const setting = reason === "file-access-disabled" ? "Allow access to file URLs" : "Allow in Incognito";
+      withBar((bar) => bar.toast(`Turn on “${setting}” for Lil Chromium, then try again.`, {
+        action: { label: "Allow Access", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
       }));
-    onWorkerMessage("incognitoHint", showHint);
-    // Ask for one that was sent before this page could listen.
-    void send({ action: "pendingIncognitoHint" }).then((resp) => {
-      if (resp && resp.hint && !signal.aborted) showHint();
     });
 
     // ---- Click hint: which link a click followed, and whether with ⌘. ----

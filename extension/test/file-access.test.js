@@ -54,14 +54,21 @@ test("the registry keeps the file, so a restart with access on opens it", async 
   assert.equal(urlOf(lils(env).at(-1)), FILE);
 });
 
-test("an incognito file request explains in a normal lil that never holds the file", async () => {
+test("a denied incognito file opens neither the file nor a normal notice lil", async () => {
   const env = await bootDenied();
   await env.deliver({ type: "open", url: FILE, left: 10, top: 10, incognito: true });
-  const [page] = lils(env);
-  assert.equal(page.incognito, false, "extension pages cannot load in incognito");
-  assert.equal(urlOf(page), PAGE);
-  assert.equal(JSON.stringify(env.registry()).includes("index.html"), false);
-  assert.equal(env.registry()[page.id].expiry, "quit");
+  assert.deepEqual(lils(env), []);
+  assert.deepEqual(env.registry(), {});
+});
+
+test("typing a denied file in an incognito lil keeps the page and explains in its hoverbar", async () => {
+  const env = await bootDenied();
+  await env.deliver({ type: "open", url: "https://secret.example/", incognito: true });
+  const [source] = lils(env);
+  const reply = await env.message({ action: "navigate", url: FILE }, sender(source));
+  assert.deepEqual(lils(env).map(urlOf), ["https://secret.example/"]);
+  assert.equal(reply.ok, false);
+  assert.ok(env.journal().some((e) => e.op === "tabs.sendMessage" && e.message.reason === "file-access-disabled"));
 });
 
 test("a denied file opened from a lil leaves that lil's page alone", async () => {
@@ -120,8 +127,19 @@ function mountPage(query) {
   const sent = [];
   const chrome = { runtime: { sendMessage: (msg) => sent.push(structuredClone(msg)) } };
   vm.runInNewContext(read("file-access.js"), { document, chrome, URL, URLSearchParams, location: { search: query } });
-  return { file: document.getElementById("file"), allow: document.getElementById("allow"), sent };
+  return { document, file: document.getElementById("file"), allow: document.getElementById("allow"), sent };
 }
+
+test("a private link notice directs the user to the right setting only when access is off", () => {
+  const page = mountPage("?incognito=incognito-disabled");
+  assert.match(page.document.querySelector(".hint").textContent, /Allow in Incognito/);
+  assert.equal(page.file.hidden, true);
+  page.allow.click();
+  assert.deepEqual(page.sent, [{ action: "openExtensionDetails" }]);
+  const failed = mountPage("?incognito=failed");
+  assert.equal(failed.allow.hidden, true);
+  assert.match(failed.document.querySelector(".hint").textContent, /try again/i);
+});
 
 test("the page names the file, and its button asks the worker for the settings page", () => {
   const page = mountPage("?" + new URLSearchParams({ u: FILE }));

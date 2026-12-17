@@ -1002,61 +1002,43 @@ test("promote keeps the lil open when the handoff cannot reach the host", async 
   assert.ok(env.registry()[lil.id]);
 });
 
-test("a failed incognito context-menu create explains without opening the URL", async () => {
-  const env = await boot({ rejectWindowCreate: (opts) => !!opts.incognito });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
+for (const [reason, options] of [
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["failed", { rejectWindowCreate: (opts) => !!opts.incognito }],
+  ["file-access-disabled", { fileAccess: false }],
+]) {
+  const linkUrl = options.fileAccess === false ? "file:///private.txt" : "https://secret.example/";
+  test(`a normal tab gets a notice without the private address: ${reason}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    await env.installed();
+    const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
+    await env.clickMenu("open-link-incognito-lil", sender(normal).tab, { linkUrl });
+    const notices = env.windows().filter((w) => w.type === "popup");
+    assert.deepEqual(notices.map((w) => w.tabs[0].url), [env.chrome.runtime.getURL("file-access.html?incognito=" + reason)]);
+    assert.equal(env.registry()[notices[0].id].expiry, "quit");
+    assert.equal(JSON.stringify(env.registry()).includes(linkUrl), false);
+  });
 
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
+  test(`an incognito link from a lil explains in place: ${reason}`, async () => {
+    const env = await boot(options);
+    const source = await openTitledLil(env);
+    await env.installed();
+    await env.clickMenu("open-link-incognito-lil", sender(source).tab, { linkUrl });
+    assert.deepEqual(env.windows().map((w) => w.id), [source.id]);
+    assert.ok(journalHas(env, "tabs.sendMessage", (e) =>
+      e.tabId === source.tabs[0].id && e.message.action === "incognitoHint" && e.message.reason === reason));
+  });
+}
 
-  assert.equal(
-    env.windows().some((w) => w.tabs.some((t) => t.url === "https://secret.example/")),
-    false
-  );
-  assert.equal(env.windows().length, 1);
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-});
-
-test("Open link in incognito lil without access explains and does not de-privatize the URL", async () => {
+test("a failed Reopen in Incognito keeps the original lil and shows the setting there", async () => {
   const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
-
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
-
-  assert.equal(
-    env.windows().some((w) => w.tabs.some((t) => t.url === "https://secret.example/")),
-    false,
-    "the URL must not open in a normal lil"
-  );
-  assert.equal(env.windows().length, 1);
-  assert.equal(env.windows()[0].incognito, false);
-  assert.deepEqual(Object.keys(env.registry()), []);
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-});
-
-test("context-menu incognito explain does not leave a pending mount hint", async () => {
-  const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.installed();
-  const normal = await env.chrome.windows.create({ url: "https://mail.example/", type: "normal" });
-  const tab = { id: normal.tabs[0].id, windowId: normal.id, url: normal.tabs[0].url };
-
-  await env.clickMenu("open-link-incognito-lil", tab, { linkUrl: "https://secret.example/" });
-
-  assert.ok(
-    journalHas(env, "tabs.sendMessage", (e) => e.tabId === tab.id && e.message.action === "incognitoHint")
-  );
-  const pending = await env.message({ action: "pendingIncognitoHint" }, sender(env.windows()[0]));
-  assert.equal(pending.hint, false);
+  const source = await openTitledLil(env);
+  const reply = await env.message({ action: "reopenIncognito", url: source.tabs[0].url }, sender(source));
+  assert.deepEqual(env.windows().map((w) => w.id), [source.id]);
+  assert.equal(reply.ok, false);
+  assert.ok(journalHas(env, "tabs.sendMessage", (e) =>
+    e.tabId === source.tabs[0].id && e.message.reason === "incognito-disabled"));
 });
 
 test("Open link in incognito lil from a normal tab creates an unregistered incognito lil", async () => {
@@ -3844,19 +3826,18 @@ test("an incognito lil keeps its external predecessor in memory and restores it 
   assert.deepEqual(env.outgoing().at(-1), fixture("message-restore-focus"));
 });
 
-test("without incognito access the incognito path falls back to a normal lil and hints why", async () => {
-  const env = await boot({ incognitoAllowed: false });
-  await env.deliver(fixture("message-context"));
-  await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
-
-  const wins = env.windows();
-  assert.equal(wins.length, 1);
-  assert.equal(wins[0].incognito, false);
-  assert.ok(env.registry()[String(wins[0].id)], "the fallback lil is a normal, registered lil");
-  assert.ok(journalHas(env, "tabs.sendMessage", (e) => e.message.action === "incognitoHint"));
-  const pending = await env.message({ action: "pendingIncognitoHint" }, sender(wins[0]));
-  assert.equal(pending.hint, true);
-});
+for (const [reason, options] of [
+  ["incognito-disabled", { incognitoAllowed: false }],
+  ["failed", { rejectWindowCreate: (opts) => !!opts.incognito }],
+]) {
+  test(`a private link never falls back to a normal lil: ${reason}`, async () => {
+    const env = await boot(options);
+    await env.deliver(fixture("message-context"));
+    await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
+    assert.deepEqual(env.windows(), []);
+    assert.deepEqual(env.registry(), {});
+  });
+}
 
 test("a failed lil creation registers nothing", async () => {
   // Fresh-lil path: the window never opens.
@@ -3874,18 +3855,6 @@ test("a failed lil creation registers nothing", async () => {
   await env.clickMenu("send-to-lil", { id: 4242, windowId: normal.id, url: "https://mail.example/" });
   assert.equal(env.windows().some((w) => w.type === "popup"), false);
   assert.deepEqual(Object.keys(env.registry()), [], "no registry entry for an adoption that failed");
-});
-
-test("a failed incognito creation falls back to exactly one registered normal lil", async () => {
-  const env = await boot({ rejectWindowCreate: (opts) => !!opts.incognito });
-  await env.deliver(fixture("message-context"));
-  await env.deliver({ type: "open", url: "https://private.example/", incognito: true, left: 10, top: 10 });
-
-  const wins = env.windows();
-  assert.equal(wins.length, 1);
-  assert.equal(wins[0].incognito, false);
-  assert.deepEqual(Object.keys(env.registry()), [String(wins[0].id)]);
-  assert.ok(journalHas(env, "tabs.sendMessage", (e) => e.message.action === "incognitoHint"));
 });
 
 test("geometry maintenance never requests focus", async () => {

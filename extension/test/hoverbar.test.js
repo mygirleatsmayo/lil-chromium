@@ -120,8 +120,12 @@ test("Copy URL in the menu copies the address and says so", async () => {
 });
 
 test("a toast with an action stays for seven seconds, and waits while the pointer is on it", async () => {
-  const page = await mount({ pendingIncognitoHint: { hint: true } });
+  const page = await mount();
+  for (const receive of page.chrome.runtimeListeners) receive({ action: "incognitoHint", reason: "incognito-disabled" });
+  await page.flush();
   const toast = page.root.querySelector(".toast");
+  assert.match(toast.textContent, /Allow in Incognito/);
+  assert.equal(toast.querySelector("button").textContent, "Allow Access");
   const over = (type) => toast.dispatchEvent(new page.window.MouseEvent(type));
   await page.clock.advance(6000);
   over("mouseenter");
