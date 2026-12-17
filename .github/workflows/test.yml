@@ -49,3 +49,23 @@ jobs:
       - run: node scripts/check-version.mjs "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+
+  # The pattern lives in a secret, so the repo never holds the data it guards.
+  # Output names files and commits only: a match never reaches the public log.
+  owner-pii:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # commit messages back to the base
+      - run: |
+          if [ -z "$PATTERN" ]; then echo "::error::The OWNER_PII secret is unset."; exit 1; fi
+          files=$( (git grep -Iil -E "$PATTERN" || true) | paste -sd ' ' -)
+          commits=$( ([ -z "$BASE" ] || git log --format=%h -i -E --grep="$PATTERN" "$BASE..HEAD") | paste -sd ' ' -)
+          if [ -n "$files$commits" ]; then
+            echo "::error::Personal data in public text. Files: ${files:-none}. Commit messages: ${commits:-none}."
+            exit 1
+          fi
+        env:
+          PATTERN: ${{ secrets.OWNER_PII }}
+          BASE: ${{ github.event.pull_request.base.sha }}
