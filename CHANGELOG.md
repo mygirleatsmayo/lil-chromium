@@ -33,6 +33,7 @@
 - **Five Settings panes**: General, Palette, Lils, Lil Nap, and About.
 - The menu-bar menu shows whether your browser is connected and gives you a one-click fix when it isn't.
 - **The Fallback browser setting is gone.** If no browser relay is up, links open as normal tabs in your primary browser.
+- The helper that connects your browser uses about 4 MB of memory, down from 31 MB with a long history. Settings and links to another browser open faster from a lil.
 - Local files blocked by the browser's extension settings now open a page with an **Allow Access** button.
 - **Fewer surprises after an extension restart or update.** Links still open, open lils keep their hoverbar, and a lil with unsent text stays awake.
 
