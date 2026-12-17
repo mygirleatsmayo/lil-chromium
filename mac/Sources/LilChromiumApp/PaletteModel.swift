@@ -302,9 +302,9 @@ final class PaletteModel {
     func removal(of row: PaletteRow) -> PaletteRemoval? {
         guard row.kind == .history, let source,
               let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
-        let pages = index.pages(of: entry).filter { !removed.pages.contains($0) }
+        let pages = index.pages(of: entry).filter { !removed.contains($0) }
         return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
-                              pages: Set(pages), urls: index.urls(of: pages), browser: source)
+                              pages: Set(pages.map(\.pageKey)), urls: pages.flatMap(index.urls), browser: source)
     }
 
     /// The removal Undo takes back now.
@@ -499,12 +499,7 @@ final class PaletteModel {
         let trimmed = query.trimmingWhitespace()
 
         if trimmed.isEmpty {
-            let origins = switch config.opening {
-            case .frecent: index.origins
-            case .recent: index.originsByLastVisit
-            case .mostVisited: index.originsByVisits
-            case .empty: [Ranking.Entry]()
-            }
+            let origins = index.origins(orderedBy: config.opening)
             return PaletteResults(
                 rows: origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow),
                 autocompleteOrigin: nil
@@ -537,7 +532,7 @@ final class PaletteModel {
         let typed = trimmed.lowercased()
         return PaletteResults(
             rows: rows,
-            autocompleteOrigin: (namedOrigin ?? firstOrigin { $0.text.hasPrefix(typed) })?.origin
+            autocompleteOrigin: (namedOrigin ?? index.firstOrigin(without: removed) { $0.text.hasPrefix(typed) })?.origin
         )
     }
 
@@ -549,12 +544,7 @@ final class PaletteModel {
     /// against visited URLs the same way (`HistoryURLProvider::VisitClassifier`).
     private func origin(named text: String) -> Ranking.Entry? {
         let text = text.lowercased()
-        return firstOrigin { $0.text == text }
-    }
-
-    /// The most frecent origin, not removed, that `matches`.
-    private func firstOrigin(where matches: (Ranking.Origin) -> Bool) -> Ranking.Entry? {
-        index.origins.first { matches($0.origin) && !removed.contains($0) }
+        return index.firstOrigin(without: removed) { $0.text == text }
     }
 
     // MARK: - Row builders
@@ -573,7 +563,7 @@ final class PaletteModel {
 
     /// The origin row for `origin`, as ranking would show it.
     private func originRow(for origin: Ranking.Origin) -> PaletteRow? {
-        firstOrigin { $0 == origin }.map(historyRow)
+        index.firstOrigin(without: removed) { $0 == origin }.map(historyRow)
     }
 
     private func settingsRow() -> PaletteRow {

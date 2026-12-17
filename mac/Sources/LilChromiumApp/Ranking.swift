@@ -49,12 +49,12 @@ enum Ranking {
     /// A row history can give: a page, or an origin.
     struct Entry {
         let title: String
-        /// The page's own title, empty if it has none. Queries match this one;
-        /// `title` may be a stand-in that only labels the row.
-        fileprivate let ownTitle: String
         let url: String
         let origin: Origin
         let isOrigin: Bool
+        /// A label borrowed from another page or the URL isn't searchable.
+        fileprivate let hasOwnTitle: Bool
+        fileprivate var ownTitle: String { hasOwnTitle ? title : "" }
         /// `URLParts.pageKey` of `url`.
         let pageKey: String
         let frecency: Double
@@ -74,51 +74,64 @@ enum Ranking {
         fileprivate let entries: [Entry]
         /// What a query is matched against, entry by entry.
         fileprivate let text: SearchText
-        /// The origins alone, most frecent first.
-        let origins: [Entry]
-        /// The same origins by last visit, then by visit count (issue #45).
-        let originsByLastVisit: [Entry]
-        let originsByVisits: [Entry]
-        /// Every URL history holds for a page, by `pageKey`, and every page of
-        /// an origin: what removing a row deletes (issue #57).
-        fileprivate let urlsByPage: [String: [String]]
-        fileprivate let pagesByOrigin: [Origin: [String]]
+        /// Three orders for the same origin rows (issue #45).
+        private let frecent, recent, mostVisited: [Int]
+        /// Only pages with multiple spellings need a list for removal (#57).
+        private let variants: [String: [String]]
 
-        static let empty = HistoryIndex(entries: [], visits: [:], urlsByPage: [:], pagesByOrigin: [:])
+        static let empty = HistoryIndex(entries: [], visits: [:], variants: [:])
 
-        fileprivate init(entries: [Entry], visits: [Origin: (last: Double, count: Int)],
-                         urlsByPage: [String: [String]], pagesByOrigin: [Origin: [String]]) {
-            self.entries = entries.sorted(by: Entry.isBefore)
-            self.text = SearchText(self.entries)
-            let origins = self.entries.filter(\.isOrigin)
-            self.origins = origins
-            self.urlsByPage = urlsByPage
-            self.pagesByOrigin = pagesByOrigin
+        fileprivate init(entries: [Entry], visits: [Origin: OriginVisits], variants: [String: [String]]) {
+            self.entries = entries
+            self.text = SearchText(entries)
+            self.variants = variants
 
             // `sorted` is stable, so equal origins stay most frecent first.
-            func sorted(by value: ((last: Double, count: Int)) -> Double) -> [Entry] {
-                origins.map { ($0, visits[$0.origin].map(value) ?? 0) }
+            let origins = entries.indices.filter { entries[$0].isOrigin }
+            func sorted(by value: (OriginVisits) -> Double) -> [Int] {
+                origins.map { ($0, visits[entries[$0].origin].map(value) ?? 0) }
                     .sorted { $0.1 > $1.1 }
                     .map(\.0)
             }
-            self.originsByLastVisit = sorted { $0.last }
-            self.originsByVisits = sorted { Double($0.count) }
+            frecent = origins
+            recent = sorted { $0.last }
+            mostVisited = sorted { Double($0.count) }
         }
 
-        /// The pages `entry` stands for, as page keys: every page of an
-        /// origin, or the page itself.
-        func pages(of entry: Entry) -> [String] {
-            entry.isOrigin ? pagesByOrigin[entry.origin] ?? [] : [entry.pageKey]
+        var origins: some RandomAccessCollection<Entry> { origins(orderedBy: .frecent) }
+
+        /// On each keystroke, copy only the matching row.
+        func firstOrigin(without removed: Removed, where matches: (Origin) -> Bool) -> Entry? {
+            for i in frecent where matches(entries[i].origin) && !removed.contains(entries[i]) {
+                return entries[i]
+            }
+            return nil
         }
 
-        /// Every URL history holds for `pages`.
-        func urls(of pages: [String]) -> [String] {
-            pages.flatMap { urlsByPage[$0] ?? [] }
+        func origins(orderedBy order: PaletteOpening) -> some RandomAccessCollection<Entry> {
+            let indices = switch order {
+            case .frecent: frecent
+            case .recent: recent
+            case .mostVisited: mostVisited
+            case .empty: [Int]()
+            }
+            return indices.lazy.map { entries[$0] }
+        }
+
+        /// Only removal needs the pages grouped by origin.
+        func pages(of entry: Entry) -> [Entry] {
+            guard entry.isOrigin else { return [entry] }
+            return entries.filter { !$0.isOrigin && $0.origin == entry.origin }
+        }
+
+        func urls(of page: Entry) -> [String] {
+            variants[page.pageKey] ?? [page.url]
         }
 
         /// The entry whose row opens `url`.
         func entry(opening url: String, isOrigin: Bool) -> Entry? {
-            (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
+            if isOrigin { return origins.first { $0.url == url } }
+            return entries.first { !$0.isOrigin && $0.url == url }
         }
     }
 
@@ -132,7 +145,13 @@ enum Ranking {
 
         init(pages: Set<String>, from removedOrigins: Set<Origin>, in index: HistoryIndex) {
             self.pages = pages
-            origins = removedOrigins.filter { index.pagesByOrigin[$0]?.allSatisfy(pages.contains) ?? true }
+            origins = removedOrigins
+            for entry in index.entries {
+                if origins.isEmpty { break }
+                if !entry.isOrigin && origins.contains(entry.origin) && !pages.contains(entry.pageKey) {
+                    origins.remove(entry.origin)
+                }
+            }
         }
 
         func contains(_ entry: Entry) -> Bool {
@@ -140,74 +159,77 @@ enum Ranking {
         }
     }
 
-    /// One history item, parsed.
-    private struct Visited {
-        let item: HistoryItem
-        let parts: URLParts
-        let frecency: Double
+    /// The first visit supplies the origin's spelling and opening URL.
+    fileprivate struct OriginVisits {
+        let origin: Origin
+        let url: String
+        var title = ""
+        var frecency = 0.0
+        var last = 0.0
+        var count = 0
     }
 
     static func buildIndex(items: [HistoryItem], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> HistoryIndex {
         // Best first, in an order that depends on nothing but the items: the
         // first item of a page or origin is its most frecent, ties going to the
         // most recent visit, then the URL.
-        let visited = items.compactMap { item -> Visited? in
-            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { return nil }
-            return Visited(item: item, parts: parts, frecency: frecency(of: item, nowMs: nowMs))
-        }.sorted { a, b in
+        let visited = items.map { (item: $0, frecency: frecency(of: $0, nowMs: nowMs)) }.sorted { a, b in
             if a.frecency != b.frecency { return a.frecency > b.frecency }
             if a.item.lastVisitTime != b.item.lastVisitTime { return a.item.lastVisitTime > b.item.lastVisitTime }
             return a.item.url < b.item.url
         }
 
-        var pages: [String: Visited] = [:]
-        var origins: [Origin: (best: Visited, title: String, frecency: Double)] = [:]
-        var visits: [Origin: (last: Double, count: Int)] = [:]
-        var urlsByPage: [String: [String]] = [:]
-        var pagesByOrigin: [Origin: [String]] = [:]
-        for visit in visited {
-            if urlsByPage[visit.parts.pageKey] == nil {
-                pagesByOrigin[visit.parts.origin, default: []].append(visit.parts.pageKey)
-            }
-            urlsByPage[visit.parts.pageKey, default: []].append(visit.item.url)
-            let before = visits[visit.parts.origin] ?? (last: 0, count: 0)
-            visits[visit.parts.origin] = (last: max(before.last, visit.item.lastVisitTime),
-                                          count: before.count + visit.item.visitCount)
-            // One row per page: its most visited entry (issue #51).
-            if visit.item.visitCount > pages[visit.parts.pageKey]?.item.visitCount ?? -1 {
-                pages[visit.parts.pageKey] = visit
-            }
-            var origin = origins[visit.parts.origin] ?? (best: visit, title: "", frecency: 0)
-            if origin.title.isEmpty { origin.title = visit.item.title }
+        var pages: [String: (item: HistoryItem, origin: Origin, frecency: Double)] = [:]
+        pages.reserveCapacity(visited.count)
+        var origins: [Origin: OriginVisits] = [:]
+        var variants: [String: [String]] = [:]
+        for (item, score) in visited {
+            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { continue }
+            var site = origins[parts.origin] ?? OriginVisits(origin: parts.origin, url: parts.originURL)
+            site.last = max(site.last, item.lastVisitTime)
+            site.count += item.visitCount
+            if site.title.isEmpty { site.title = item.title }
             // Adapted: Firefox scores an origin as its typed pages' average
             // times the days it was typed on
             // (`#recalculateSomeOriginsFrecencies`,
             // `PlacesFrecencyRecalculator.sys.mjs`). History doesn't give those
             // days, so the pages are added up instead.
-            origin.frecency += visit.frecency
-            origins[visit.parts.origin] = origin
+            site.frecency += score
+            origins[site.origin] = site
+
+            // Share the URL's storage for canonical keys and the site's host
+            // strings across all its pages.
+            let key = parts.pageKey == item.url ? item.url : parts.pageKey
+            if let previous = pages[key] {
+                variants[key, default: [previous.item.url]].append(item.url)
+                // One row per page: its most visited entry (issue #51).
+                guard item.visitCount > previous.item.visitCount else { continue }
+            }
+            pages[key] = (item, site.origin, score)
         }
 
-        let pageEntries = pages.map { key, page in
-            Entry(title: page.item.title.isEmpty ? page.item.url : page.item.title, ownTitle: page.item.title,
-                  url: page.item.url, origin: page.parts.origin, isOrigin: false, pageKey: key,
-                  frecency: page.frecency)
-        }
-        let originEntries = origins.map { key, origin in
+        var entries: [Entry] = []
+        entries.reserveCapacity(pages.count + origins.count)
+        for site in origins.values {
             // The row opens the most frecent page with its path removed, so its
             // scheme, host and port come from history, never assumed (#54).
-            let url = origin.best.parts.originURL
-            let rootKey = pageKey(url)
+            let rootKey = pageKey(site.url)
             let rootTitle = pages[rootKey]?.item.title ?? ""
-            let title = [rootTitle, origin.title, capitalizedHost(key.host)].first { !$0.isEmpty } ?? ""
+            let title = [rootTitle, site.title, capitalizedHost(site.origin.host)].first { !$0.isEmpty } ?? ""
             // The row is the origin's root page, so it matches as that page. A
             // title borrowed from another page only labels it; matching on it
             // would list the origin for words that page alone has.
-            return Entry(title: title, ownTitle: rootTitle, url: url, origin: key, isOrigin: true,
-                         pageKey: rootKey, frecency: origin.frecency)
+            entries.append(Entry(title: title, url: site.url, origin: site.origin, isOrigin: true,
+                                 hasOwnTitle: !rootTitle.isEmpty, pageKey: rootKey, frecency: site.frecency))
         }
-        return HistoryIndex(entries: originEntries + pageEntries, visits: visits,
-                            urlsByPage: urlsByPage, pagesByOrigin: pagesByOrigin)
+        for (key, page) in pages {
+            let item = page.item
+            entries.append(Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
+                                 origin: page.origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
+                                 pageKey: key, frecency: page.frecency))
+        }
+        entries.sort(by: Entry.isBefore)
+        return HistoryIndex(entries: entries, visits: origins, variants: variants)
     }
 
     // MARK: - Frecency
@@ -276,21 +298,40 @@ enum Ranking {
         /// For each byte, whether a word starts there (`isOnBoundary`,
         /// `SQLFunctions.cpp`): anywhere but at a lowercase a–z after a letter.
         /// So `Hub` starts a word in `GitHub`, and `hub` in `github` doesn't.
-        private var startsWord: [Bool] = []
+        private var wordStarts: [UInt64] = []
         /// Where each entry's title starts, then the end of the last entry.
-        private var starts = [0]
+        /// A history reply is capped at 64 MiB, well within 32-bit offsets.
+        private var starts: [UInt32] = [0]
 
         /// Firefox searches the first 255 characters of a title and of a URL
         /// (`MAX_CHARS_TO_SEARCH_THROUGH`).
         init(_ entries: [Entry]) {
-            for entry in entries {
-                for field in [entry.ownTitle, SearchText.withoutEscapesOrScheme(entry.url)] {
-                    append(String(field.unicodeScalars.prefix(255)))
-                    bytes.append(0)
-                    startsWord.append(true)
-                }
-                starts.append(bytes.count)
+            // Estimate before stripping schemes, decoding escapes and folding.
+            let estimate = entries.reduce(0) {
+                $0 + min($1.ownTitle.utf8.count, 255) + min($1.url.utf8.count, 255) + 2
             }
+            bytes.reserveCapacity(estimate)
+            wordStarts.reserveCapacity((estimate + 63) / 64)
+            starts.reserveCapacity(entries.count + 1)
+            for entry in entries {
+                appendField(entry.ownTitle)
+                appendField(Self.withoutEscapesOrScheme(entry.url))
+                starts.append(UInt32(bytes.count))
+            }
+            // Keep only the used bytes for the lifetime of the snapshot.
+            bytes = bytes.withUnsafeBufferPointer { Array($0) }
+        }
+
+        private mutating func appendField(_ field: String) {
+            append(field.utf8.count <= 255 ? field : String(field.unicodeScalars.prefix(255)))
+            appendByte(0, startsWord: true)
+        }
+
+        private mutating func appendByte(_ byte: UInt8, startsWord: Bool) {
+            let offset = bytes.count
+            if offset % 64 == 0 { wordStarts.append(0) }
+            if startsWord { wordStarts[offset / 64] |= 1 << (offset % 64) }
+            bytes.append(byte)
         }
 
         /// The strings a row must contain: each typed word, or the whole text
@@ -314,7 +355,7 @@ enum Ranking {
         /// Percent-decoded, if that gives valid text, and without `http://`,
         /// `https://` or `ftp://` (`fixupURISpec`, `SQLFunctions.cpp`).
         private static func withoutEscapesOrScheme(_ url: String) -> String {
-            let decoded = url.removingPercentEncoding ?? url
+            let decoded = url.utf8.contains(UInt8(ascii: "%")) ? (url.removingPercentEncoding ?? url) : url
             for scheme in ["https://", "http://", "ftp://"] where decoded.hasPrefix(scheme) {
                 return String(decoded.dropFirst(scheme.count))
             }
@@ -334,12 +375,11 @@ enum Ranking {
                 let starts = !(isLowercase && afterLetter)
                 afterLetter = isLowercase || isUppercase
                 if scalar.isASCII {
-                    bytes.append(UInt8(scalar.value) | (isUppercase ? 0x20 : 0))
-                    startsWord.append(starts)
+                    appendByte(UInt8(scalar.value) | (isUppercase ? 0x20 : 0), startsWord: starts)
                 } else {
-                    let lowercased = scalar.properties.lowercaseMapping.utf8
-                    bytes += lowercased
-                    startsWord += lowercased.map { _ in starts }
+                    for byte in scalar.properties.lowercaseMapping.utf8 {
+                        appendByte(byte, startsWord: starts)
+                    }
                 }
             }
         }
@@ -355,9 +395,9 @@ enum Ranking {
             var agreeing = 0
             while agreeing < terms.count {
                 for term in terms where agreeing < terms.count {
-                    guard let offset = firstOffset(of: term, in: starts[entry]..<bytes.count) else { return nil }
-                    if offset >= starts[entry + 1] {
-                        repeat { entry += 1 } while offset >= starts[entry + 1]
+                    guard let offset = firstOffset(of: term, in: Int(starts[entry])..<bytes.count) else { return nil }
+                    if offset >= Int(starts[entry + 1]) {
+                        repeat { entry += 1 } while offset >= Int(starts[entry + 1])
                         agreeing = 0
                     }
                     agreeing += 1
@@ -367,9 +407,9 @@ enum Ranking {
         }
 
         private func startsWord(_ term: [UInt8], in entry: Int) -> Bool {
-            var rest = starts[entry]..<starts[entry + 1]
+            var rest = Int(starts[entry])..<Int(starts[entry + 1])
             while let offset = firstOffset(of: term, in: rest) {
-                if startsWord[offset] { return true }
+                if wordStarts[offset / 64] & (1 << (offset % 64)) != 0 { return true }
                 rest = offset + 1..<rest.upperBound
             }
             return false

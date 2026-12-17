@@ -27,6 +27,7 @@
 - Pages outside lils load far less script: 14 KB instead of 48 KB.
 
 ### App
+- **Uses far less memory** with a long history, and keeps at most 500 site icons on disk.
 - **Needs macOS 26 or later.** Settings, Welcome, and the menus now have the current macOS look.
 - **New icons** for the app, the extension, and the menu bar, drawn from the napping lil.
 - A **Welcome** window opens on first run and shows each setup step with its live status.

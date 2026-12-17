@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         LilPaths.ensureStateDir()
+        DispatchQueue.global(qos: .utility).async { FaviconCache.trimDiskCache() }
 
         // First-run detection must happen BEFORE we scan+write config, since
         // the scan creates config.json.
