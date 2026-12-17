@@ -84,6 +84,7 @@ for (const [label, dest, extra] of [
     await t.sendToLil();
     // Leave with the bar revealed and a suggestions query waiting.
     t.page.key(t.page.window, "l", { metaKey: true });
+    await t.page.flush();
     type(t.page, t.page.addr, "git");
 
     await t.promote(dest, extra);

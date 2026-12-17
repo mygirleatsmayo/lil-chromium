@@ -76,8 +76,7 @@
     const { signal } = lil;
     startFormDirtyTracking(signal, check > 1 || !!window.__lilChromiumPageInUse);
     startInteractionReporting(signal);
-    await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
-    if (!signal.aborted) mountUI(signal);
+    mountUI(signal);
   }
 
   // =========================================================================
@@ -267,7 +266,17 @@
     };
     let back = { rows: [], more: false }; // the Back menu, as last heard
     let bar = null;
-    const hoverbar = () => (bar ||= createHoverbar({ signal, send, context, back }));
+    const loadFiles = () => (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+    async function withBar(use) {
+      if (typeof createHoverbar !== "function") await loadFiles();
+      if (signal.aborted || !reachesWorker()) return;
+      if (typeof createHoverbar !== "function") {
+        hoverbarFiles = null; // retry a failed injection on the next request
+        return;
+      }
+      bar ||= createHoverbar({ signal, send, context, back });
+      use(bar);
+    }
 
     // ---- Context. The worker pushes a replaced one to every live lil
     // (issue #12): style, tint, names and the reveal zone apply at once. ----
@@ -293,8 +302,10 @@
         if (near === nearTop) return;
         nearTop = near;
         clearTimeout(revealTimer);
-        if (near) revealTimer = setTimeout(() => reachesWorker() && hoverbar().setPointerNear(true), REVEAL_DELAY_MS);
-        else if (bar) bar.setPointerNear(false);
+        if (near) {
+          void loadFiles(); // overlap injection with the pointer's dwell time
+          revealTimer = setTimeout(() => withBar((bar) => bar.setPointerNear(nearTop)), REVEAL_DELAY_MS);
+        } else if (bar) bar.setPointerNear(false);
       },
       { capture: true, signal }
     );
@@ -308,7 +319,7 @@
         if ((key !== "l" && key !== "o") || !reachesWorker()) return;
         e.preventDefault();
         e.stopPropagation();
-        if (key === "l") hoverbar().editAddress();
+        if (key === "l") void withBar((bar) => bar.editAddress());
         else void send({ action: "promote", dest: "primary" });
       },
       { capture: true, signal }
@@ -320,7 +331,7 @@
         if (e.key.toLowerCase() !== "d" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
         if (!reachesWorker()) return;
         e.preventDefault();
-        hoverbar().bookmarkPage();
+        void withBar((bar) => bar.bookmarkPage());
       },
       { signal }
     );
@@ -385,9 +396,9 @@
 
     // ---- Incognito notice: an incognito lil fell back to a normal one. ----
     const showHint = () =>
-      hoverbar().toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
+      withBar((bar) => bar.toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
         action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
-      });
+      }));
     onWorkerMessage("incognitoHint", showHint, signal);
     // Ask for one that was sent before this page could listen.
     void send({ action: "pendingIncognitoHint" }).then((resp) => {

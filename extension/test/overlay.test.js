@@ -44,6 +44,7 @@ test("Command+L reveals and focuses the address field when mouse reveal is disab
   assert.equal(page.bar, null);
 
   page.key(page.window, "l", { metaKey: true });
+  await page.flush();
   assert.equal(page.bar.classList.contains("show"), true);
   assert.equal(page.root.activeElement === page.addr, true);
   assert.equal(page.addr.classList.contains("hidden"), false);
