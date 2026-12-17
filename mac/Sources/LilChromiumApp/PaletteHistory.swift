@@ -25,6 +25,11 @@ final class PaletteHistory {
     private let delete: @Sendable ([String], String) async throws -> Void
     private var undoTimer: Task<Void, Never>?
 
+    /// The open palette, and whether another app or window has taken the
+    /// keyboard from it since it last had it.
+    private weak var palette: NSPanel?
+    private var userLeft = false
+
     init(model: PaletteModel,
          fetch: @escaping @Sendable (RelayClient.HistoryCursor?) async throws -> RelayClient.HistoryWindow = {
              try await RelayClient.historyWindow(after: $0)
@@ -39,13 +44,32 @@ final class PaletteHistory {
 
     /// The nonactivating panel can stay open while history is cleared elsewhere.
     /// Start watching after it first becomes key, since show() already refreshes.
-    func watchForReturn(to panel: NSPanel) {
+    func watchForReturn(to palette: NSPanel) {
+        stopWatching()
+        self.palette = palette
         let center = NotificationCenter.default
-        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        center.addObserver(self, selector: #selector(returned), name: NSWindow.didBecomeKeyNotification, object: panel)
+        center.addObserver(self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(paletteBecameKey), name: NSWindow.didBecomeKeyNotification, object: palette)
     }
 
-    @objc private func returned() {
+    private func stopWatching() {
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        palette = nil
+        userLeft = false
+    }
+
+    /// The ⌘K panel is the palette's child exactly while it should have the
+    /// keyboard, so only a loss from the topmost of the two goes outside.
+    @objc private func windowResignedKey(_ note: Notification) {
+        guard let palette, note.object as? NSWindow === palette.childWindows?.last ?? palette else { return }
+        userLeft = true
+    }
+
+    @objc private func paletteBecameKey() {
+        guard userLeft else { return }
+        userLeft = false
         refresh()
         onChange?() // hide unconfirmed rows and supersede any pending ranking
     }
@@ -134,7 +158,7 @@ final class PaletteHistory {
     /// The palette closed: Undo is gone with it, and so is a failure that was
     /// on show.
     func paletteClosed() {
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        stopWatching()
         failure = nil
         deleteRemoved()
     }

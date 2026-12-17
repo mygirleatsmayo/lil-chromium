@@ -155,18 +155,37 @@ struct PaletteRemovalTests {
 }
 
 struct PaletteHistoryTests {
-    @Test("Returning to the palette hides rows deleted in another window before a new reply arrives")
-    @MainActor func returningToPalette() {
+    @Test("Only a return from outside the palette hides rows until a new reply arrives", arguments: [
+        (leaving: false, menuOpen: true, confirmed: true),
+        (leaving: true, menuOpen: false, confirmed: false),
+        (leaving: true, menuOpen: true, confirmed: false),
+    ])
+    @MainActor func returningToPalette(leaving: Bool, menuOpen: Bool, confirmed: Bool) {
         let model = model()
         let history = PaletteHistory(model: model, fetch: { _ in
             RelayClient.HistoryWindow(browser: "helium", result: .init(id: "empty", items: []))
         })
-        let panel = NSPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
-        history.watchForReturn(to: panel)
+        let makePanel = { NSPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true) }
+        let (palette, menu) = (makePanel(), makePanel())
+        func post(_ name: Notification.Name, _ window: NSWindow) {
+            NotificationCenter.default.post(name: name, object: window)
+        }
+        history.watchForReturn(to: palette)
         defer { history.paletteClosed() }
-        #expect(titles(model, "page").contains("Page A"))
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
-        #expect(titles(model, "page").contains("Page A") == false)
+
+        if menuOpen {   // ⌘K takes the keyboard from the palette
+            palette.addChildWindow(menu, ordered: .above)
+            post(NSWindow.didResignKeyNotification, palette)
+            post(NSWindow.didBecomeKeyNotification, menu)
+        }
+        if leaving { post(NSWindow.didResignKeyNotification, menuOpen ? menu : palette) }
+        if menuOpen {
+            palette.removeChildWindow(menu)
+            if !leaving { post(NSWindow.didResignKeyNotification, menu) }
+        }
+        post(NSWindow.didBecomeKeyNotification, palette)
+
+        #expect(titles(model, "page").contains("Page A") == confirmed)
     }
 
     @Test("The palette hides unconfirmed rows, merges only its own window and resets on a window change",
