@@ -1,24 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { versionNameProblem } from "./check-version-name.mjs";
+import { versionProblem } from "./check-version.mjs";
 
-const check = (before, after, extensionChanged = true) => versionNameProblem({ before, after, extensionChanged });
+const build = (version, version_name) => ({ version, version_name });
+const check = (before, after, shippedChanged = true) => versionProblem({ before, after, shippedChanged });
+const main = build("0.5.6", "0.5.6-history-titles");
 
-test("a change to extension/ must name a new build", () => {
-  assert.match(check("0.5.6-history-titles", "0.5.6-history-titles"), /still "0\.5\.6-history-titles"/);
-  assert.equal(check("0.5.6-history-titles", "0.5.6-history-titles", false), null, "no change, nothing to name");
+test("a change to the shipped extension must raise version", () => {
+  assert.equal(check(main, build("0.5.7", "0.5.7-lint")), null);
+  assert.match(check(main, build("0.5.6", "0.5.6-lint")), /went from "0\.5\.6" to "0\.5\.6"/);
+  assert.match(check(build("0.5.5", "0.5.5-review-fixes"), build("0.5.0", "0.5.0-final-review")), /raise it/, "R12");
+  assert.equal(check(build("0.5.9", "0.5.9-x"), build("0.5.10", "0.5.10-y")), null, "parts compare as numbers");
 });
 
-test("a new slug may keep the number; the number may only go up", () => {
-  assert.equal(check("0.5.0", "0.5.0-message-docs"), null);
-  assert.equal(check("0.5.6-history-titles", "0.5.7-linter"), null);
-  assert.equal(check("0.5.9-x", "0.5.10-y"), null, "parts compare as numbers, not text");
-  assert.equal(check("0.5.6-x", "0.6-y"), null);
-  assert.match(check("0.5.5-review-fixes", "0.5.0-final-review"), /went down/, "v0.5 defect R12");
-  assert.match(check("0.5.1", "0.5-x"), /went down/, "a missing part counts as 0");
+test("no shipped change, nothing to name", () => {
+  assert.equal(check(main, main, false), null, "a change only under extension/test/");
 });
 
-test("a build name starts with its number", () => {
-  assert.match(check("0.5.6-history-titles", "history-titles"), /must start with a version number/);
+test("version is three-number SemVer", () => {
+  for (const version of ["0.6", "0.6.0.1", "0.06.0", "v0.6.0", "0.6.0-beta"]) {
+    assert.match(check(main, build(version, `${version}-x`)), /three numbers/, version);
+  }
+});
+
+test("version_name is the version plus a slug", () => {
+  for (const name of [undefined, "0.5.7", "0.5.7-", "0.5.6-lint", "lint", "0.5.7-Lint", "0.5.7_lint"]) {
+    assert.match(check(main, build("0.5.7", name)), /must be the version plus a slug/, String(name));
+  }
+  assert.equal(check(main, build("0.5.7", "0.5.7-palette-hoverbar")), null);
 });

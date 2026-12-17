@@ -1,53 +1,54 @@
 #!/usr/bin/env node
-// Fails a change to extension/ that does not name a new extension build: its
-// `version_name` must differ from the base's, and its leading number must not
-// go down (v0.5 shipped 0.5.0-final-review after 0.5.5-review-fixes).
+// Fails a change to the shipped extension (extension/, tests aside) that does
+// not name a new build: `version` must be three-number SemVer above the base's,
+// and `version_name` that version plus a slug, as in "0.5.7-lint". v0.5 shipped
+// 0.5.0-final-review after 0.5.5-review-fixes (R12).
 // CI runs it on every pull request; it works on any branch too:
 //
-//   node scripts/check-version-name.mjs origin/main
+//   node scripts/check-version.mjs origin/main
 
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const MANIFEST = "extension/manifest.json";
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The leading dotted number of a build name: "0.5.6-history-titles" → [0, 5, 6]. */
-export function buildNumber(name) {
-  const match = /^\d+(?:\.\d+)*/.exec(name);
-  return match && match[0].split(".").map(Number);
-}
-
+/** Dotted numbers compared part by part, as numbers: 1 when a > b. */
 function compare(a, b) {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const difference = (a[i] ?? 0) - (b[i] ?? 0);
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const difference = (x[i] ?? 0) - (y[i] ?? 0);
     if (difference) return Math.sign(difference);
   }
   return 0;
 }
 
-/** Why the change's build name fails, or null when it passes. */
-export function versionNameProblem({ before, after, extensionChanged }) {
-  if (!extensionChanged) return null;
-  if (after === before) return `extension/ changed, but version_name is still "${after}": name the new build.`;
-  const number = buildNumber(after);
-  if (!number) return `version_name "${after}" must start with a version number, as in "0.5.6-history-titles".`;
-  const prior = buildNumber(before);
-  if (prior && compare(number, prior) < 0) return `version_name went down, from "${before}" to "${after}".`;
+/** Why the change's build fails, or null when it passes. `before` and `after` are manifests. */
+export function versionProblem({ before, after, shippedChanged }) {
+  if (!shippedChanged) return null;
+  const { version, version_name: name } = after;
+  if (!SEMVER.test(version)) return `version "${version}" must be three numbers, as in "0.5.7".`;
+  if (compare(version, before.version) <= 0)
+    return `extension/ changed, but version went from "${before.version}" to "${version}": raise it.`;
+  const slug = name?.startsWith(`${version}-`) && name.slice(version.length + 1);
+  if (!slug || !SLUG.test(slug))
+    return `version_name "${name}" must be the version plus a slug, as in "${version}-lint".`;
   return null;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const base = process.argv[2];
   if (!base) {
-    console.error("usage: node scripts/check-version-name.mjs <base-ref>");
+    console.error("usage: node scripts/check-version.mjs <base-ref>");
     process.exit(2);
   }
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
-  const nameAt = (ref) => JSON.parse(git("show", `${ref}:${MANIFEST}`)).version_name;
-  const problem = versionNameProblem({
-    before: nameAt(base),
-    after: nameAt("HEAD"),
-    extensionChanged: git("diff", "--name-only", `${base}...HEAD`, "--", "extension/") !== "",
+  const manifestAt = (ref) => JSON.parse(git("show", `${ref}:${MANIFEST}`));
+  const problem = versionProblem({
+    before: manifestAt(base),
+    after: manifestAt("HEAD"),
+    shippedChanged: git("diff", "--name-only", `${base}...HEAD`, "--", "extension/", ":!extension/test/") !== "",
   });
   if (problem) {
     // An annotation puts the message on the manifest in the pull request.
