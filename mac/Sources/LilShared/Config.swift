@@ -88,7 +88,9 @@ public struct SleepConfig: Codable, Sendable {
         self.formGuard = (try? c.decode(Bool.self, forKey: .formGuard)) ?? d.formGuard
         self.localGuard = (try? c.decode(Bool.self, forKey: .localGuard)) ?? d.localGuard
         self.tint = (try? c.decode(String.self, forKey: .tint)) ?? d.tint
-        self.whitelist = (try? c.decode([String].self, forKey: .whitelist)) ?? d.whitelist
+        var seen = Set<String>()
+        let domains = (try? c.decode([String].self, forKey: .whitelist)) ?? d.whitelist
+        self.whitelist = domains.filter { seen.insert($0).inserted }
     }
 }
 
