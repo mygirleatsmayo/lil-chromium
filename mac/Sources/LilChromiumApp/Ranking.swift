@@ -288,21 +288,40 @@ enum Ranking {
         /// For each byte, whether a word starts there (`isOnBoundary`,
         /// `SQLFunctions.cpp`): anywhere but at a lowercase a–z after a letter.
         /// So `Hub` starts a word in `GitHub`, and `hub` in `github` doesn't.
-        private var startsWord: [Bool] = []
+        private var wordStarts: [UInt64] = []
         /// Where each entry's title starts, then the end of the last entry.
-        private var starts = [0]
+        /// A history reply is capped at 64 MiB, well within 32-bit offsets.
+        private var starts: [UInt32] = [0]
 
         /// Firefox searches the first 255 characters of a title and of a URL
         /// (`MAX_CHARS_TO_SEARCH_THROUGH`).
         init(_ entries: [Entry]) {
-            for entry in entries {
-                for field in [entry.ownTitle, SearchText.withoutEscapesOrScheme(entry.url)] {
-                    append(String(field.unicodeScalars.prefix(255)))
-                    bytes.append(0)
-                    startsWord.append(true)
-                }
-                starts.append(bytes.count)
+            // Estimate before stripping schemes, decoding escapes and folding.
+            let estimate = entries.reduce(0) {
+                $0 + min($1.ownTitle.utf8.count, 255) + min($1.url.utf8.count, 255) + 2
             }
+            bytes.reserveCapacity(estimate)
+            wordStarts.reserveCapacity((estimate + 63) / 64)
+            starts.reserveCapacity(entries.count + 1)
+            for entry in entries {
+                appendField(entry.ownTitle)
+                appendField(Self.withoutEscapesOrScheme(entry.url))
+                starts.append(UInt32(bytes.count))
+            }
+            // Keep only the used bytes for the lifetime of the snapshot.
+            bytes = bytes.withUnsafeBufferPointer { Array($0) }
+        }
+
+        private mutating func appendField(_ field: String) {
+            append(field.utf8.count <= 255 ? field : String(field.unicodeScalars.prefix(255)))
+            appendByte(0, startsWord: true)
+        }
+
+        private mutating func appendByte(_ byte: UInt8, startsWord: Bool) {
+            let offset = bytes.count
+            if offset % 64 == 0 { wordStarts.append(0) }
+            if startsWord { wordStarts[offset / 64] |= 1 << (offset % 64) }
+            bytes.append(byte)
         }
 
         /// The strings a row must contain: each typed word, or the whole text
@@ -326,7 +345,7 @@ enum Ranking {
         /// Percent-decoded, if that gives valid text, and without `http://`,
         /// `https://` or `ftp://` (`fixupURISpec`, `SQLFunctions.cpp`).
         private static func withoutEscapesOrScheme(_ url: String) -> String {
-            let decoded = url.removingPercentEncoding ?? url
+            let decoded = url.utf8.contains(UInt8(ascii: "%")) ? (url.removingPercentEncoding ?? url) : url
             for scheme in ["https://", "http://", "ftp://"] where decoded.hasPrefix(scheme) {
                 return String(decoded.dropFirst(scheme.count))
             }
@@ -346,12 +365,11 @@ enum Ranking {
                 let starts = !(isLowercase && afterLetter)
                 afterLetter = isLowercase || isUppercase
                 if scalar.isASCII {
-                    bytes.append(UInt8(scalar.value) | (isUppercase ? 0x20 : 0))
-                    startsWord.append(starts)
+                    appendByte(UInt8(scalar.value) | (isUppercase ? 0x20 : 0), startsWord: starts)
                 } else {
-                    let lowercased = scalar.properties.lowercaseMapping.utf8
-                    bytes += lowercased
-                    startsWord += lowercased.map { _ in starts }
+                    for byte in scalar.properties.lowercaseMapping.utf8 {
+                        appendByte(byte, startsWord: starts)
+                    }
                 }
             }
         }
@@ -367,9 +385,9 @@ enum Ranking {
             var agreeing = 0
             while agreeing < terms.count {
                 for term in terms where agreeing < terms.count {
-                    guard let offset = firstOffset(of: term, in: starts[entry]..<bytes.count) else { return nil }
-                    if offset >= starts[entry + 1] {
-                        repeat { entry += 1 } while offset >= starts[entry + 1]
+                    guard let offset = firstOffset(of: term, in: Int(starts[entry])..<bytes.count) else { return nil }
+                    if offset >= Int(starts[entry + 1]) {
+                        repeat { entry += 1 } while offset >= Int(starts[entry + 1])
                         agreeing = 0
                     }
                     agreeing += 1
@@ -379,9 +397,9 @@ enum Ranking {
         }
 
         private func startsWord(_ term: [UInt8], in entry: Int) -> Bool {
-            var rest = starts[entry]..<starts[entry + 1]
+            var rest = Int(starts[entry])..<Int(starts[entry + 1])
             while let offset = firstOffset(of: term, in: rest) {
-                if startsWord[offset] { return true }
+                if wordStarts[offset / 64] & (1 << (offset % 64)) != 0 { return true }
                 rest = offset + 1..<rest.upperBound
             }
             return false

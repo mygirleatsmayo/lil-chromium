@@ -40,4 +40,18 @@ struct HistoryRankingTests {
             }
         }
     }
+
+    @Test("A word start after multibyte text outranks an inside match at every bit position")
+    func wordStartsAcrossStorageBoundaries() {
+        for padding in 0..<64 {
+            let prefix = "東京" + String(repeating: "x", count: padding)
+            let items = [
+                HistoryItem(url: "https://example.com/a", title: "github", lastVisitTime: 0, visitCount: 10, typedCount: 0),
+                HistoryItem(url: "https://example.com/b", title: prefix + "GitHub", lastVisitTime: 0, visitCount: 1, typedCount: 0),
+            ]
+            let index = Ranking.buildIndex(items: items, nowMs: 0)
+            let rows = Ranking.rank(query: "hub", index: index, limit: 2)
+            #expect(rows.map(\.url) == [items[1].url, items[0].url])
+        }
+    }
 }
