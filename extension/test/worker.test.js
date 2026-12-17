@@ -200,6 +200,33 @@ test("tab URL update is recorded on the lil registry", async () => {
   assert.ok(journalHas(env, "tabs.update", (e) => e.update.url === "https://example.com/other"));
 });
 
+test("ordinary navigation and dragging need no storage or repeated menu changes", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ type: "normal", url: "https://one.example/" });
+  await env.installed();
+  const calls = [];
+  for (const api of [env.chrome.storage.local, env.chrome.storage.session, env.chrome.contextMenus]) {
+    for (const method of ["get", "set", "remove", "update"]) {
+      if (!api[method]) continue;
+      const original = api[method];
+      api[method] = (...args) => {
+        calls.push(method);
+        return original(...args);
+      };
+    }
+  }
+  const tabId = normal.tabs[0].id;
+  const url = "https://two.example/";
+  await env.chrome.tabs.update(tabId, { url });
+  await env.setTabState(tabId, { title: "Two" });
+  await env.committed({ tabId, url, documentId: "top" });
+  await env.committed({ tabId, url, documentId: "sub", frameId: 1 });
+  await env.chrome.windows.update(normal.id, { left: 160 });
+  await env.flush();
+  assert.deepEqual(calls, []);
+});
+
 test("resized lil updates registry bounds", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
@@ -805,33 +832,14 @@ test("an early page stops waiting once its own lil registers", async () => {
     if (++created === 1) return other;
     asked = env.messageLater({ action: "isEphemeral" }, { tab });
   });
-  // Hold the file lil's creation just after it registers: the first storage
-  // read after its registry write is the menu refresh that follows.
-  let releaseTail;
-  const tail = new Promise((r) => (releaseTail = r));
-  let armed = false;
-  const { get, set } = env.chrome.storage.local;
-  env.chrome.storage.local.set = async (items) => {
-    await set.call(env.chrome.storage.local, items);
-    const reg = items.ephemeralWindows;
-    if (reg && Object.values(reg).some((e) => e.url === FILE)) armed = true;
-  };
-  env.chrome.storage.local.get = async (keys) => {
-    if (armed) {
-      armed = false;
-      await tail;
-    }
-    return get.call(env.chrome.storage.local, keys);
-  };
   const openingOther = env.deliver({ type: "open", url: "https://example.org/", left: 20, top: 20 });
   await env.flush();
   const opening = env.deliver({ type: "open", url: FILE, left: 10, top: 10 });
   await env.flush();
   const reply = await settlesNow(env, asked);
-  releaseTail();
   releaseOther();
   await Promise.all([opening, openingOther]);
-  assert.ok(reply, "answered once its own lil registered, before its creation ended");
+  assert.ok(reply, "answered once its own lil registered, while the other was still pending");
   assert.equal(reply.ephemeral, true);
 });
 

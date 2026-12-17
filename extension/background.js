@@ -427,14 +427,10 @@ function knownPriorContext(windowId) {
   return priorContexts.get(windowId);
 }
 
-// A lil's prior context from storage; undefined for anything else. The
-// fallback for a lil this worker has not written since it woke.
+// A close can wake the worker before either set of lils has loaded.
 async function storedPriorContext(windowId) {
-  await incognitoLilsLoaded;
-  if (incognitoLils.has(windowId)) return incognitoLils.get(windowId);
-  const reg = await getRegistry();
-  const entry = reg[String(windowId)];
-  return entry ? entry.priorContext : undefined;
+  await Promise.all([incognitoLilsLoaded, priorContextsLoaded]);
+  return knownPriorContext(windowId);
 }
 
 // LILFOCUS: let the diagnostic seam tell lils from ordinary windows without
@@ -499,9 +495,12 @@ function askToFront(win, extra) {
   const id = "lil-" + win.id;
   const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
   return new Promise((resolve) => {
-    frontReplies.set(id, resolve);
-    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
-    setTimeout(resolve, FRONT_REPLY_MS, null);
+    const timer = setTimeout(resolve, FRONT_REPLY_MS, null);
+    frontReplies.set(id, (answer) => {
+      clearTimeout(timer);
+      resolve(answer);
+    });
+    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) frontReplies.get(id)(null);
   }).finally(() => frontReplies.delete(id));
 }
 
@@ -623,6 +622,7 @@ async function setPriorContext(windowId, prior) {
     void saveIncognitoLils();
     return overwrote;
   }
+  if (!(await isRegisteredLil(windowId))) return undefined;
   return updateRegistry((reg) => {
     const entry = reg[String(windowId)];
     if (!entry) return undefined;
@@ -839,13 +839,21 @@ async function setRegistry(reg) {
   await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
 }
 
+// Seed the existing focus map once per worker. Only the worker adds or
+// removes lils, so its keys also tell ordinary windows to skip storage.
+// Registry edits still read fresh data (the nap page can change an entry).
+const priorContexts = new Map();
+const priorContextsLoaded = getRegistry().then((reg) => {
+  for (const [id, entry] of Object.entries(reg)) priorContexts.set(Number(id), entry?.priorContext);
+});
+
 // Every registry change goes through here: one serialized read → change →
 // write, so no write carries a stale read over another's change. `change(reg)`
 // is synchronous: it edits `reg` in place, decides only from what it reads
 // there, and returns a result for the caller. Other I/O (captures, tab
 // queries) stays outside, so one lil's stall never holds another's update.
 // An unchanged registry is not rewritten.
-let registryQueue = Promise.resolve();
+let registryQueue = priorContextsLoaded;
 function updateRegistry(change) {
   const run = async () => {
     const reg = await getRegistry();
@@ -895,8 +903,8 @@ async function registerWindow(windowId, url, bounds, extra) {
 }
 
 async function deregisterWindow(windowId) {
-  priorContexts.delete(windowId);
   await updateRegistry((reg) => {
+    priorContexts.delete(windowId);
     delete reg[String(windowId)];
   });
 }
@@ -912,8 +920,8 @@ async function isEphemeralWindow(windowId) {
 
 async function isRegisteredLil(windowId) {
   if (windowId === undefined || windowId === null) return false;
-  const reg = await getRegistry();
-  return Object.prototype.hasOwnProperty.call(reg, String(windowId));
+  await priorContextsLoaded;
+  return priorContexts.has(windowId);
 }
 
 async function getLastSize() {
@@ -1000,10 +1008,6 @@ function saveIncognitoLils() {
   const lils = Object.fromEntries(incognitoLils);
   return safe(chrome.storage.session.set({ [INCOGNITO_LILS_KEY]: lils }), "set incognito lils");
 }
-// window id -> prior context, mirroring the registry entry of every lil this
-// worker registered, remapped, or rewrote, so a teardown reads it without a
-// storage round trip. A woken worker's registry is the fallback (knownPriorContext).
-const priorContexts = new Map();
 // Host/group promotion empties the source lil and Chrome removes that window.
 // That onRemoved is a lifecycle transfer, not a close/unwind.
 const promotingWindowIds = new Set();
@@ -1573,7 +1577,7 @@ function inLilOrder(windowId, task) {
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!changeInfo.url) return;
-  if (!tab || tab.windowId === undefined) return;
+  if (!tab || !(await isRegisteredLil(tab.windowId))) return;
   // The capture deletion runs after the lil's queue lets go: capture I/O never
   // holds that lil's later navigations.
   const staleCapture = await inLilOrder(tab.windowId, () => handleNavigation(changeInfo, tab));
@@ -1613,7 +1617,7 @@ async function handleNavigation(changeInfo, tab) {
 // A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
 // and a restored one open at the size the user chose.
 chrome.windows.onBoundsChanged.addListener(async (win) => {
-  if (!win || win.id === undefined || win.state !== "normal") return;
+  if (win?.type !== "popup" || win.state !== "normal" || !(await isRegisteredLil(win.id))) return;
   const isLil = await updateRegistry((reg) => {
     const entry = reg[String(win.id)];
     if (!entry) return false;
@@ -1631,8 +1635,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   const incognitoPriorContext = incognitoLils.get(windowId);
   const wasIncognito = incognitoLils.delete(windowId);
   if (wasIncognito) void saveIncognitoLils();
-  const reg = await getRegistry();
-  const entry = reg[String(windowId)];
+  const entry = (await isRegisteredLil(windowId)) ? (await getRegistry())[windowId] : undefined;
   const wasLil = !!entry || wasIncognito;
 
   const wasFocused = teardownFocus.has(windowId) ? teardownFocus.get(windowId) : focusedWindowId === windowId;
@@ -1670,8 +1673,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   if (entry && entry.sleepCaptureKey) {
     await safe(idbDelete(entry.sleepCaptureKey), "idb delete onRemoved");
   }
-  await deregisterWindow(windowId);
-
+  if (entry) await deregisterWindow(windowId);
 });
 
 // ===========================================================================
@@ -1745,8 +1747,9 @@ async function cascadeTabToLil(tabId, srcWindowId, fallbackUrl) {
 // tabs.onCreated for the new tab before this event). Command+T / utility opens
 // never fire it. Claimed synchronously at listener entry so the claim always
 // lands before the new-tab flow's settle-then-decide checks; tab ids are
-// session-unique, so entries are kept for the life of the service worker.
+// session-unique, so a claim can be forgotten when the tab goes away.
 const linkOwnedTabIds = new Set();
+chrome.tabs.onRemoved.addListener((tabId) => linkOwnedTabIds.delete(tabId));
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
   if (details && typeof details.tabId === "number") linkOwnedTabIds.add(details.tabId);
@@ -2433,8 +2436,16 @@ async function cleanupOrphanCaptures() {
 // reports only changes, and the worker can sleep and wake between them.
 const formDirtyKey = (tabId) => "formDirty:" + tabId;
 
-function setFormDirty(tabId, dirty) {
+// Only this worker writes the flags and ledgers. Remember which keys exist
+// so ordinary tabs don't read or retract state they never had. If the key
+// list is unavailable, fall back to checking storage.
+const sessionKeys = safe(chrome.storage.session.getKeys?.(), "session keys").then((keys) => keys && new Set(keys));
+
+async function setFormDirty(tabId, dirty) {
   const key = formDirtyKey(tabId);
+  const keys = await sessionKeys;
+  if (dirty) keys?.add(key);
+  else if (keys && !keys.delete(key)) return;
   const change = dirty ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key);
   return safe(change, "set form dirty");
 }
@@ -2622,11 +2633,18 @@ const ledgerKey = (tabId) => "backLedger:" + tabId;
 function updateLedger(tabId, change) {
   return inLilOrder(ledgerKey(tabId), async () => {
     const key = ledgerKey(tabId);
-    const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
+    const keys = await sessionKeys;
+    const stored = keys && !keys.has(key) ? null : await safe(chrome.storage.session.get(key), "get ledger");
+    const ledger = stored?.[key] ?? null;
     const next = await change(ledger);
     if (next === undefined) return ledger;
-    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
-    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
+    if (next) {
+      keys?.add(key);
+      await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+    } else if (ledger) {
+      keys?.delete(key);
+      await safe(chrome.storage.session.remove(key), "drop ledger");
+    }
     return next;
   });
 }
@@ -3257,8 +3275,10 @@ function contextActionAllowed(menuItemId, snap) {
   }
 }
 
+const menuState = new Map();
 function createContextMenus() {
   chrome.contextMenus.removeAll(() => {
+    menuState.clear();
     void chrome.runtime.lastError;
     try {
       // Hidden until the shared policy runs; Chrome otherwise shows every item.
@@ -3326,11 +3346,16 @@ async function updateContextMenusForTab(tab) {
   const registeredLil = await isRegisteredLil(tab.windowId);
   const snap = await contextActionSnapshot(tab, registeredLil);
   const host = snap.host;
-  const ctx = await getContext();
-  const whitelisted = hostWhitelisted(host, ctx.sleep && ctx.sleep.whitelist);
+  const showSite = contextActionAllowed(CTX_WHITELIST, snap);
+  const whitelisted = showSite && hostWhitelisted(host, (await getContext()).sleep.whitelist);
 
   const setItem = (id, props) => {
-    chrome.contextMenus.update(id, props, () => void chrome.runtime.lastError);
+    const previous = menuState.get(id);
+    if (previous?.visible === props.visible && (!props.visible || previous.title === props.title)) return;
+    menuState.set(id, props);
+    chrome.contextMenus.update(id, props, () => {
+      if (chrome.runtime.lastError && menuState.get(id) === props) menuState.delete(id);
+    });
   };
 
   setItem(CTX_THIS_LIL, { visible: contextActionAllowed(CTX_THIS_LIL, snap) });
@@ -3342,7 +3367,7 @@ async function updateContextMenusForTab(tab) {
   });
   setItem(CTX_WHITELIST, {
     title: host ? (whitelisted ? "Allow Napping " + host : "Never Nap " + host) : "Never Nap This Site",
-    visible: contextActionAllowed(CTX_WHITELIST, snap),
+    visible: showSite,
   });
   setItem(CTX_SEND_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TO_LIL, snap) });
   setItem(CTX_SEND_TAB_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TAB_TO_LIL, snap) });
