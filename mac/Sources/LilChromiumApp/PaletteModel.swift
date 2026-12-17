@@ -302,9 +302,9 @@ final class PaletteModel {
     func removal(of row: PaletteRow) -> PaletteRemoval? {
         guard row.kind == .history, let source,
               let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
-        let pages = index.pages(of: entry).filter { !removed.pages.contains($0) }
+        let pages = index.pages(of: entry).filter { !removed.contains($0) }
         return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
-                              pages: Set(pages), urls: index.urls(of: pages), browser: source)
+                              pages: Set(pages.map(\.pageKey)), urls: pages.flatMap(index.urls), browser: source)
     }
 
     /// The removal Undo takes back now.
@@ -499,12 +499,7 @@ final class PaletteModel {
         let trimmed = query.trimmingWhitespace()
 
         if trimmed.isEmpty {
-            let origins = switch config.opening {
-            case .frecent: index.origins
-            case .recent: index.originsByLastVisit
-            case .mostVisited: index.originsByVisits
-            case .empty: [Ranking.Entry]()
-            }
+            let origins = index.origins(orderedBy: config.opening)
             return PaletteResults(
                 rows: origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow),
                 autocompleteOrigin: nil

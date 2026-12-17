@@ -63,6 +63,25 @@ struct PaletteRemovalTests {
         #expect(model.results(for: "exam").autocompleteOrigin == nil)
     }
 
+    @Test("Removing a site skips a hidden page and keeps every spelling of the others")
+    func siteAfterPageRemoval() throws {
+        let model = model([
+            visit("https://example.com/a", "Page A"),
+            visit("http://www.example.com/b#one", "Recent", visits: 3),
+            visit("https://example.com/b", "Most visits", visits: 5, hoursAgo: 1_000),
+            visit("https://example.com/b#two", "Another"),
+            visit("http://www.example.com/c#part", "Page C"),
+        ])
+        model.remove(try removal("Page A", "page", in: model))
+        let row = try #require(model.rows(for: "").first)
+        let site = try #require(model.removal(of: row))
+        #expect(site.pages.count == 2)
+        #expect(site.urls.sorted() == ["http://www.example.com/b#one", "http://www.example.com/c#part",
+                                      "https://example.com/b", "https://example.com/b#two"])
+        model.remove(site)
+        #expect(model.rows(for: "").isEmpty)
+    }
+
     @Test("Undo takes back the last removal first", .bug(id: 57))
     func undoTakesBackTheLastFirst() throws {
         let model = model()
