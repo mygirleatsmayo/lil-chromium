@@ -3532,6 +3532,19 @@ test("a worker that wakes with a normal window focused reads it as the context t
   assert.ok(!env.outgoing().some((msg) => msg.type === "restore-focus"));
 });
 
+test("a worker that wakes with a lil focused still converts a Command+T tab opened from it", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+  await env.deliver({ type: "open", url: "https://lil.example/", left: 10, top: 10 });
+  await env.restartWorker();
+
+  const created = await env.chrome.tabs.create({ windowId: normal.id, active: true, url: "chrome://newtab/" });
+  await env.flush();
+
+  assert.equal(env.windows().find((w) => w.tabs.some((t) => t.id === created.id)).type, "popup");
+});
+
 test("a worker that wakes with a normal window focused still converts a Command+T tab opened there from a lil", async () => {
   const env = await boot({ windows: [{ type: "normal", url: "https://host.example/", focused: true }] });
   await env.deliver(fixture("message-context"));

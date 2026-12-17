@@ -293,7 +293,7 @@ let focusedWindowId = chrome.windows.WINDOW_ID_NONE;
 let lastFocusedWindowId = chrome.windows.WINDOW_ID_NONE; // of any type, kept while the browser is in the background
 let lastNormalWindowId = chrome.windows.WINDOW_ID_NONE;
 // A worker that wakes while the browser already holds focus must not read
-// that focus as "outside the browser": seed both from Chromium unless a focus
+// that focus as "outside the browser": seed these from Chromium unless a focus
 // event has already said otherwise.
 let focusEventSeen = false;
 safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
@@ -301,7 +301,11 @@ safe(chrome.windows.getLastFocused({}), "getLastFocused seed").then((win) => {
   lastFocusedWindowId = win.id;
   if (!win.focused) return;
   focusedWindowId = win.id;
-  if (win.type === "normal") lastNormalWindowId = win.id;
+});
+// ⌘T in a lil opens its tab in the last normal window, which is then not the
+// focused one.
+safe(chrome.windows.getLastFocused({ windowTypes: ["normal"] }), "getLastFocused normal seed").then((win) => {
+  if (win && lastNormalWindowId === chrome.windows.WINDOW_ID_NONE) lastNormalWindowId = win.id;
 });
 
 // Teardown reading (issue #31). A closing window hands key status to a sibling
