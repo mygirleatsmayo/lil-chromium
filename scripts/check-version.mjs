@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Fails a change to the shipped extension (extension/, tests aside) that does
-// not name a new build: `version` must be three-number SemVer above the base's,
-// and `version_name` that version plus a slug, as in "0.5.7-lint". v0.5 shipped
-// 0.5.0-final-review after 0.5.5-review-fixes (R12).
+// Fails a change to shipped files that does not name a new build: `version` in
+// the extension manifest must be three-number SemVer above the base's, and
+// `version_name` that version plus a slug, as in "0.5.7-lint". The app ships
+// the same `version` as CFBundleShortVersionString (scripts/bundle-app.sh), so
+// a change to the app counts too. v0.5 shipped 0.5.0-final-review after
+// 0.5.5-review-fixes (R12).
 // CI runs it on every pull request; it works on any branch too:
 //
 //   node scripts/check-version.mjs origin/main
@@ -11,6 +13,16 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const MANIFEST = "extension/manifest.json";
+// What ships: the extension and the Mac package, less their tests and the focus
+// probe, which Package.swift keeps out of the app bundle.
+const SHIPPED = [
+  "extension/",
+  ":!extension/test/",
+  "mac/",
+  ":!mac/Tests/",
+  ":!mac/Sources/LilFocusProbe/",
+  ":!mac/Sources/lil-focus-probe/",
+];
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -30,7 +42,7 @@ export function versionProblem({ before, after, shippedChanged }) {
   const { version, version_name: name } = after;
   if (!SEMVER.test(version)) return `version "${version}" must be three numbers, as in "0.5.7".`;
   if (compare(version, before.version) <= 0)
-    return `extension/ changed, but version went from "${before.version}" to "${version}": raise it.`;
+    return `shipped files changed, but version went from "${before.version}" to "${version}": raise it.`;
   const slug = name?.startsWith(`${version}-`) && name.slice(version.length + 1);
   if (!slug || !SLUG.test(slug))
     return `version_name "${name}" must be the version plus a slug, as in "${version}-lint".`;
@@ -48,7 +60,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const problem = versionProblem({
     before: manifestAt(base),
     after: manifestAt("HEAD"),
-    shippedChanged: git("diff", "--name-only", `${base}...HEAD`, "--", "extension/", ":!extension/test/") !== "",
+    shippedChanged: git("diff", "--name-only", `${base}...HEAD`, "--", ...SHIPPED) !== "",
   });
   if (problem) {
     // An annotation puts the message on the manifest in the pull request.

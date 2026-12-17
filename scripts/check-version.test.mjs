@@ -7,7 +7,7 @@ const build = (version, version_name) => ({ version, version_name });
 const check = (before, after, shippedChanged = true) => versionProblem({ before, after, shippedChanged });
 const main = build("0.5.6", "0.5.6-history-titles");
 
-test("a change to the shipped extension must raise version", () => {
+test("a change to shipped files must raise version", () => {
   assert.equal(check(main, build("0.5.7", "0.5.7-lint")), null);
   assert.match(check(main, build("0.5.6", "0.5.6-lint")), /went from "0\.5\.6" to "0\.5\.6"/);
   assert.match(check(build("0.5.5", "0.5.5-review-fixes"), build("0.5.0", "0.5.0-final-review")), /raise it/, "R12");
@@ -15,7 +15,7 @@ test("a change to the shipped extension must raise version", () => {
 });
 
 test("no shipped change, nothing to name", () => {
-  assert.equal(check(main, main, false), null, "a change only under extension/test/");
+  assert.equal(check(main, main, false), null, "a change only to tests or the focus probe");
 });
 
 test("version is three-number SemVer", () => {
