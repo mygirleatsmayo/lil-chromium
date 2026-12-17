@@ -26,6 +26,8 @@
       ? "Turn on “Allow in Incognito” in the extension’s settings. Then open the link again."
       : "The link didn’t open. Try again.";
     document.getElementById("allow").hidden = !denied;
+    document.getElementById("file-icon").toggleAttribute("hidden", true);
+    document.getElementById("incognito-icon").toggleAttribute("hidden", false);
   }
   const name = !reason && fileName(params.get("u"));
   if (name) {

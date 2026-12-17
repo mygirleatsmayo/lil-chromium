@@ -146,6 +146,9 @@ test("a private link notice directs the user to the right setting only when acce
   const failed = mountPage("?incognito=failed");
   assert.equal(failed.allow.hidden, true);
   assert.match(failed.document.querySelector(".hint").textContent, /try again/i);
+
+  const icons = ({ document }) => [...document.querySelectorAll(".tile svg:not([hidden])")].map((svg) => svg.id);
+  assert.deepEqual([page, failed, mountPage("")].map(icons), [["incognito-icon"], ["incognito-icon"], ["file-icon"]]);
 });
 
 test("the page names the file, and its button asks the worker for the settings page", () => {
