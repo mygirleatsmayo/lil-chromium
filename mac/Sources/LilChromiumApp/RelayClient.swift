@@ -126,22 +126,25 @@ enum RelayClient {
     /// excluded). Returns nil on EOF, on timeout without a complete line, or
     /// for a line over the cap.
     static func readLine(_ fd: Int32, maxBytes: Int = 8 * 1024 * 1024) -> Data? {
-        let lineBuffer = LineBuffer()
-        var buf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let n = read(fd, &buf, buf.count)
-            if n == 0 { return nil }
-            if n < 0 {
-                if errno == EINTR { continue }
-                return nil // includes EAGAIN on RCVTIMEO expiry
+        // Reserve the whole line (plus its delimiter) once. Only the received
+        // prefix occupies physical pages, even for a tiny reply under a 64 MiB cap.
+        var buffer = LilCodec.receiveBuffer(count: maxBytes + 1)
+        let length = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Int? in
+            guard let base = raw.baseAddress else { return nil }
+            var used = 0
+            while used < raw.count {
+                let start = base.advanced(by: used)
+                let n = read(fd, start, min(65536, raw.count - used))
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return nil }
+                if let newline = memchr(start, 0x0A, n) {
+                    return base.distance(to: newline)
+                }
+                used += n
             }
-            // LineBuffer's one scan finds the delimiter; the cap is checked on
-            // what it reports. At most one chunk is buffered past the cap.
-            if let line = lineBuffer.append(Data(buf[0..<n])).first {
-                return line.count <= maxBytes ? line : nil
-            }
-            if lineBuffer.pending.count > maxBytes { return nil }
+            return nil
         }
+        return length.map { buffer.prefix($0) }
     }
 
     // MARK: - Public operations

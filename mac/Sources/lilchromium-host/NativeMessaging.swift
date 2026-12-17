@@ -66,16 +66,7 @@ final class NativeMessaging {
     /// Read exactly `count` bytes from stdin (fd 0), looping over partial reads.
     /// Returns nil on EOF (0-byte read) or a hard error.
     private func readExactly(_ count: Int) -> Data? {
-        // macOS 27 keeps freed malloc blocks this large charged to the process.
-        // Let Data unmap the pages on release, including when a frame is cut short.
-        var buffer: Data
-        if count >= 256 * 1024,
-           let mapping = mmap(nil, count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
-           mapping != MAP_FAILED {
-            buffer = Data(bytesNoCopy: mapping, count: count, deallocator: .unmap)
-        } else {
-            buffer = Data(count: count)
-        }
+        var buffer = LilCodec.receiveBuffer(count: count)
         var total = 0
         let ok: Bool = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
             guard let base = raw.baseAddress else { return false }
