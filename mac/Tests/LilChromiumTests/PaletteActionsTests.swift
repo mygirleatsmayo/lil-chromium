@@ -338,6 +338,7 @@ struct PaletteCommandTests {
 
     @Test("Key events read as the palette's commands", arguments: [
         KeyCase(characters: "k", code: 40, flags: [.command, .capsLock], keys: .actions),
+        KeyCase(characters: "A", code: 0, flags: [.command, .shift], keys: .allowAccess),
         KeyCase(characters: "\u{18}", code: 7, flags: .control, keys: .remove),
         KeyCase(characters: "\u{F728}", code: 117, flags: [.shift, .function], keys: .remove),
         KeyCase(characters: "\u{F728}", code: 117, flags: .function, keys: nil),

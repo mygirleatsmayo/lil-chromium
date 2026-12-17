@@ -7,6 +7,7 @@ struct PaletteKeys: Equatable {
     let modifiers: NSEvent.ModifierFlags
 
     static let actions = PaletteKeys(key: "k", modifiers: .command)
+    static let allowAccess = PaletteKeys(key: "a", modifiers: [.command, .shift])
     static let openInPrimary = PaletteKeys(key: "o", modifiers: .command)
     static let copyURL = PaletteKeys(key: "c", modifiers: .command)
     static let remove = PaletteKeys(key: "x", modifiers: .control)

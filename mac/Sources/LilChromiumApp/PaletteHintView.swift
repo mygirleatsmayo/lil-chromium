@@ -164,7 +164,7 @@ final class PaletteFooterView: NSView {
     required init?(coder: NSCoder) { fatalError("not used from a nib") }
 
     func show(message text: String?, undo: Bool, access: Bool = false) {
-        accessHint.show(access ? "Allow Access" : nil, keys: nil)
+        accessHint.show(access ? PaletteHint(title: "Allow Access", keys: .allowAccess) : nil)
         message.isHidden = text == nil
         message.show(text ?? "")
         undoHint.show(undo ? PaletteHint(title: "Undo", keys: .undo) : nil)

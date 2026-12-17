@@ -443,6 +443,8 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         switch keys {
         case .actions:
             openActions()
+        case .allowAccess where note?.accessBrowser != nil:
+            allowAccess()
         case .undo:
             guard model.undoableRemoval != nil else { return false }
             undoRemoval()
