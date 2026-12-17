@@ -2,6 +2,18 @@
   "nowMs": 1700000000000,
   "cases": [
     {
+      "name": "only matching spellings compete for a page's row",
+      "history": [
+        {"url": "https://wiki.example/doc", "title": "General guide", "visits": 9, "typed": 0, "daysAgo": 80},
+        {"url": "http://www.wiki.example/doc#top", "title": "Orbit guide", "visits": 3, "typed": 0, "daysAgo": 0}
+      ],
+      "queries": [
+        {"query": "orbit", "pages": ["http://www.wiki.example/doc#top"]},
+        {"query": "guide", "pages": ["https://wiki.example/doc"]},
+        {"query": "general orbit", "pages": []}
+      ]
+    },
+    {
       "name": "a visit with no counts still ranks as one visit",
       "history": [
         {"url": "https://a.example/x", "title": "Comet", "daysAgo": 1},

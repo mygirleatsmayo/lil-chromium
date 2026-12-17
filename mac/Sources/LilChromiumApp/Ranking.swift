@@ -58,6 +58,8 @@ enum Ranking {
         /// `URLParts.pageKey` of `url`.
         let pageKey: String
         let frecency: Double
+        fileprivate var visitCount = 0
+        fileprivate var lastVisitTime = 0.0
 
         /// Most frecent first. Ties go to origins, then the URL, so history
         /// order never decides.
@@ -98,7 +100,7 @@ enum Ranking {
             let root = pageKey(url)
             var first = Double.infinity, last = 0.0, count = 0, score = 0.0
             var title = ""
-            var winners: [String: Visit] = [:]
+            var bestRoot: Visit?
             for visit in self.visits {
                 let item = visit.item
                 first = min(first, item.lastVisitTime)
@@ -109,27 +111,22 @@ enum Ranking {
                 // (#recalculateSomeOriginsFrecencies). Without days, sum them.
                 score += visit.score
 
-                let key = visit.pageKey
-                guard key == root || pages?.contains(key) != false else { continue }
-                // One row per page: its most visited entry (issue #51).
-                if let winner = winners[key], winner.item.visitCount >= item.visitCount { continue }
-                winners[key] = visit
+                if visit.pageKey == root, item.visitCount > (bestRoot?.item.visitCount ?? -1) { bestRoot = visit }
+                guard pages?.contains(visit.pageKey) != false else { continue }
+                rows.append(Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
+                                  origin: origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
+                                  pageKey: visit.pageKey, frecency: visit.score,
+                                  visitCount: item.visitCount, lastVisitTime: item.lastVisitTime))
             }
             self.first = first
             self.last = last
             self.count = count
-            let rootTitle = winners[root]?.item.title ?? ""
+            let rootTitle = bestRoot?.item.title ?? ""
             if title.isEmpty { title = capitalizedHost(origin.host) }
             // A borrowed title labels the origin but doesn't match searches.
             row = Entry(title: rootTitle.isEmpty ? title : rootTitle, url: url, origin: origin, isOrigin: true,
                         hasOwnTitle: !rootTitle.isEmpty, pageKey: root, frecency: score)
             rows.append(row)
-            for (key, visit) in winners where pages?.contains(key) != false {
-                let item = visit.item
-                rows.append(Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
-                                  origin: origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
-                                  pageKey: key, frecency: visit.score))
-            }
         }
     }
 
@@ -138,10 +135,24 @@ enum Ranking {
     fileprivate struct Rows {
         let entries: [Entry]
         let text: SearchText
+        private var variants: [Int: [Int]] = [:]
 
         init(_ rows: [Entry]) {
             entries = rows.sorted(by: Entry.isBefore)
             text = SearchText(entries)
+            // A changed page always replaces all its spellings together.
+            // Among matches prefer the most visited, breaking ties as Visit does.
+            let pages = entries.indices.filter { !entries[$0].isOrigin }
+            for group in Dictionary(grouping: pages, by: { entries[$0].pageKey }).values where group.count > 1 {
+                let ordered = group.sorted { i, j in
+                    let a = entries[i], b = entries[j]
+                    if a.visitCount != b.visitCount { return a.visitCount > b.visitCount }
+                    if a.frecency != b.frecency { return a.frecency > b.frecency }
+                    if a.lastVisitTime != b.lastVisitTime { return a.lastVisitTime > b.lastVisitTime }
+                    return i < j
+                }
+                for i in group { variants[i] = ordered }
+            }
         }
 
         func matches(_ terms: [[UInt8]], skipping replaced: Removed = Removed(), offset: Int = 0)
@@ -150,7 +161,10 @@ enum Ranking {
             return AnyIterator {
                 while let found = text.firstEntry(containing: terms, from: next) {
                     next = found.entry + 1
-                    if !replaced.contains(entries[found.entry]) { return (offset + found.entry, found.startsWords) }
+                    if replaced.contains(entries[found.entry]) { continue }
+                    if let group = variants[found.entry],
+                       group.first(where: { text.contains(terms, in: $0) }) != found.entry { continue }
+                    return (offset + found.entry, found.startsWords)
                 }
                 return nil
             }
@@ -492,6 +506,11 @@ enum Ranking {
                 }
             }
             return (entry, terms.allSatisfy { startsWord($0, in: entry) })
+        }
+
+        func contains(_ terms: [[UInt8]], in entry: Int) -> Bool {
+            let range = Int(starts[entry])..<Int(starts[entry + 1])
+            return terms.allSatisfy { firstOffset(of: $0, in: range) != nil }
         }
 
         private func startsWord(_ term: [UInt8], in entry: Int) -> Bool {
