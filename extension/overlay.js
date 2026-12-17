@@ -224,10 +224,11 @@
       { signal }
     );
 
-    // Selects, ranges and colors are left out: untouched, they can already
-    // differ from their markup default.
+    // A rich editor has no markup default to compare with. A select can
+    // differ even untouched. When adopting a tab, err on the side of a draft.
     if (pageInUse) {
-      for (const el of document.querySelectorAll("textarea, input:not([type=range], [type=color])")) {
+      if (document.querySelector('[contenteditable]:not([contenteditable="false" i])')) dirty.add(document);
+      for (const el of document.querySelectorAll("textarea, select, input:not([type=range], [type=color])")) {
         if (!isDefault(el)) dirty.add(el);
       }
       scheduleReport();

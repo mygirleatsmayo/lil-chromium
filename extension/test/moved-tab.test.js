@@ -149,6 +149,26 @@ test("a failed promotion keeps the hoverbar on the lil", async () => {
   assert.deepEqual(t.page.footprint(), before);
 });
 
+for (const markup of [
+  '<div contenteditable="true">Unsent draft</div>',
+  '<select><option selected>First</option><option>Second</option></select>',
+]) {
+  test(`adopting an already edited field guards against Lil Nap: ${markup}`, async () => {
+    const t = await pageInNormalWindow();
+    t.page.document.body.innerHTML = markup;
+    const select = t.page.document.querySelector("select");
+    if (select) {
+      // linkedom does not retain defaultSelected when selection changes.
+      select.options[0].defaultSelected = true;
+      select.options[1].defaultSelected = false;
+      select.options[1].selected = true;
+    }
+    await t.sendToLil();
+    await t.page.clock.advance(500);
+    assert.deepEqual(formReports(t.page), [true]);
+  });
+}
+
 test("text typed before the tab enters a lil reaches the form guard, and a clean return clears it", async () => {
   const t = await pageInNormalWindow();
   const field = addTextarea(t.page);
