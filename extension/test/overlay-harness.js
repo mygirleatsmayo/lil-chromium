@@ -47,7 +47,7 @@ export async function flush(turns = 8) {
 
 /**
  * Opt-in overlay clock. Tests that need a deadline (copy-reset) step it;
- * everyone else keeps unref'd real timers so reveal/omnibox waits still work.
+ * everyone else keeps unref'd real timers for pointer reveal.
  */
 function createClock() {
   let now = 0;
@@ -278,7 +278,7 @@ function createChrome(options = {}) {
       },
       sendMessage(msg, cb) {
         messages.push(msg);
-        if (msg.action === "loadHoverbar") options.loadHoverbar(); // the worker's injection
+        if (msg.action === "loadHoverbar" && !options.worker?.env.chrome) options.loadHoverbar(); // the worker's injection
         if (sendToWorker) {
           sendToWorker(msg).then((reply) => cb && cb(reply));
           return;
@@ -322,37 +322,6 @@ function createChrome(options = {}) {
       for (const fn of [...runtimeListeners]) fn(msg);
     });
   return chrome;
-}
-
-/**
- * Chromium's match-pattern test for exactly the patterns the manifest uses.
- * Any other pattern throws, so a manifest change cannot slip past the harness.
- */
-const MATCH_PATTERNS = new Map([
-  ["http://*/*", (url) => url.protocol === "http:"],
-  ["https://*/*", (url) => url.protocol === "https:"],
-  ["file:///*", (url) => url.protocol === "file:"],
-]);
-
-function patternTest(pattern) {
-  const test = MATCH_PATTERNS.get(pattern);
-  if (!test) throw new Error(`overlay harness cannot read match pattern ${pattern}`);
-  return test;
-}
-
-const CONTENT_SCRIPT = MANIFEST.content_scripts.find((cs) => cs.js.includes("overlay.js"));
-
-/**
- * Would the browser inject the overlay into this page? Models the
- * per-extension "Allow access to file URLs" toggle too: when it is off, the
- * browser skips file:// pages even if the manifest matches them.
- */
-function overlayInjects(url, { fileAccess = true } = {}) {
-  // Resolve every pattern before testing any, so an unsupported one throws
-  // even when an earlier pattern matches or file access is off.
-  const tests = CONTENT_SCRIPT.matches.map(patternTest);
-  if (!fileAccess && url.protocol === "file:") return false;
-  return tests.some((test) => test(url));
 }
 
 /** window.navigation, reduced to what the history report reads. */
@@ -413,6 +382,8 @@ export async function mountOverlay(options = {}) {
   const sandbox = {
     window,
     document,
+    addEventListener: window.addEventListener.bind(window),
+    removeEventListener: window.removeEventListener.bind(window),
     chrome,
     location: window.location,
     history: window.history,
@@ -466,10 +437,22 @@ export async function mountOverlay(options = {}) {
     vm.runInContext(fs.readFileSync(file, "utf8"), world, { filename: file });
   };
   const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
-  // The browser decides injection from the manifest; a page it skips gets no overlay at all.
-  if (overlayInjects(u, options)) {
-    CONTENT_SCRIPT.js.forEach(runFile);
-  }
+  // Connected pages run only scripts actually sent by the worker. Standalone
+  // tests start at the point where Chrome injects the overlay into a lil.
+  const scripting = options.worker?.env.chrome?.scripting;
+  const allowed = u.protocol !== "file:" || options.fileAccess !== false;
+  if (scripting) {
+    const execute = scripting.executeScript;
+    scripting.executeScript = async (details) => {
+      const result = await execute(details);
+      if (details.target.tabId === options.worker.tabId && allowed) {
+        if (details.func) vm.runInContext(`(${details.func})()`, world);
+        for (const file of details.files || []) runFile(file);
+      }
+      return result;
+    };
+    if (allowed) for (const entry of MANIFEST.content_scripts || []) entry.js.forEach(runFile);
+  } else if (allowed) runFile("overlay.js");
   await flush();
   // Past the 80 ms the pointer must stay in the reveal zone.
   async function reveal() {
@@ -506,9 +489,8 @@ export async function mountOverlay(options = {}) {
     // The worker's injectOverlay: a new copy, in a world of its own.
     async injectOverlay() {
       delete window.__lilChromiumOverlayLoaded;
-      window.__lilChromiumPageInUse = true;
       chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
-      const fresh = { ...sandbox, chrome };
+      const fresh = { ...sandbox, chrome, __lilChromiumPageInUse: true, __lilChromiumHoverbarFiles: null };
       fresh.globalThis = fresh;
       world = vm.createContext(fresh);
       runFile("overlay.js");

@@ -342,16 +342,19 @@ const closingWindows = new Set();
 // The seed is a snapshot in flight: once a tab has been forgotten it is
 // dropped, as it could resurrect that tab as a phantom id.
 const windowTabs = new Map(); // windowId -> Set<tabId>
+const tabWindows = new Map(); // tabId -> windowId for webNavigation events
 let tabForgotten = false;
 
 function trackTab(windowId, tabId) {
   if (!windowTabs.has(windowId)) windowTabs.set(windowId, new Set());
   windowTabs.get(windowId).add(tabId);
+  tabWindows.set(tabId, windowId);
 }
 
 // Forget a tab; true when it was the last one the window held.
 function untrackTab(windowId, tabId) {
   tabForgotten = true;
+  tabWindows.delete(tabId);
   const ids = windowTabs.get(windowId);
   if (!ids) return false;
   ids.delete(tabId);
@@ -360,10 +363,6 @@ function untrackTab(windowId, tabId) {
   return true;
 }
 
-safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed").then((wins) => {
-  if (tabForgotten) return;
-  for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
-});
 chrome.tabs.onCreated.addListener((tab) => trackTab(tab.windowId, tab.id));
 chrome.tabs.onAttached.addListener((tabId, info) => trackTab(info.newWindowId, tabId));
 chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId, tabId));
@@ -424,14 +423,10 @@ function knownPriorContext(windowId) {
   return priorContexts.get(windowId);
 }
 
-// A lil's prior context from storage; undefined for anything else. The
-// fallback for a lil this worker has not written since it woke.
+// A close can wake the worker before either set of lils has loaded.
 async function storedPriorContext(windowId) {
-  await incognitoLilsLoaded;
-  if (incognitoLils.has(windowId)) return incognitoLils.get(windowId);
-  const reg = await getRegistry();
-  const entry = reg[String(windowId)];
-  return entry ? entry.priorContext : undefined;
+  await Promise.all([incognitoLilsLoaded, priorContextsLoaded]);
+  return knownPriorContext(windowId);
 }
 
 // LILFOCUS: let the diagnostic seam tell lils from ordinary windows without
@@ -495,11 +490,15 @@ let lilsComingForward = 0; // focus changes during one are not the user's
 function askToFront(win, extra) {
   const id = "lil-" + win.id;
   const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+  let timer;
   return new Promise((resolve) => {
     frontReplies.set(id, resolve);
     if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
-    setTimeout(resolve, FRONT_REPLY_MS, null);
-  }).finally(() => frontReplies.delete(id));
+    else timer = setTimeout(resolve, FRONT_REPLY_MS, null);
+  }).finally(() => {
+    clearTimeout(timer);
+    frontReplies.delete(id);
+  });
 }
 
 async function bringLilForward(win) {
@@ -620,6 +619,7 @@ async function setPriorContext(windowId, prior) {
     void saveIncognitoLils();
     return overwrote;
   }
+  if (!(await isRegisteredLil(windowId))) return undefined;
   return updateRegistry((reg) => {
     const entry = reg[String(windowId)];
     if (!entry) return undefined;
@@ -832,8 +832,31 @@ async function getRegistry() {
   return (obj && obj[REGISTRY_KEY]) || {};
 }
 
-async function setRegistry(reg) {
-  await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
+// Seed the existing focus map once per worker. Only the worker adds or
+// removes lils, so its keys also tell ordinary windows to skip storage.
+// Registry edits still read fresh data (the nap page can change an entry).
+const priorContexts = new Map();
+const priorContextsLoaded = seedWindows();
+
+async function seedWindows() {
+  const initialWindows = safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed");
+  initialWindows.then((wins) => {
+    if (tabForgotten) return;
+    for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
+  });
+  const reg = await getRegistry();
+  for (const [id, entry] of Object.entries(reg)) priorContexts.set(Number(id), entry?.priorContext);
+
+  // A worker restart can interrupt a drag before its trailing write. Compare
+  // the live frames with storage, ignoring a snapshot overtaken by a move.
+  initialWindows.then((wins) => {
+    for (const win of wins || []) {
+      const saved = reg[win.id]?.bounds;
+      if (!saved || movedSinceWake.has(win.id)) continue;
+      if (["top", "left", "width", "height"].some((key) => win[key] !== saved[key])) void recordBounds(win);
+    }
+    movedSinceWake = null;
+  });
 }
 
 // Every registry change goes through here: one serialized read → change →
@@ -842,13 +865,15 @@ async function setRegistry(reg) {
 // there, and returns a result for the caller. Other I/O (captures, tab
 // queries) stays outside, so one lil's stall never holds another's update.
 // An unchanged registry is not rewritten.
-let registryQueue = Promise.resolve();
-function updateRegistry(change) {
+let registryQueue = priorContextsLoaded;
+function updateRegistry(change, lastSize) {
   const run = async () => {
     const reg = await getRegistry();
     const before = JSON.stringify(reg);
     const result = change(reg);
-    if (JSON.stringify(reg) !== before) await setRegistry(reg);
+    const patch = lastSize ? { [LAST_SIZE_KEY]: lastSize } : {};
+    if (JSON.stringify(reg) !== before) patch[REGISTRY_KEY] = reg;
+    if (Object.keys(patch).length) await safe(chrome.storage.local.set(patch), "set registry");
     return result;
   };
   const next = registryQueue.then(run, run);
@@ -892,8 +917,9 @@ async function registerWindow(windowId, url, bounds, extra) {
 }
 
 async function deregisterWindow(windowId) {
-  priorContexts.delete(windowId);
+  if (pendingBounds.has(windowId)) void flushBounds();
   await updateRegistry((reg) => {
+    priorContexts.delete(windowId);
     delete reg[String(windowId)];
   });
 }
@@ -909,20 +935,16 @@ async function isEphemeralWindow(windowId) {
 
 async function isRegisteredLil(windowId) {
   if (windowId === undefined || windowId === null) return false;
-  const reg = await getRegistry();
-  return Object.prototype.hasOwnProperty.call(reg, String(windowId));
+  await priorContextsLoaded;
+  return priorContexts.has(windowId);
 }
 
 async function getLastSize() {
+  if (pendingSize) return pendingSize;
   const obj = await safe(chrome.storage.local.get(LAST_SIZE_KEY), "get lastSize");
   const s = obj && obj[LAST_SIZE_KEY];
   if (s && typeof s.width === "number" && typeof s.height === "number") return s;
   return { ...DEFAULT_SIZE };
-}
-
-async function setLastSize(width, height) {
-  if (typeof width !== "number" || typeof height !== "number") return;
-  await safe(chrome.storage.local.set({ [LAST_SIZE_KEY]: { width, height } }), "set lastSize");
 }
 
 // ===========================================================================
@@ -997,10 +1019,6 @@ function saveIncognitoLils() {
   const lils = Object.fromEntries(incognitoLils);
   return safe(chrome.storage.session.set({ [INCOGNITO_LILS_KEY]: lils }), "set incognito lils");
 }
-// window id -> prior context, mirroring the registry entry of every lil this
-// worker registered, remapped, or rewrote, so a teardown reads it without a
-// storage round trip. A woken worker's registry is the fallback (knownPriorContext).
-const priorContexts = new Map();
 // Host/group promotion empties the source lil and Chrome removes that window.
 // That onRemoved is a lifecycle transfer, not a close/unwind.
 const promotingWindowIds = new Set();
@@ -1115,16 +1133,16 @@ function signalCreationChange() {
   settled.resolve();
 }
 
-// Settles once `windowId` is a known lil, or no pending creation can still be
+// Answers once `windowId` is a known lil, or no pending creation can still be
 // its own: its own creation, or one whose window is not yet known. Re-checked
 // on every creation change, not fixed when the wait starts.
-async function lilCreationSettled(windowId) {
+async function isLilAfterCreation(windowId) {
   for (;;) {
     // Take the signal before checking, so a change during the check still wakes us.
     const changed = creationChange.promise;
-    if (await isEphemeralWindow(windowId)) return;
+    if (await isEphemeralWindow(windowId)) return true;
     const couldBeSender = (c) => c.windowId === undefined || c.windowId === windowId;
-    if (![...lilCreations].some(couldBeSender)) return;
+    if (![...lilCreations].some(couldBeSender)) return false;
     await changed;
   }
 }
@@ -1493,11 +1511,10 @@ async function restoreWindows() {
   const entries = await updateRegistry((reg) => {
     const parked = Object.entries(reg);
     for (const [key] of parked) delete reg[key];
+    priorContexts.clear();
     return parked;
   });
   if (!entries.length) return;
-
-  priorContexts.clear();
 
   const ctx = await getContext();
 
@@ -1570,7 +1587,7 @@ function inLilOrder(windowId, task) {
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!changeInfo.url) return;
-  if (!tab || tab.windowId === undefined) return;
+  if (!tab || !(await isRegisteredLil(tab.windowId))) return;
   // The capture deletion runs after the lil's queue lets go: capture I/O never
   // holds that lil's later navigations.
   const staleCapture = await inLilOrder(tab.windowId, () => handleNavigation(changeInfo, tab));
@@ -1607,29 +1624,49 @@ async function handleNavigation(changeInfo, tab) {
   return (await clearNapRegistry(windowId, leftover.captureKey)) ? leftover.captureKey : null;
 }
 
-// A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
-// and a restored one open at the size the user chose.
-chrome.windows.onBoundsChanged.addListener(async (win) => {
-  if (!win || win.id === undefined || win.state !== "normal") return;
-  const isLil = await updateRegistry((reg) => {
-    const entry = reg[String(win.id)];
-    if (!entry) return false;
-    entry.bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
-    return true;
-  });
-  if (!isLil) return;
-  if (typeof win.width === "number" && typeof win.height === "number") {
-    await setLastSize(win.width, win.height);
-  }
-});
+// Write a single move at once. During a drag keep only each window's latest
+// frame and always flush the last one, even if its lil closes first.
+const BOUNDS_INTERVAL_MS = 200;
+let movedSinceWake = new Set();
+let pendingBounds = new Map();
+let pendingSize;
+let boundsTimer;
+
+async function flushBounds() {
+  clearTimeout(boundsTimer);
+  boundsTimer = setTimeout(() => {
+    boundsTimer = null;
+    if (pendingBounds.size) void flushBounds();
+  }, BOUNDS_INTERVAL_MS);
+  const frames = pendingBounds;
+  pendingBounds = new Map();
+  const size = pendingSize;
+  await updateRegistry((reg) => {
+    for (const [id, bounds] of frames) {
+      if (reg[id]) reg[id].bounds = bounds;
+    }
+  }, size);
+  if (pendingSize === size) pendingSize = null;
+}
+
+async function recordBounds(win) {
+  // A full-screen or zoomed lil keeps the frame it goes back to.
+  if (win?.type !== "popup" || win.state !== "normal") return;
+  movedSinceWake?.add(win.id);
+  if (!(await isRegisteredLil(win.id))) return;
+  const { left, top, width, height } = win;
+  pendingBounds.set(win.id, { left, top, width, height });
+  if (typeof width === "number" && typeof height === "number") pendingSize = { width, height };
+  if (!boundsTimer) await flushBounds();
+}
+chrome.windows.onBoundsChanged.addListener(recordBounds);
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await incognitoLilsLoaded;
   const incognitoPriorContext = incognitoLils.get(windowId);
   const wasIncognito = incognitoLils.delete(windowId);
   if (wasIncognito) void saveIncognitoLils();
-  const reg = await getRegistry();
-  const entry = reg[String(windowId)];
+  const entry = (await isRegisteredLil(windowId)) ? (await getRegistry())[windowId] : undefined;
   const wasLil = !!entry || wasIncognito;
 
   const wasFocused = teardownFocus.has(windowId) ? teardownFocus.get(windowId) : focusedWindowId === windowId;
@@ -1637,6 +1674,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   const teardownRestore = teardownRestores.get(windowId);
   teardownRestores.delete(windowId);
   closingWindows.delete(windowId);
+  for (const tabId of windowTabs.get(windowId) || []) tabWindows.delete(tabId);
   windowTabs.delete(windowId);
   everFocused.delete(windowId);
   explicitFocus.delete(windowId);
@@ -1667,8 +1705,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   if (entry && entry.sleepCaptureKey) {
     await safe(idbDelete(entry.sleepCaptureKey), "idb delete onRemoved");
   }
-  await deregisterWindow(windowId);
-
+  if (entry) await deregisterWindow(windowId);
 });
 
 // ===========================================================================
@@ -1742,8 +1779,9 @@ async function cascadeTabToLil(tabId, srcWindowId, fallbackUrl) {
 // tabs.onCreated for the new tab before this event). Command+T / utility opens
 // never fire it. Claimed synchronously at listener entry so the claim always
 // lands before the new-tab flow's settle-then-decide checks; tab ids are
-// session-unique, so entries are kept for the life of the service worker.
+// session-unique, so a claim can be forgotten when the tab goes away.
 const linkOwnedTabIds = new Set();
+chrome.tabs.onRemoved.addListener((tabId) => linkOwnedTabIds.delete(tabId));
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
   if (details && typeof details.tabId === "number") linkOwnedTabIds.add(details.tabId);
@@ -2348,7 +2386,6 @@ async function ensureSweepAlarm() {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm || alarm.name !== SWEEP_ALARM) return;
-  dropIdleSuggestionBurst();
   runSweep();
 });
 
@@ -2431,8 +2468,16 @@ async function cleanupOrphanCaptures() {
 // reports only changes, and the worker can sleep and wake between them.
 const formDirtyKey = (tabId) => "formDirty:" + tabId;
 
-function setFormDirty(tabId, dirty) {
+// Only this worker writes the flags and ledgers. Remember which keys exist
+// so ordinary tabs don't read or retract state they never had. If the key
+// list is unavailable, fall back to checking storage.
+const sessionKeys = safe(chrome.storage.session.getKeys?.(), "session keys").then((keys) => keys && new Set(keys));
+
+async function setFormDirty(tabId, dirty) {
   const key = formDirtyKey(tabId);
+  const keys = await sessionKeys;
+  if (dirty) keys?.add(key);
+  else if (keys && !keys.delete(key)) return;
   const change = dirty ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key);
   return safe(change, "set form dirty");
 }
@@ -2620,20 +2665,30 @@ const ledgerKey = (tabId) => "backLedger:" + tabId;
 function updateLedger(tabId, change) {
   return inLilOrder(ledgerKey(tabId), async () => {
     const key = ledgerKey(tabId);
-    const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
+    const keys = await sessionKeys;
+    const stored = keys && !keys.has(key) ? null : await safe(chrome.storage.session.get(key), "get ledger");
+    const ledger = stored?.[key] ?? null;
     const next = await change(ledger);
     if (next === undefined) return ledger;
-    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
-    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
+    if (next) {
+      keys?.add(key);
+      await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+    } else if (ledger) {
+      keys?.delete(key);
+      await safe(chrome.storage.session.remove(key), "drop ledger");
+    }
     return next;
   });
 }
 
 async function tabIsInLil(tabId) {
-  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
-  if (!tab) return false;
-  await lilCreationSettled(tab.windowId);
-  return isEphemeralWindow(tab.windowId);
+  // A commit can wake the worker before its window snapshot arrives.
+  const windowId = tabWindows.get(tabId) ?? (await safe(chrome.tabs.get(tabId), "tabs.get commit"))?.windowId;
+  if (windowId === undefined) return false;
+  const inLil = await isLilAfterCreation(windowId);
+  // A second move can overtake the first while creation is pending.
+  if (tabWindows.has(tabId) && tabWindows.get(tabId) !== windowId) return tabIsInLil(tabId);
+  return inLil;
 }
 
 // The nap page takes the place of the page it covers, and waking puts that
@@ -2786,7 +2841,8 @@ for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
 // Reading and indexing the whole window costs far more than ranking it, so the
 // keystrokes of one burst share an index. The next burst reads history afresh.
 const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
-let suggestionBurst = null; // { windowDays, lastUsed, index: Promise<index | null> }
+let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
+let suggestionExpiry;
 
 async function loadHistoryIndex() {
   const items = await safe(
@@ -2796,24 +2852,24 @@ async function loadHistoryIndex() {
   return items && buildHistoryIndex(items, Date.now());
 }
 
-async function omniboxSuggest(query) {
-  if (typeof query !== "string" || !query) return [];
+// Editing and typing share even an unfinished read. Release it after a pause,
+// even if the user only opened the field to copy the address.
+async function suggestionIndex() {
   const { windowDays } = (await getContext()).history;
-  dropIdleSuggestionBurst();
   if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  clearTimeout(suggestionExpiry);
+  suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
   const burst = suggestionBurst;
-  burst.lastUsed = Date.now();
   const index = await burst.index;
-  if (!index) {
-    if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
-    return [];
-  }
-  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
+  if (!index && suggestionBurst === burst) suggestionBurst = null; // retry a failed search next time
+  return index;
 }
 
-// The sweep calls this too, so an idle worker doesn't hold the history.
-function dropIdleSuggestionBurst() {
-  if (suggestionBurst && Date.now() - suggestionBurst.lastUsed > SUGGESTION_BURST_MS) suggestionBurst = null;
+async function omniboxSuggest(query) {
+  if (typeof query !== "string" || !query) return [];
+  const index = await suggestionIndex();
+  if (!index) return [];
+  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
 }
 
 // ===========================================================================
@@ -2946,9 +3002,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           // A known lil answers at once; any other sender may be a lil still
           // being created. Only this answer waits: isEphemeralWindow also
           // runs inside createLil, where waiting would deadlock.
-          if (senderWindowId !== undefined) await lilCreationSettled(senderWindowId);
           sendResponse({
-            ephemeral: await isEphemeralWindow(senderWindowId),
+            ephemeral: senderWindowId !== undefined && (await isLilAfterCreation(senderWindowId)),
             incognito: incognitoLils.has(senderWindowId),
           });
           return;
@@ -3010,6 +3065,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: res !== null, url });
           return;
         }
+        case "warmOmnibox":
+          await suggestionIndex();
+          sendResponse({ ok: true });
+          return;
         case "omnibox": {
           const suggestions = await omniboxSuggest(msg.query);
           const ctx = await getContext();
@@ -3121,10 +3180,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "closeWindow": {
-          if (senderWindowId !== undefined) {
-            await closeLil(senderWindowId, "windows.remove close");
-          }
-          sendResponse({ ok: true });
+          // A moved tab can still have the old key listener until it hears from us.
+          const inLil = await isEphemeralWindow(senderWindowId);
+          if (inLil) await closeLil(senderWindowId, "windows.remove close");
+          sendResponse({ ok: inLil });
           return;
         }
         default:
@@ -3142,49 +3201,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// Put the overlay in a page that loaded without it. One already there keeps
-// running, and this does nothing.
-async function injectOverlay(tabId) {
-  const target = { tabId };
-  // The overlay must know that the page may already hold unsent text.
-  const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
-  await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
+// An adopted tab or a page that survived an update may already hold unsent
+// text. A fresh navigation targets the exact document, at document_idle.
+async function injectOverlay(target, pageInUse) {
+  if (pageInUse) {
+    const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
+    await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
+  }
   await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
 }
 
-// A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
-// keeps its page. So whenever that answer may have changed, have the page ask
-// again; asking, rather than being told, reuses the wait for a lil still being
-// created. Every move lands here: into a lil, out of it as a tab, a tab group
-// or a new window, and the browser's own.
-chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
-// A page open since before an extension update has no overlay to ask.
-chrome.tabs.onAttached.addListener((tabId) => {
-  void tabIsInLil(tabId).then((inLil) => inLil && injectOverlay(tabId));
-});
-// Back/forward can revive a cached page, which heard nothing while its tab moved.
-chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
-  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
-    sendToTab(tabId, { action: "recheckEphemeral" });
+// A move keeps the current page. Back/forward can also revive one that
+// missed the move. Ask any surviving scripts to stand down even if the
+// worker restarted and has no memory of injecting them.
+async function fitPage(tabId, commit) {
+  const restored = commit?.transitionQualifiers.includes("forward_back");
+  if (!(await tabIsInLil(tabId))) {
+    if (!commit || (restored && commit.frameId === 0)) sendToTab(tabId, { action: "recheckEphemeral" });
+    return;
   }
-});
 
-// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
-// and in the ones a tab brings along when it moves into a lil.
-async function watchCloseKey(tabId, documentId) {
-  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
-  if (windowId === undefined) return;
-  await lilCreationSettled(windowId);
-  if (!(await isEphemeralWindow(windowId))) return;
-  await injectCloseKey(documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true });
+  // ⌘W must work in every frame, even while the page is still loading.
+  const target = commit ? { tabId, documentIds: [commit.documentId] } : { tabId };
+  void injectCloseKey(!commit || (restored && commit.frameId === 0) ? { tabId, allFrames: true } : target);
+  if (commit && (commit.frameId !== 0 || !/^(https?|file):/.test(commit.url))) return;
+  await injectOverlay(target, !commit || restored);
 }
 
 // Rejects on the browser's own pages, where ⌘W stays the browser's.
 function injectCloseKey(target) {
   return safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
 }
-chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
-chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
+
+// Creating a lil can itself attach a tab. Never hold that event waiting for registration.
+chrome.webNavigation.onCommitted.addListener((details) => void fitPage(details.tabId, details));
+chrome.tabs.onAttached.addListener((tabId) => void fitPage(tabId));
 
 chrome.commands.onCommand.addListener(async (command) => {
   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");
@@ -3256,8 +3307,10 @@ function contextActionAllowed(menuItemId, snap) {
   }
 }
 
+const menuState = new Map();
 function createContextMenus() {
   chrome.contextMenus.removeAll(() => {
+    menuState.clear();
     void chrome.runtime.lastError;
     try {
       // Hidden until the shared policy runs; Chrome otherwise shows every item.
@@ -3325,11 +3378,16 @@ async function updateContextMenusForTab(tab) {
   const registeredLil = await isRegisteredLil(tab.windowId);
   const snap = await contextActionSnapshot(tab, registeredLil);
   const host = snap.host;
-  const ctx = await getContext();
-  const whitelisted = hostWhitelisted(host, ctx.sleep && ctx.sleep.whitelist);
+  const showSite = contextActionAllowed(CTX_WHITELIST, snap);
+  const whitelisted = showSite && hostWhitelisted(host, (await getContext()).sleep.whitelist);
 
   const setItem = (id, props) => {
-    chrome.contextMenus.update(id, props, () => void chrome.runtime.lastError);
+    const previous = menuState.get(id);
+    if (previous?.visible === props.visible && (!props.visible || previous.title === props.title)) return;
+    menuState.set(id, props);
+    chrome.contextMenus.update(id, props, () => {
+      if (chrome.runtime.lastError && menuState.get(id) === props) menuState.delete(id);
+    });
   };
 
   setItem(CTX_THIS_LIL, { visible: contextActionAllowed(CTX_THIS_LIL, snap) });
@@ -3341,7 +3399,7 @@ async function updateContextMenusForTab(tab) {
   });
   setItem(CTX_WHITELIST, {
     title: host ? (whitelisted ? "Allow Napping " + host : "Never Nap " + host) : "Never Nap This Site",
-    visible: contextActionAllowed(CTX_WHITELIST, snap),
+    visible: showSite,
   });
   setItem(CTX_SEND_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TO_LIL, snap) });
   setItem(CTX_SEND_TAB_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TAB_TO_LIL, snap) });
@@ -3444,15 +3502,20 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 // verified: Chrome 159 headless on macOS 27, 2026-12-16 — on an unpacked reload
 // the swap is done by the time onInstalled fires.
 async function refitOpenLils() {
-  for (const [key, entry] of Object.entries(await getRegistry())) {
-    const windowId = Number(key);
-    const [tab] = (await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query refit")) || [];
-    if (!tab) continue;
-    if (!entry.slept) {
-      await injectOverlay(tab.id);
-      await injectCloseKey({ tabId: tab.id, allFrames: true });
-    } else if (!(await napDocumentMayRemain(windowId))) {
-      await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
+  await incognitoLilsLoaded;
+  const registry = await getRegistry();
+  const ids = [...Object.keys(registry).map(Number), ...incognitoLils.keys()];
+  for (const windowId of ids) {
+    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
+    const entry = registry[windowId];
+    for (const tab of tabs) {
+      if (entry?.slept && tab.active) {
+        if (!(await napDocumentMayRemain(windowId))) {
+          await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
+        }
+      } else {
+        await fitPage(tab.id);
+      }
     }
   }
 }

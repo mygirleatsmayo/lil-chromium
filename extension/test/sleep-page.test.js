@@ -7,6 +7,15 @@ const ORIGINAL_TITLE = "Example Docs";
 const CAPTURE_KEY = "7-1700000000000";
 const WINDOW_KEY = "7";
 
+test("the nap page releases the screenshot URL as soon as its image loads", async () => {
+  const page = await mountSleepPage();
+  const shot = page.document.getElementById("shot");
+  assert.deepEqual(page.revoked, []);
+  shot.dispatchEvent(new page.window.Event("load"));
+  assert.deepEqual(page.revoked, [shot.src]);
+  assert.equal(page.captures().has(CAPTURE_KEY), true);
+});
+
 test("a successful worker reply keeps the nap page on the worker's bounded transition", async () => {
   const page = await mountSleepPage({ reply: "ok" });
   page.click();

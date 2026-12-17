@@ -200,6 +200,33 @@ test("tab URL update is recorded on the lil registry", async () => {
   assert.ok(journalHas(env, "tabs.update", (e) => e.update.url === "https://example.com/other"));
 });
 
+test("ordinary navigation and dragging need no storage or repeated menu changes", async () => {
+  const env = await boot();
+  await env.deliver(fixture("message-context"));
+  const normal = await env.chrome.windows.create({ type: "normal", url: "https://one.example/" });
+  await env.installed();
+  const calls = [];
+  for (const api of [env.chrome.storage.local, env.chrome.storage.session, env.chrome.contextMenus]) {
+    for (const method of ["get", "set", "remove", "update"]) {
+      if (!api[method]) continue;
+      const original = api[method];
+      api[method] = (...args) => {
+        calls.push(method);
+        return original(...args);
+      };
+    }
+  }
+  const tabId = normal.tabs[0].id;
+  const url = "https://two.example/";
+  await env.chrome.tabs.update(tabId, { url });
+  await env.setTabState(tabId, { title: "Two" });
+  await env.committed({ tabId, url, documentId: "top" });
+  await env.committed({ tabId, url, documentId: "sub", frameId: 1 });
+  await env.chrome.windows.update(normal.id, { left: 160 });
+  await env.flush();
+  assert.deepEqual(calls, []);
+});
+
 test("resized lil updates registry bounds", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));
@@ -212,6 +239,49 @@ test("resized lil updates registry bounds", async () => {
   assert.equal(bounds.top, 50);
   assert.equal(bounds.width, 800);
   assert.equal(bounds.height, 600);
+});
+
+test("a drag writes the first and final frames and the next lil gets the latest size", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  const writes = [];
+  const { set } = env.chrome.storage.local;
+  env.chrome.storage.local.set = (items) => {
+    if (items.ephemeralWindows) writes.push(items.ephemeralWindows[lil.id].bounds.left);
+    return set(items);
+  };
+  for (let i = 1; i <= 30; i++) {
+    await env.chrome.windows.update(lil.id, { left: i, width: 800 + i });
+  }
+  assert.deepEqual(writes, [1]);
+  await env.clock.advance(200);
+  assert.deepEqual(writes, [1, 30]);
+  assert.equal(env.registry()[lil.id].bounds.width, 830);
+  await env.chrome.windows.update(lil.id, { width: 850 });
+  await env.chrome.windows.update(lil.id, { width: 860 });
+  await env.deliver({ type: "open", url: "https://next.example/" });
+  assert.equal(env.windows().at(-1).width, 860);
+});
+
+test("closing a lil before the trailing write saves its last size without reviving it", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  await env.chrome.windows.update(lil.id, { width: 800 });
+  await env.chrome.windows.update(lil.id, { width: 840 });
+  await env.chrome.windows.remove(lil.id);
+  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 840);
+  await env.clock.advance(200);
+  assert.equal(env.registry()[lil.id], undefined);
+});
+
+test("a worker restart during a drag recovers the live lil's final frame", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  await env.chrome.windows.update(lil.id, { left: 120 });
+  await env.chrome.windows.update(lil.id, { left: 240, width: 810 });
+  await env.restartWorker();
+  assert.equal(env.registry()[lil.id].bounds.left, 240);
+  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 810);
 });
 
 test("a full-screen lil passes its size neither to the next lil nor to its own restore", async () => {
@@ -626,6 +696,28 @@ async function suggestionUrls(env) {
   return Array.from(suggestions, (s) => s.url).sort();
 }
 
+test("editing the address starts one history read for the burst, even while it is pending", async () => {
+  const env = await boot({ clock: true });
+  const pending = Promise.withResolvers();
+  let searches = 0;
+  env.chrome.history.search = () => {
+    searches++;
+    return pending.promise;
+  };
+  const warm = env.messageLater({ action: "warmOmnibox" });
+  await env.flush();
+  assert.equal(searches, 1);
+  const typed = suggestionUrls(env);
+  await env.flush();
+  pending.resolve(datedHistory());
+  await warm;
+  assert.equal((await typed).length, 4);
+  assert.equal(searches, 1);
+  await env.clock.advance(10_001);
+  await suggestionUrls(env);
+  assert.equal(searches, 2);
+});
+
 test("history reaches back 90 days until the config says otherwise (#43)", async () => {
   const env = await boot({ history: datedHistory() });
   const within90 = ["https://news20.example/", "https://news3.example/", "https://news60.example/"];
@@ -783,33 +875,14 @@ test("an early page stops waiting once its own lil registers", async () => {
     if (++created === 1) return other;
     asked = env.messageLater({ action: "isEphemeral" }, { tab });
   });
-  // Hold the file lil's creation just after it registers: the first storage
-  // read after its registry write is the menu refresh that follows.
-  let releaseTail;
-  const tail = new Promise((r) => (releaseTail = r));
-  let armed = false;
-  const { get, set } = env.chrome.storage.local;
-  env.chrome.storage.local.set = async (items) => {
-    await set.call(env.chrome.storage.local, items);
-    const reg = items.ephemeralWindows;
-    if (reg && Object.values(reg).some((e) => e.url === FILE)) armed = true;
-  };
-  env.chrome.storage.local.get = async (keys) => {
-    if (armed) {
-      armed = false;
-      await tail;
-    }
-    return get.call(env.chrome.storage.local, keys);
-  };
   const openingOther = env.deliver({ type: "open", url: "https://example.org/", left: 20, top: 20 });
   await env.flush();
   const opening = env.deliver({ type: "open", url: FILE, left: 10, top: 10 });
   await env.flush();
   const reply = await settlesNow(env, asked);
-  releaseTail();
   releaseOther();
   await Promise.all([opening, openingOther]);
-  assert.ok(reply, "answered once its own lil registered, before its creation ended");
+  assert.ok(reply, "answered once its own lil registered, while the other was still pending");
   assert.equal(reply.ephemeral, true);
 });
 
@@ -3626,6 +3699,8 @@ test("an incognito lil is still one after the worker restarts, and nothing of it
   assert.deepEqual(await env.message({ action: "isEphemeral" }, sender(secret)), { ephemeral: true, incognito: true });
   assert.doesNotMatch(JSON.stringify(await env.chrome.storage.local.get(null)), /private\.example|incognito/i);
 
+  await env.committed({ tabId: secret.tabs[0].id, documentId: "private", url: secret.tabs[0].url });
+  assert.ok(env.journal().some((e) => e.files?.includes("overlay.js") && e.tabId === secret.tabs[0].id));
   const before = env.journal().length;
   await env.closeTab(secret.tabs[0].id);
   const focused = env.journal().slice(before).filter((e) => e.op === "windows.update" && e.update.focused);
@@ -3641,6 +3716,7 @@ test("an extension update gives every open lil its page side back, and no other 
   assert.match(napUrl, /sleep\.html/);
   await env.deliver({ type: "open", url: "https://awake.example/", left: 10, top: 10 });
   const awake = env.windows().find((w) => w.tabs[0].url === "https://awake.example/");
+  const extra = await env.chrome.tabs.create({ windowId: awake.id, active: false, url: "https://extra.example/" });
   await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
 
   // Chromium closes the extension's own pages, which leaves the lil a new tab.
@@ -3651,7 +3727,7 @@ test("an extension update gives every open lil its page side back, and no other 
   const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
   assert.deepEqual(
     injected.map((e) => [e.tabId, ...e.files]),
-    [[awake.tabs[0].id, "overlay.js"], [awake.tabs[0].id, "close-key.js"]]
+    [awake.tabs[0].id, extra.id].flatMap((id) => [[id, "close-key.js"], [id, "overlay.js"]])
   );
   assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
   assert.equal(env.registry()[String(napping.id)].slept, true);
