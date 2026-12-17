@@ -93,3 +93,16 @@ Reviewed `e57eae9...5b56a83`. R1, R2, and P4 are resolved. Two new findings, bot
 Reviewed `5b56a83...298ac43`. R3, R4, R6, R7, and R8 are resolved. Only R9 and R10 are open; neither changes how the app works, so the final full review runs before them.
 
 - R10 · `extension/test/overlay.test.js:174`: the test relies on the browser clearing focus from a field when its window loses focus, with no `verified:` note of where that was seen · fix, with R9
+
+## Final full review
+
+Reviewed `3758dd2`. Findings for the last fix round, with R9 and R10:
+
+- S17 · `extension/hoverbar/bookmark.js:64`: a bookmark refresh while the editor is open can make Save or Remove act on another bookmark for the same page · fix · The editor acts on the bookmark it opened with.
+- S18 · `PaletteHintView.swift:167`, `PaletteController.swift:558`: the keyboard cannot reach Allow Access in the palette · fix · A key reaches it, and the palette shows that key the way it shows its other keys.
+- S19 · `Makefile:22`: `make -j next` can install before the build ends · fix · Both install targets keep the order build, app, host.
+- S20 · `FaviconCache.swift:146`: an icon still loading when its site's last page is removed can be saved again · won't-fix: the icon must be loading at that moment, and a row on screen has usually loaded it
+- S21 · `RelayClient.swift:204`, `extension/test/file-access.test.js:117`: the Allow Access message has no shared fixture · fix · Both suites read one fixture (`docs/MESSAGES.md`).
+- S22 · `extension/background.js:29`: the extension finds its channel from its display name · won't-fix: `scripts/channel.sh` sets that name and the host together, and no rename is planned
+- P11 · `extension/background.js:836`, `:873`: a title change in an older tab, such as an inbox that shows its unread count, turns the next palette open into a full fetch · fix · An open after a title change stays a small request and a small merge. It falls back to a full fetch only when the new state cannot be confirmed.
+- P12 · #61, "at most 3 rows per host and 7 rows in all": the hoverbar shows 7 history rows plus the Search row · won't-fix: #61 lists this under "Kept", and v0.4 shows the same · Search does not count toward the 7.
