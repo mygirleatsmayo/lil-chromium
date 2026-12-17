@@ -20,29 +20,25 @@
   const HISTORY_DEBOUNCE_MS = 100;
   const INTERACTION_DEBOUNCE_MS = 30000; // report interaction at most every 30s
   const FORM_DIRTY_DEBOUNCE_MS = 500;
+  const TAKEOVER = "lil-chromium:takeover"; // see startFormDirtyTracking
+
+  // An update, reload or removal of the extension leaves this copy running but
+  // cut off from it for good. The page then gets its keys and its top edge back.
+  function reachesWorker() {
+    if (chrome.runtime?.id) return true;
+    leaveLil();
+    return false;
+  }
 
   function send(message) {
     return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage(message, (resp) => {
-          if (chrome.runtime.lastError) {
-            resolve(null);
-            return;
-          }
-          resolve(resp);
-        });
-      } catch (_) {
-        resolve(null);
-      }
+      if (!reachesWorker()) return resolve(null);
+      chrome.runtime.sendMessage(message, (resp) => resolve(chrome.runtime.lastError ? null : resp));
     });
   }
 
   function fire(message) {
-    try {
-      chrome.runtime.sendMessage(message, () => void chrome.runtime.lastError);
-    } catch (_) {
-      /* context invalidated */
-    }
+    if (reachesWorker()) chrome.runtime.sendMessage(message, () => void chrome.runtime.lastError);
   }
 
   // Handle the worker's `action` messages, until `signal` (if any) aborts.
@@ -50,12 +46,9 @@
     const listener = (msg) => {
       if (msg && msg.action === action) handler(msg);
     };
-    try {
-      chrome.runtime.onMessage.addListener(listener);
-    } catch (_) {
-      return; // context invalidated
-    }
-    if (signal) signal.addEventListener("abort", () => chrome.runtime.onMessage.removeListener(listener));
+    if (!reachesWorker()) return;
+    chrome.runtime.onMessage.addListener(listener);
+    if (signal) signal.addEventListener("abort", () => chrome.runtime?.onMessage?.removeListener(listener));
   }
 
   // Everything this page runs only in a lil hangs off this controller's signal;
@@ -63,6 +56,12 @@
   let lil = null;
   let lastCheck = 0;
   let hoverbarFiles = null; // asked for once: a second copy would redeclare the first
+
+  function leaveLil() {
+    const left = lil;
+    lil = null;
+    left?.abort();
+  }
 
   // Match the page to the window its tab is in now. Moving a tab does not
   // reload its page, so the answer can change in both directions.
@@ -72,14 +71,10 @@
     // Only the newest check counts, and one that failed changes nothing.
     if (check !== lastCheck || !resp || typeof resp.ephemeral !== "boolean") return;
     if (resp.ephemeral === (lil !== null)) return;
-    if (!resp.ephemeral) {
-      lil.abort();
-      lil = null;
-      return;
-    }
+    if (!resp.ephemeral) return leaveLil();
     lil = new AbortController();
     const { signal } = lil;
-    startFormDirtyTracking(signal, check > 1);
+    startFormDirtyTracking(signal, check > 1 || !!window.__lilChromiumPageInUse);
     startInteractionReporting(signal);
     await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
     if (!signal.aborted) mountUI(signal);
@@ -112,7 +107,9 @@
   // defaultSelected, contenteditable textContent); drop an element when it
   // returns to default; clear on submit. Report dirty boolean to the SW,
   // debounced, ONLY on transitions. `pageInUse`: the page was open before its
-  // tab entered this lil, so it may already hold unsaved input.
+  // tab entered this lil or before this copy of the overlay came into it, so it
+  // may already hold unsaved input. A copy cut off by an extension update knows
+  // best: told of the takeover, it answers whether it saw any, and stands down.
   // =========================================================================
   function startFormDirtyTracking(signal, pageInUse) {
     const dirty = new Set();
@@ -222,6 +219,17 @@
       { signal }
     );
 
+    if (pageInUse && !document.dispatchEvent(new Event(TAKEOVER, { cancelable: true }))) {
+      dirty.add(document); // of no one field, so it lasts until a submit
+    }
+    document.addEventListener(
+      TAKEOVER,
+      (e) => {
+        if (!reachesWorker() && dirty.size > 0) e.preventDefault();
+      },
+      { signal }
+    );
+
     // Selects, ranges and colors are left out: untouched, they can already
     // differ from their markup default.
     if (pageInUse) {
@@ -285,7 +293,7 @@
         if (near === nearTop) return;
         nearTop = near;
         clearTimeout(revealTimer);
-        if (near) revealTimer = setTimeout(() => hoverbar().setPointerNear(true), REVEAL_DELAY_MS);
+        if (near) revealTimer = setTimeout(() => reachesWorker() && hoverbar().setPointerNear(true), REVEAL_DELAY_MS);
         else if (bar) bar.setPointerNear(false);
       },
       { capture: true, signal }
@@ -297,7 +305,7 @@
       (e) => {
         if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return;
         const key = e.key.toLowerCase();
-        if (key !== "l" && key !== "o") return;
+        if ((key !== "l" && key !== "o") || !reachesWorker()) return;
         e.preventDefault();
         e.stopPropagation();
         if (key === "l") hoverbar().editAddress();
@@ -310,6 +318,7 @@
       "keydown",
       (e) => {
         if (e.key.toLowerCase() !== "d" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
+        if (!reachesWorker()) return;
         e.preventDefault();
         hoverbar().bookmarkPage();
       },

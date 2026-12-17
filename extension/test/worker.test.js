@@ -3633,6 +3633,30 @@ test("an incognito lil is still one after the worker restarts, and nothing of it
   assert.deepEqual(env.session().incognitoLils, {}, "a closed one is forgotten");
 });
 
+test("an extension update gives every open lil its page side back, and no other window", async () => {
+  const env = await boot();
+  const napping = await openTitledLil(env, { url: "https://nap.example/", title: "Nap" });
+  await env.message({ action: "sleepThisLil" }, sender(napping));
+  const napUrl = lilTab(env, napping).url;
+  assert.match(napUrl, /sleep\.html/);
+  await env.deliver({ type: "open", url: "https://awake.example/", left: 10, top: 10 });
+  const awake = env.windows().find((w) => w.tabs[0].url === "https://awake.example/");
+  await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+
+  // Chromium closes the extension's own pages, which leaves the lil a new tab.
+  await env.restartWorker(() => env.chrome.tabs.update(napping.tabs[0].id, { url: "chrome://newtab/" }));
+  const before = env.journal().length;
+  await env.installed("update");
+
+  const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
+  assert.deepEqual(
+    injected.map((e) => [e.tabId, ...e.files]),
+    [[awake.tabs[0].id, "overlay.js"], [awake.tabs[0].id, "close-key.js"]]
+  );
+  assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
+  assert.equal(env.registry()[String(napping.id)].slept, true);
+});
+
 test("an incognito lil keeps its external predecessor in memory and restores it on close", async () => {
   const env = await boot();
   await env.deliver(fixture("message-context"));

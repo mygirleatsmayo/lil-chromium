@@ -1499,10 +1499,7 @@ async function restoreWindows() {
 
   priorContexts.clear();
 
-  // Nap pages are rebuilt with the current configured tint; the normalized
-  // context already carries the built-in default when configuration has none.
   const ctx = await getContext();
-  const tint = ctx.sleep && ctx.sleep.tint ? ctx.sleep.tint : DEFAULT_SLEEP.tint;
 
   let restored = 0;
   const restoredWindowIds = new Map();
@@ -1515,14 +1512,7 @@ async function restoreWindows() {
     const slept = entry.slept && entry.sleepCaptureKey && entry.originalUrl;
 
     const win = await openLil({
-      url: slept
-        ? sleepPageUrl({
-            captureKey: entry.sleepCaptureKey,
-            originalUrl: entry.originalUrl,
-            originalTitle: entry.originalTitle,
-            tint,
-          })
-        : entry.url,
+      url: slept ? napUrlOf(entry, ctx) : entry.url,
       recordUrl: entry.url,
       left: b.left,
       top: b.top,
@@ -1955,6 +1945,12 @@ function sleepPageUrl({ captureKey, originalUrl, originalTitle, tint }) {
   params.set("t", originalTitle || "");
   if (tint) params.set("tint", tint);
   return chrome.runtime.getURL("sleep.html") + "?" + params.toString();
+}
+
+// The nap page of a napping lil's registry entry. Its tint is the configured
+// one now; the normalized context already carries the default without one.
+function napUrlOf({ sleepCaptureKey, originalUrl, originalTitle }, ctx) {
+  return sleepPageUrl({ captureKey: sleepCaptureKey, originalUrl, originalTitle, tint: ctx.sleep.tint });
 }
 
 function isSleepPageUrl(url) {
@@ -3146,12 +3142,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// Put the overlay in a page that loaded without it. One already there keeps
+// running, and this does nothing.
+async function injectOverlay(tabId) {
+  const target = { tabId };
+  // The overlay must know that the page may already hold unsent text.
+  const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
+  await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
+  await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
+}
+
 // A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
 // keeps its page. So whenever that answer may have changed, have the page ask
 // again; asking, rather than being told, reuses the wait for a lil still being
 // created. Every move lands here: into a lil, out of it as a tab, a tab group
 // or a new window, and the browser's own.
 chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
+// A page open since before an extension update has no overlay to ask.
+chrome.tabs.onAttached.addListener((tabId) => {
+  void tabIsInLil(tabId).then((inLil) => inLil && injectOverlay(tabId));
+});
 // Back/forward can revive a cached page, which heard nothing while its tab moved.
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
   if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
@@ -3166,9 +3176,12 @@ async function watchCloseKey(tabId, documentId) {
   if (windowId === undefined) return;
   await lilCreationSettled(windowId);
   if (!(await isEphemeralWindow(windowId))) return;
-  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true };
-  // Rejects on the browser's own pages, where ⌘W stays the browser's.
-  await safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
+  await injectCloseKey(documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true });
+}
+
+// Rejects on the browser's own pages, where ⌘W stays the browser's.
+function injectCloseKey(target) {
+  return safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
 }
 chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
 chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
@@ -3418,11 +3431,31 @@ chrome.runtime.onStartup.addListener(async () => {
   await applyContextMenusForFocusedTab();
 });
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   connectNative();
   createContextMenus();
   await ensureSweepAlarm();
+  if (reason === "update") await refitOpenLils();
 });
+
+// An update or a reload of the extension cuts the scripts in open pages off
+// from it, and Chromium swaps a nap page that is its window's only tab for the
+// New Tab page. Give every open lil its page side back.
+// verified: Chrome 159 headless on macOS 27, 2026-12-16 — on an unpacked reload
+// the swap is done by the time onInstalled fires.
+async function refitOpenLils() {
+  for (const [key, entry] of Object.entries(await getRegistry())) {
+    const windowId = Number(key);
+    const [tab] = (await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query refit")) || [];
+    if (!tab) continue;
+    if (!entry.slept) {
+      await injectOverlay(tab.id);
+      await injectCloseKey({ tabId: tab.id, allFrames: true });
+    } else if (!(await napDocumentMayRemain(windowId))) {
+      await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
+    }
+  }
+}
 
 // Top-level: runs on every service-worker wake.
 connectNative();

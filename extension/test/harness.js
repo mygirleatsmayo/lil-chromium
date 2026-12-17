@@ -234,10 +234,12 @@ export async function boot(options = {}) {
       return state.sendRuntimeMessage(msg, sender);
     },
     // Chromium stops an idle worker and starts a fresh one for the next event:
-    // windows, tabs and storage stay, the worker's memory does not.
-    async restartWorker() {
+    // windows, tabs and storage stay, the worker's memory does not. `meanwhile`
+    // runs while there is no worker to hear of it.
+    async restartWorker(meanwhile) {
       state.dropWorker();
       clock?.clearAll();
+      await meanwhile?.();
       run();
       await flush();
     },
