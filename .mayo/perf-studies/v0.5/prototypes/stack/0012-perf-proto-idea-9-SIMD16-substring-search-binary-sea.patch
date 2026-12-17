@@ -1,0 +1,149 @@
+From e02c6c27aa24806e279b58ef0daf124723e7ca99 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:33:42 -0500
+Subject: [PATCH 12/15] =?UTF-8?q?perf(proto):=20idea=209=20=E2=80=94=20SIM?=
+ =?UTF-8?q?D16=20substring=20search,=20binary=20search=20starts,=20single-?=
+ =?UTF-8?q?pass=20origin=20scan?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ mac/Sources/LilChromiumApp/PaletteModel.swift | 17 +++-
+ mac/Sources/LilChromiumApp/Ranking.swift      | 79 +++++++++++++++++--
+ 2 files changed, 86 insertions(+), 10 deletions(-)
+
+diff --git a/mac/Sources/LilChromiumApp/PaletteModel.swift b/mac/Sources/LilChromiumApp/PaletteModel.swift
+index 422abaf..ea0606f 100644
+--- a/mac/Sources/LilChromiumApp/PaletteModel.swift
++++ b/mac/Sources/LilChromiumApp/PaletteModel.swift
+@@ -506,7 +506,19 @@ final class PaletteModel {
+         }
+ 
+         var rows: [PaletteRow] = []
+-        let namedOrigin = origin(named: trimmed)
++        let typed = trimmed.lowercased()
++        var namedOrigin: Ranking.Entry?
++        var prefixOrigin: Ranking.Entry?
++        for entry in index.origins {
++            let originText = entry.origin.text
++            if originText == typed, !removed.contains(entry) {
++                namedOrigin = entry
++                break
++            }
++            if prefixOrigin == nil, originText.hasPrefix(typed), !removed.contains(entry) {
++                prefixOrigin = entry
++            }
++        }
+ 
+         if SettingsAction.matchesQuery(trimmed) {
+             rows.append(settingsRow())
+@@ -528,10 +540,9 @@ final class PaletteModel {
+         let searchFirst = config.searchRow == .first || openURL != nil
+         rows += searchFirst ? [searchRow(trimmed)] + history : history + [searchRow(trimmed)]
+ 
+-        let typed = trimmed.lowercased()
+         return PaletteResults(
+             rows: rows,
+-            autocompleteOrigin: (namedOrigin ?? firstOrigin { $0.text.hasPrefix(typed) })?.origin
++            autocompleteOrigin: (namedOrigin ?? prefixOrigin)?.origin
+         )
+     }
+ 
+diff --git a/mac/Sources/LilChromiumApp/Ranking.swift b/mac/Sources/LilChromiumApp/Ranking.swift
+index 1f73c2d..676eaa8 100644
+--- a/mac/Sources/LilChromiumApp/Ranking.swift
++++ b/mac/Sources/LilChromiumApp/Ranking.swift
+@@ -463,8 +463,18 @@ enum Ranking {
+             while agreeing < terms.count {
+                 for term in terms where agreeing < terms.count {
+                     guard let offset = firstOffset(of: term, in: Int(starts[entry])..<bytes.count) else { return nil }
+-                    if offset >= Int(starts[entry + 1]) {
+-                        repeat { entry += 1 } while offset >= Int(starts[entry + 1])
++                    let uOffset = UInt32(offset)
++                    if uOffset >= starts[entry + 1] {
++                        entry += 1
++                        if uOffset >= starts[entry + 1] {
++                            var lo = entry + 1
++                            var hi = starts.count - 2
++                            while lo < hi {
++                                let mid = (lo + hi) >> 1
++                                if starts[mid + 1] <= uOffset { lo = mid + 1 } else { hi = mid }
++                            }
++                            entry = lo
++                        }
+                         agreeing = 0
+                     }
+                     agreeing += 1
+@@ -483,11 +493,66 @@ enum Ranking {
+         }
+ 
+         private func firstOffset(of term: [UInt8], in range: Range<Int>) -> Int? {
+-            bytes.withUnsafeBytes { bytes in
+-                let text = UnsafeRawBufferPointer(rebasing: bytes[range])
+-                guard let base = text.baseAddress,
+-                      let found = memmem(base, text.count, term, term.count) else { return nil }
+-                return range.lowerBound + base.distance(to: UnsafeRawPointer(found))
++            let tLen = term.count
++            guard tLen > 0 else { return range.lowerBound }
++            let span = range.count
++            guard tLen <= span else { return nil }
++            let lastIdx = tLen - 1
++            let firstByte = term[0]
++            let lastByte = term[lastIdx]
++            return bytes.withUnsafeBytes { raw in
++                guard let base = raw.baseAddress else { return nil }
++                let hay = base.advanced(by: range.lowerBound)
++                let maxStart = span - tLen
++                var i = 0
++                if maxStart >= 15 {
++                    let vFirst = SIMD16<UInt8>(repeating: firstByte)
++                    let vLast = SIMD16<UInt8>(repeating: lastByte)
++                    let vecEnd = maxStart - 15
++                    return term.withUnsafeBytes { tRaw -> Int? in
++                        let tBase = tRaw.baseAddress!
++                        while i <= vecEnd {
++                            let cFirst = hay.loadUnaligned(fromByteOffset: i, as: SIMD16<UInt8>.self)
++                            let mask: SIMDMask<SIMD16<Int8>>
++                            if lastIdx == 0 {
++                                mask = cFirst .== vFirst
++                            } else {
++                                let cLast = hay.loadUnaligned(fromByteOffset: i + lastIdx, as: SIMD16<UInt8>.self)
++                                mask = (cFirst .== vFirst) .& (cLast .== vLast)
++                            }
++                            if any(mask) {
++                                for lane in 0..<16 where mask[lane] {
++                                    let pos = i + lane
++                                    if tLen <= 2 || memcmp(hay.advanced(by: pos + 1), tBase.advanced(by: 1), tLen - 2) == 0 {
++                                        return range.lowerBound + pos
++                                    }
++                                }
++                            }
++                            i += 16
++                        }
++                        while i <= maxStart {
++                            if hay.load(fromByteOffset: i, as: UInt8.self) == firstByte,
++                               hay.load(fromByteOffset: i + lastIdx, as: UInt8.self) == lastByte,
++                               (tLen <= 2 || memcmp(hay.advanced(by: i + 1), tBase.advanced(by: 1), tLen - 2) == 0) {
++                                return range.lowerBound + i
++                            }
++                            i += 1
++                        }
++                        return nil
++                    }
++                }
++                return term.withUnsafeBytes { tRaw -> Int? in
++                    let tBase = tRaw.baseAddress!
++                    while i <= maxStart {
++                        if hay.load(fromByteOffset: i, as: UInt8.self) == firstByte,
++                           hay.load(fromByteOffset: i + lastIdx, as: UInt8.self) == lastByte,
++                           (tLen <= 2 || memcmp(hay.advanced(by: i + 1), tBase.advanced(by: 1), tLen - 2) == 0) {
++                            return range.lowerBound + i
++                        }
++                        i += 1
++                    }
++                    return nil
++                }
+             }
+         }
+     }

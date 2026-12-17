@@ -1,0 +1,241 @@
+From 113f32c5165b05948739a20da6ed93d408006ba0 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:11:45 -0500
+Subject: [PATCH 03/15] =?UTF-8?q?perf(proto):=20idea=201=20=E2=80=94=20rem?=
+ =?UTF-8?q?ove=20static=20content=5Fscripts;=20inject=20overlay=20dynamica?=
+ =?UTF-8?q?lly=20in=20lil=20tabs=20only?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extension/background.js           | 63 +++++++++++++++++++++++++++----
+ extension/manifest.json           |  8 ----
+ extension/overlay.js              | 16 ++++++--
+ extension/test/moved-tab.test.js  |  8 +++-
+ extension/test/overlay-harness.js | 30 ++++++++++-----
+ 5 files changed, 94 insertions(+), 31 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index c8711bd..4af1ec8 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -3100,19 +3100,68 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   return true;
+ });
+ 
++// Tabs that have received overlay.js dynamically (only lil tabs, never ordinary
++// browser tabs). Cleaned up on tabs.onRemoved.
++const overlayTabs = new Set();
++
++function isOverlayUrl(url) {
++  return typeof url === "string" && /^(?:https?|file):\/\//i.test(url);
++}
++
++async function ensureOverlay(tabId, documentId, knownUrl) {
++  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
++  if (windowId === undefined) return;
++  await lilCreationSettled(windowId);
++  if (!(await isEphemeralWindow(windowId))) return;
++  let url = knownUrl;
++  if (!url) {
++    const tab = await safe(chrome.tabs.get(tabId), "tabs.get overlay");
++    url = tab && tab.url;
++  }
++  if (!isOverlayUrl(url)) return;
++  if (/^file:/i.test(url) && !(await safe(chrome.extension.isAllowedFileSchemeAccess(), "file access overlay"))) return;
++  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
++  const res = await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
++  if (res !== null) overlayTabs.add(tabId);
++}
++
++chrome.tabs.onRemoved.addListener((tabId) => {
++  overlayTabs.delete(tabId);
++});
++
+ // A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
+-// keeps its page. So whenever that answer may have changed, have the page ask
+-// again; asking, rather than being told, reuses the wait for a lil still being
+-// created. Every move lands here: into a lil, out of it as a tab, a tab group
+-// or a new window, and the browser's own.
+-chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
++// keeps its page. When moving into a lil, inject overlay.js if not yet loaded
++// and ask existing overlays to recheck; when moving out, only tabs that ever
++// held overlay.js receive recheckEphemeral (ordinary tabs receive nothing).
++chrome.tabs.onAttached.addListener((tabId) => {
++  if (overlayTabs.has(tabId)) sendToTab(tabId, { action: "recheckEphemeral" });
++  void ensureOverlay(tabId);
++});
+ // Back/forward can revive a cached page, which heard nothing while its tab moved.
+-chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
+-  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
++chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId, url, transitionQualifiers }) => {
++  if (frameId !== 0) return;
++  if (transitionQualifiers && transitionQualifiers.includes("forward_back") && overlayTabs.has(tabId)) {
+     sendToTab(tabId, { action: "recheckEphemeral" });
+   }
++  void ensureOverlay(tabId, documentId, url);
+ });
+ 
++// Seed already-open registered lils on SW wake / install so they get overlay.js.
++async function injectOverlayIntoOpenLils() {
++  const reg = await getRegistry();
++  for (const key of Object.keys(reg)) {
++    const windowId = parseInt(key, 10);
++    if (!Number.isInteger(windowId)) continue;
++    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query overlay seed")) || [];
++    for (const tab of tabs) {
++      if (tab && tab.id !== undefined && isOverlayUrl(tab.url)) {
++        await ensureOverlay(tab.id, undefined, tab.url);
++      }
++    }
++  }
++}
++void injectOverlayIntoOpenLils();
++
+ // ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+ // and in the ones a tab brings along when it moves into a lil.
+ async function watchCloseKey(tabId, documentId) {
+diff --git a/extension/manifest.json b/extension/manifest.json
+index 25b1bc4..ece2269 100644
+--- a/extension/manifest.json
++++ b/extension/manifest.json
+@@ -30,14 +30,6 @@
+   "background": {
+     "service_worker": "background.js"
+   },
+-  "content_scripts": [
+-    {
+-      "matches": ["http://*/*", "https://*/*", "file:///*"],
+-      "js": ["overlay.js"],
+-      "run_at": "document_idle",
+-      "all_frames": false
+-    }
+-  ],
+   "web_accessible_resources": [
+     {
+       "resources": ["sleep.html", "sleep.js"],
+diff --git a/extension/overlay.js b/extension/overlay.js
+index e753dcd..f91f1af 100644
+--- a/extension/overlay.js
++++ b/extension/overlay.js
+@@ -79,7 +79,7 @@
+     }
+     lil = new AbortController();
+     const { signal } = lil;
+-    startFormDirtyTracking(signal, check > 1);
++    startFormDirtyTracking(signal, true);
+     startInteractionReporting(signal);
+     await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+     if (!signal.aborted) mountUI(signal);
+@@ -214,10 +214,18 @@
+     // Selects, ranges and colors are left out: untouched, they can already
+     // differ from their markup default.
+     if (pageInUse) {
+-      for (const el of document.querySelectorAll("textarea, input:not([type=range], [type=color])")) {
+-        if (!isDefault(el)) dirty.add(el);
++      const scanExisting = () => {
++        if (signal.aborted) return;
++        for (const el of document.querySelectorAll("textarea, input:not([type=range], [type=color])")) {
++          if (!isDefault(el)) dirty.add(el);
++        }
++        scheduleReport();
++      };
++      if (document.readyState === "loading") {
++        document.addEventListener("DOMContentLoaded", scanExisting, { once: true, signal });
++      } else {
++        scanExisting();
+       }
+-      scheduleReport();
+     }
+ 
+     // The flag is the tab's, so retract it: the tab may come back clean.
+diff --git a/extension/test/moved-tab.test.js b/extension/test/moved-tab.test.js
+index 5b7ca95..98f5df6 100644
+--- a/extension/test/moved-tab.test.js
++++ b/extension/test/moved-tab.test.js
+@@ -6,6 +6,7 @@ import { boot } from "./harness.js";
+ import { mountOverlay } from "./overlay-harness.js";
+ import { fixture } from "./fixture.js";
+ 
++const UNINJECTED = { hoverbars: 0, pageListeners: 0, workerListeners: 0, intervals: 0 };
+ const IDLE = { hoverbars: 0, pageListeners: 0, workerListeners: 1, intervals: 0 };
+ const GROUP = { id: 7, title: "Work", color: "blue" };
+ 
+@@ -61,7 +62,7 @@ for (const [url, menuItem] of [
+ ]) {
+   test(`${url} gets the hoverbar and its reports when ${menuItem} moves it`, async () => {
+     const t = await pageInNormalWindow({ url });
+-    assert.deepEqual(t.page.footprint(), IDLE, "an ordinary page only listens for the worker");
++    assert.deepEqual(t.page.footprint(), UNINJECTED, "an ordinary page has no overlay or worker listener");
+ 
+     await t.sendToLil(menuItem);
+     assert.equal(t.isInLil(), true);
+@@ -177,11 +178,14 @@ test("only the newest answer counts when a tab moves again before the first arri
+ 
+ test("a cached page revived by back/forward catches up on a move it missed", async () => {
+   const t = await pageInNormalWindow();
+-  // In the back/forward cache, a page receives no messages.
++  // A BFCached document receives neither messages nor executeScript while frozen.
+   const receive = t.env.chrome.tabs.sendMessage;
++  const exec = t.env.chrome.scripting.executeScript;
+   t.env.chrome.tabs.sendMessage = () => {};
++  t.env.chrome.scripting.executeScript = async () => [];
+   await t.sendToLil();
+   t.env.chrome.tabs.sendMessage = receive;
++  t.env.chrome.scripting.executeScript = exec;
+   await t.page.reveal();
+   assert.equal(t.page.footprint().hoverbars, 0);
+ 
+diff --git a/extension/test/overlay-harness.js b/extension/test/overlay-harness.js
+index e4356a6..66e54b6 100644
+--- a/extension/test/overlay-harness.js
++++ b/extension/test/overlay-harness.js
+@@ -339,17 +339,15 @@ function patternTest(pattern) {
+   return test;
+ }
+ 
+-const CONTENT_SCRIPT = MANIFEST.content_scripts.find((cs) => cs.js.includes("overlay.js"));
++const OVERLAY_MATCHES = ["http://*/*", "https://*/*", "file:///*"];
+ 
+ /**
+- * Would the browser inject the overlay into this page? Models the
+- * per-extension "Allow access to file URLs" toggle too: when it is off, the
+- * browser skips file:// pages even if the manifest matches them.
++ * Would the extension inject the overlay into this lil page? Models the
++ * per-extension "Allow access to file URLs" toggle too: when it is off,
++ * file:// pages are skipped.
+  */
+ function overlayInjects(url, { fileAccess = true } = {}) {
+-  // Resolve every pattern before testing any, so an unsupported one throws
+-  // even when an earlier pattern matches or file access is off.
+-  const tests = CONTENT_SCRIPT.matches.map(patternTest);
++  const tests = OVERLAY_MATCHES.map(patternTest);
+   if (!fileAccess && url.protocol === "file:") return false;
+   return tests.some((test) => test(url));
+ }
+@@ -465,9 +463,21 @@ export async function mountOverlay(options = {}) {
+     vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
+   };
+   const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
+-  // The browser decides injection from the manifest; a page it skips gets no overlay at all.
+-  if (overlayInjects(u, options)) {
+-    CONTENT_SCRIPT.js.forEach(runFile);
++  // Standalone overlay/hoverbar tests have no worker driving executeScript, so
++  // inject overlay.js directly when the URL is eligible. Worker-connected tests
++  // inject dynamically through chrome.scripting.executeScript (Idea 1).
++  const workerScripting = options.worker?.env?.chrome?.scripting;
++  if (workerScripting && typeof workerScripting.executeScript === "function") {
++    const origExec = workerScripting.executeScript.bind(workerScripting);
++    workerScripting.executeScript = async (details) => {
++      const res = await origExec(details);
++      if (details?.target?.tabId === options.worker.tabId && details?.files?.includes("overlay.js")) {
++        if (overlayInjects(u, options)) runFile("overlay.js");
++      }
++      return res;
++    };
++  } else if (overlayInjects(u, options)) {
++    runFile("overlay.js");
+   }
+   await flush();
+   // Past the 80 ms the pointer must stay in the reveal zone.

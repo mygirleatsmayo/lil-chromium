@@ -1,0 +1,719 @@
+From f750f2f67edde55d4f292383778dfa0e5ecd410c Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:38:07 -0500
+Subject: [PATCH] =?UTF-8?q?perf(proto):=20idea=203=20=E2=80=94=20increment?=
+ =?UTF-8?q?al=20since/epoch=20history=20delta=20+=20zero-copy=20RelayClien?=
+ =?UTF-8?q?t.readLine?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/PROTOCOL.md                              |   2 +-
+ extension/background.js                       |  41 ++++-
+ extension/test/chrome.js                      |   1 +
+ .../LilChromiumApp/PaletteHistory.swift       | 141 +++++++++++++++--
+ mac/Sources/LilChromiumApp/Ranking.swift      | 148 +++++++++++++++++-
+ mac/Sources/LilChromiumApp/RelayClient.swift  |  74 ++++++---
+ mac/Sources/LilShared/Messages.swift          |  46 +++++-
+ 7 files changed, 412 insertions(+), 41 deletions(-)
+
+diff --git a/docs/PROTOCOL.md b/docs/PROTOCOL.md
+index b8ee183..8de204f 100644
+--- a/docs/PROTOCOL.md
++++ b/docs/PROTOCOL.md
+@@ -132,7 +132,7 @@ All JSON with `type`. `id` for request/response matching.
+ ### app → extension (via socket → port)
+ 
+ - `{"type":"open","url":string,"left":int,"top":int,"incognito":bool?,"priorContext":{"kind":"external-app","pid":int?,"bundleId":string?}?}` — open a lil. Before sending, the app records the regular app the user last activated — watched from launch via `NSWorkspace` activation and termination notifications, never read from the frontmost app at send time, because LaunchServices has often made the app itself frontmost by the time a link arrives — as a PID with optional bundle-ID fallback. The app always sends the `pid` when one exists; the decoder accepts a pid-less context, as on `restore-focus`. A `pid` other than the context's `browserPid` is the lil's first prior context whatever Chromium says: a browser started in the background calls its window focused until the user first leaves it. When the `pid` is `browserPid`, the prior context is the focused registered lil or related normal window, or, with none focused because the palette opened over the browser, the window last focused. Without a `pid` or a `browserPid`, the app is the prior context only when Chromium has no focused window (see *Prior context and focus discipline*). The field is optional for compatibility with earlier senders. Coordinates as v1 (Chrome screen coords, app pre-flips Y). Extension applies remembered size, clamps, registers. `incognito:true` (palette ⌘-Enter) → incognito lil: requires the extension's Allow-in-Incognito toggle; if `chrome.extension.isAllowedIncognitoAccess()` is false, open a normal lil to a page/notification explaining the toggle instead of dropping the URL.
+-- `{"type":"history-query","id":string,"text":string,"maxResults":int}` → reply `history-result` as v1. The extension searches only its history window (`history.windowDays`; `0` is everything the browser retains). `maxResults` `0` means no cap: every item in that window (issue #41). Each time the palette opens it asks for that whole window as its snapshot — `text:""`, `maxResults:0` (`fixtures/message-history-query-window.json`) — and ranks typed queries locally against it. A full-window reply is tens of thousands of rows and several MB. No hop may cut it below Chrome's 64 MiB cap on an extension-to-host message: the host's frame cap and the app's reply-line cap are both that limit. The app also allows up to 15 s per socket read for this reply. A failure is never an empty success: the reply is `{"type":"history-result","id":string,"items":[],"error":"extension-disconnected"|"history-search-failed"}` (`fixtures/message-history-result-failed.json`). The host sends `extension-disconnected` when it has no extension port, or when forwarding the query to the extension fails. The extension sends `history-search-failed` when `chrome.history.search` rejects. A reply without `error` is the real history, even when it is empty. The app treats an `error` reply like an unreachable socket: it tries the next routed socket, then keeps its current snapshot. Only the newest refresh may install a snapshot.
++- `{"type":"history-query","id":string,"text":string,"maxResults":int,"since":number?,"epoch":string?}` → reply `history-result` as v1. The extension searches only its history window (`history.windowDays`; `0` is everything the browser retains). `maxResults` `0` means no cap: every item in that window (issue #41). Each time the palette opens it asks for that whole window as its snapshot — `text:""`, `maxResults:0` (`fixtures/message-history-query-window.json`) — and ranks typed queries locally against it. When the palette already holds a snapshot from the same browser and `epoch`, it may include `since` (ms since epoch) and `epoch`; if `epoch` still matches the extension's current history epoch (which changes on service-worker restart, `chrome.history.onVisitRemoved`, `history-delete`, or `history.windowDays` changes), the extension searches from `max(windowStart, since)` and replies with `delta:true` and `epoch` so warm opens transfer only newly visited items; on any epoch mismatch or missing `since`, the extension replies with the full window (`delta:false`, `epoch`). A full-window reply is tens of thousands of rows and several MB. No hop may cut it below Chrome's 64 MiB cap on an extension-to-host message: the host's frame cap and the app's reply-line cap are both that limit. The app also allows up to 15 s per socket read for this reply. A failure is never an empty success: the reply is `{"type":"history-result","id":string,"items":[],"error":"extension-disconnected"|"history-search-failed"}` (`fixtures/message-history-result-failed.json`). The host sends `extension-disconnected` when it has no extension port, or when forwarding the query to the extension fails. The extension sends `history-search-failed` when `chrome.history.search` rejects. A reply without `error` is the real history, even when it is empty. The app treats an `error` reply like an unreachable socket: it tries the next routed socket, then keeps its current snapshot. Only the newest refresh may install a snapshot.
+ - `{"type":"close-button","pressed":bool,"bounds":{"left":int,"top":int,"width":int,"height":int}}` — the user pressed (`true`), then let go of (`false`), the close button of the window with these bounds in the browser in front. The app watches for it because the extension hears of a red-button close only once it has begun (ADR-0006). It sends the message only to that browser's own relay, and reports nothing else about clicks. On the press, if the window is the focused lil, the extension gives focus back as for any close it makes itself; the release then closes the lil, and the browser does that. If the lil is still open 300 ms after the release (the pointer left the button, or the page asks about unsaved changes), the extension brings it forward again. No reply.
+ - `{"type":"history-delete","id":string,"urls":[string]}` → reply `{"type":"history-deleted","id":string,"error":"extension-disconnected"|"history-delete-failed"?}` — the palette's Remove from History (issue #57; `fixtures/message-history-delete.json`, `message-history-deleted.json`, `message-history-deleted-failed.json`). Each URL is one a `history-result` reported, spelled the same way, and the extension deletes every visit to it. The app sends it only to the browser whose snapshot listed the URLs, never to the next routed socket: a browser that never had the pages would report success. `extension-disconnected` is the host's, as for `history-query`; `history-delete-failed` means the browser refused at least one URL, and the rest are still deleted. The app waits up to 15 s and treats no reply as a failure. The host and the extension never log the URLs.
+ - `{"type":"config-update","primaryBrowser":slug,"primaryBrowserName":string,"linkBehavior":...,"ephemeralDefault":...,"sleep":{...},"searchEngine":{...},"hoverBar":{...},"history":{...},"palette":{...},"knownBrowsers":[{"slug":...,"name":...,"installed":bool}]}` — hot-apply (v4). On EVERY native Settings write the app publishes the normalized full configuration (the `context` config fields minus host identity) to EVERY live `relay-*.sock`, slug-sorted — not only the routing target. The host forwards the line verbatim to its extension and never queues it. The worker replaces the config half of its cached context (its own `browser`/`browserName` stay) and pushes the normalized result to every live lil (registered and incognito) as a `contextUpdate` tab message; overlays apply style/tint/reveal-zone and label changes immediately, and the next history query (palette snapshot or hoverbar suggestion) uses the new `history.windowDays`. A relay that misses the broadcast catches up on the extension's next port (re)connect: `get-context` is always answered from a fresh config.json read, and that fresh `context` is likewise pushed to every live lil.
+diff --git a/extension/background.js b/extension/background.js
+index c8711bd..b7067b3 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -767,9 +767,44 @@ async function historyStartTime() {
+   return windowDays === 0 ? 0 : Date.now() - windowDays * DAY_MS;
+ }
+ 
++// Incremental palette history sync (Idea 3): epoch changes on SW restart,
++// browser-side history removal, palette history-delete, or windowDays change.
++let historyEpochSeq = 0;
++let historyEpoch = nextHistoryEpoch();
++let lastHistoryWindowDays = null;
++
++function nextHistoryEpoch() {
++  return `${Date.now().toString(36)}-${++historyEpochSeq}-${Math.random().toString(36).slice(2, 8)}`;
++}
++
++function bumpHistoryEpoch() {
++  historyEpoch = nextHistoryEpoch();
++  suggestionBurst = null;
++}
++
++if (chrome.history && chrome.history.onVisitRemoved) {
++  chrome.history.onVisitRemoved.addListener(() => {
++    bumpHistoryEpoch();
++  });
++}
++
+ async function answerHistoryQuery(msg) {
+   // A rejected search is a failure, never an empty history (PROTOCOL.md
+   // history-query): the palette keeps the snapshot it has.
++  const ctx = await getContext();
++  const windowDays = ctx.history.windowDays;
++  if (lastHistoryWindowDays !== null && lastHistoryWindowDays !== windowDays) {
++    bumpHistoryEpoch();
++  }
++  lastHistoryWindowDays = windowDays;
++  const fullStartTime = await historyStartTime();
++  const wantsDelta =
++    typeof msg.epoch === "string" &&
++    msg.epoch === historyEpoch &&
++    typeof msg.since === "number" &&
++    Number.isFinite(msg.since) &&
++    msg.since > fullStartTime;
++  const startTime = wantsDelta ? msg.since : fullStartTime;
+   const results = await safe(
+     chrome.history.search({
+       text: typeof msg.text === "string" ? msg.text : "",
+@@ -778,7 +813,7 @@ async function answerHistoryQuery(msg) {
+       // maxResults 0 and 100000 both returned the same 12,403 items reaching
+       // back 90 days; 3000 reached 19 days.
+       maxResults: typeof msg.maxResults === "number" ? msg.maxResults : 100,
+-      startTime: await historyStartTime(),
++      startTime,
+     }),
+     "history.search"
+   );
+@@ -793,7 +828,7 @@ async function answerHistoryQuery(msg) {
+     visitCount: h.visitCount || 0,
+     typedCount: h.typedCount || 0,
+   }));
+-  postToHost({ type: "history-result", id: msg.id, items });
++  postToHost({ type: "history-result", id: msg.id, items, epoch: historyEpoch, delta: wantsDelta });
+ }
+ 
+ // The palette's Remove from History (issue #57): delete every visit to each
+@@ -803,7 +838,7 @@ async function answerHistoryDelete(msg) {
+   // `deleteUrl` throws on a malformed argument; inside an async callback that
+   // is a rejection like any other.
+   const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
+-  suggestionBurst = null; // its index still holds the deleted pages
++  bumpHistoryEpoch(); // its index still holds the deleted pages
+   const failed = outcomes.some((outcome) => outcome.status === "rejected");
+   if (failed) log("history-delete failed");
+   postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
+diff --git a/extension/test/chrome.js b/extension/test/chrome.js
+index 27e5a44..9df4dc3 100644
+--- a/extension/test/chrome.js
++++ b/extension/test/chrome.js
+@@ -795,6 +795,7 @@ export function createChrome(options = {}) {
+         if (rejectHistoryDelete(url)) throw new Error("Url is invalid.");
+         for (let i = history.length - 1; i >= 0; i--) if (history[i].url === url) history.splice(i, 1);
+       },
++      onVisitRemoved: makeEvent(),
+     },
+     system: {
+       display: {
+diff --git a/mac/Sources/LilChromiumApp/PaletteHistory.swift b/mac/Sources/LilChromiumApp/PaletteHistory.swift
+index 60098a2..723a4e7 100644
+--- a/mac/Sources/LilChromiumApp/PaletteHistory.swift
++++ b/mac/Sources/LilChromiumApp/PaletteHistory.swift
+@@ -18,16 +18,49 @@ final class PaletteHistory {
+     /// showing it or something else is removed.
+     private(set) var failure: String?
+ 
++    private struct WatermarkItem: Equatable, Sendable {
++        let title: String
++        let lastVisitTime: Double
++        let visitCount: Int
++        let typedCount: Int
++    }
++
++    private struct SyncState: Sendable {
++        let browser: String
++        let epoch: String
++        var maxVisitTime: Double
++        let windowDays: Int
++        let fullLoadedAt: ContinuousClock.Instant
++        var deltaItemCount: Int
++        /// Items within `[maxVisitTime - 1000, maxVisitTime]` so the 1s overlap
++        /// deduplicates unchanged visits with zero index work.
++        var watermarkItems: [String: WatermarkItem]
++    }
++
+     private let model: PaletteModel
+-    private let fetch: @Sendable () async throws -> RelayClient.HistoryWindow
++    private let fetch: @Sendable (Double?, String?) async throws -> RelayClient.HistoryWindow
+     private let delete: @Sendable ([String], String) async throws -> Void
+     private var undoTimer: Task<Void, Never>?
++    private var syncState: SyncState?
++
++    private static let maxDeltaItemsBeforeFullRefresh = 200
++    private static let fullRefreshInterval: Duration = .seconds(4 * 3600)
++
++    init(model: PaletteModel,
++         fetch: @escaping @Sendable () async throws -> RelayClient.HistoryWindow,
++         delete: @escaping @Sendable ([String], String) async throws -> Void = { try await RelayClient.deleteHistory($0, from: $1) }) {
++        self.model = model
++        self.fetch = { _, _ in try await fetch() }
++        self.delete = delete
++    }
+ 
+     init(model: PaletteModel,
+-         fetch: @escaping @Sendable () async throws -> RelayClient.HistoryWindow = { try await RelayClient.historyWindow() },
++         fetchDelta: @escaping @Sendable (Double?, String?) async throws -> RelayClient.HistoryWindow = { since, epoch in
++             try await RelayClient.historyWindow(since: since, epoch: epoch)
++         },
+          delete: @escaping @Sendable ([String], String) async throws -> Void = { try await RelayClient.deleteHistory($0, from: $1) }) {
+         self.model = model
+-        self.fetch = fetch
++        self.fetch = fetchDelta
+         self.delete = delete
+     }
+ 
+@@ -35,17 +68,61 @@ final class PaletteHistory {
+ 
+     /// Read the history window off the main actor: the relay read waits until
+     /// the reply lands, and parsing every URL in the window is the expensive
+-    /// part (done once here, not per keystroke). `patience` is how long to keep
+-    /// asking a browser that is still starting.
++    /// part (done once here, not per keystroke). When a matching epoch is
++    /// already loaded, asks for an incremental `since` delta instead of the
++    /// full multi-MB snapshot. `patience` is how long to keep asking a browser
++    /// that is still starting.
+     func refresh(patience: Duration = .zero) {
+         let ticket = model.beginRefresh()
+         let fetch = fetch
+         let deadline = ContinuousClock.now + patience
++        let now = ContinuousClock.now
++        let currentSync: SyncState?
++        if let s = syncState,
++           s.windowDays == model.windowDays,
++           s.browser == model.source,
++           s.deltaItemCount < Self.maxDeltaItemsBeforeFullRefresh,
++           (now - s.fullLoadedAt) < Self.fullRefreshInterval {
++            currentSync = s
++        } else {
++            currentSync = nil
++        }
++        let reqSince: Double? = currentSync.map { max(0, $0.maxVisitTime - 1000) }
++        let reqEpoch: String? = currentSync?.epoch
++        let currentIndex = currentSync != nil ? model.index : nil
++        let windowDays = model.windowDays
++
+         Task { @concurrent [weak self] in
+             while await self?.model.isNewest(ticket) == true {
+-                if let window = try? await fetch() {
++                if let window = try? await fetch(reqSince, reqEpoch) {
++                    if window.delta,
++                       let baseSync = currentSync,
++                       let baseIndex = currentIndex,
++                       window.browser == baseSync.browser,
++                       window.epoch == baseSync.epoch {
++                        let changed = window.items.filter { item in
++                            let snap = WatermarkItem(
++                                title: item.title,
++                                lastVisitTime: item.lastVisitTime,
++                                visitCount: item.visitCount,
++                                typedCount: item.typedCount
++                            )
++                            return baseSync.watermarkItems[item.url] != snap
++                        }
++                        if changed.isEmpty {
++                            await self?.finishUnchanged(from: ticket)
++                            return
++                        }
++                        let merged = baseIndex.merging(changed)
++                        let updatedSync = Self.advanceSync(baseSync, with: window.items, changedCount: changed.count)
++                        await self?.install(merged, from: ticket, browser: window.browser, sync: updatedSync)
++                        return
++                    }
+                     let index = Ranking.buildIndex(items: window.items)
+-                    await self?.install(index, from: ticket, browser: window.browser)
++                    let nextSync = window.epoch.map {
++                        Self.makeSync(browser: window.browser, epoch: $0, items: window.items, windowDays: windowDays)
++                    }
++                    await self?.install(index, from: ticket, browser: window.browser, sync: nextSync)
+                     return
+                 }
+                 guard ContinuousClock.now < deadline else {
+@@ -57,8 +134,54 @@ final class PaletteHistory {
+         }
+     }
+ 
+-    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket, browser: String) {
+-        if model.install(index, from: ticket, browser: browser) { onChange?() }
++    private nonisolated static func makeSync(
++        browser: String, epoch: String, items: [HistoryItem], windowDays: Int
++    ) -> SyncState {
++        var maxT: Double = 0
++        for item in items where item.lastVisitTime > maxT { maxT = item.lastVisitTime }
++        let floor = max(0, maxT - 1000)
++        var wm: [String: WatermarkItem] = [:]
++        for item in items where item.lastVisitTime >= floor {
++            wm[item.url] = WatermarkItem(
++                title: item.title, lastVisitTime: item.lastVisitTime,
++                visitCount: item.visitCount, typedCount: item.typedCount
++            )
++        }
++        return SyncState(
++            browser: browser, epoch: epoch, maxVisitTime: maxT, windowDays: windowDays,
++            fullLoadedAt: .now, deltaItemCount: 0, watermarkItems: wm
++        )
++    }
++
++    private nonisolated static func advanceSync(
++        _ prev: SyncState, with items: [HistoryItem], changedCount: Int
++    ) -> SyncState {
++        var next = prev
++        next.deltaItemCount += changedCount
++        var maxT = prev.maxVisitTime
++        for item in items where item.lastVisitTime > maxT { maxT = item.lastVisitTime }
++        next.maxVisitTime = maxT
++        let floor = max(0, maxT - 1000)
++        next.watermarkItems = next.watermarkItems.filter { $0.value.lastVisitTime >= floor }
++        for item in items where item.lastVisitTime >= floor {
++            next.watermarkItems[item.url] = WatermarkItem(
++                title: item.title, lastVisitTime: item.lastVisitTime,
++                visitCount: item.visitCount, typedCount: item.typedCount
++            )
++        }
++        return next
++    }
++
++    private func finishUnchanged(from ticket: PaletteModel.RefreshTicket) {
++        if model.isNewest(ticket) { onChange?() }
++    }
++
++    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket,
++                         browser: String, sync: SyncState?) {
++        if model.install(index, from: ticket, browser: browser) {
++            syncState = sync
++            onChange?()
++        }
+     }
+ 
+     /// A failed or timed-out refresh keeps the snapshot the palette has. With
+diff --git a/mac/Sources/LilChromiumApp/Ranking.swift b/mac/Sources/LilChromiumApp/Ranking.swift
+index 6985761..0b4d55c 100644
+--- a/mac/Sources/LilChromiumApp/Ranking.swift
++++ b/mac/Sources/LilChromiumApp/Ranking.swift
+@@ -70,6 +70,27 @@ enum Ranking {
+ 
+     /// One history snapshot, built when it arrives and read on every keystroke.
+     struct HistoryIndex {
++        /// Small incremental overlay from `delta: true` replies, avoiding a
++        /// multi-MB rebuild of `entries`/`text` on every warm open.
++        fileprivate final class DeltaOverlay: @unchecked Sendable {
++            let itemsByURL: [String: HistoryItem]
++            let index: HistoryIndex
++            let overriddenPages: Set<String>
++            let overriddenOrigins: Set<Origin>
++
++            init(itemsByURL: [String: HistoryItem], index: HistoryIndex) {
++                self.itemsByURL = itemsByURL
++                self.index = index
++                var pages = Set<String>()
++                var origins = Set<Origin>()
++                for e in index.entries {
++                    if e.isOrigin { origins.insert(e.origin) } else { pages.insert(e.pageKey) }
++                }
++                self.overriddenPages = pages
++                self.overriddenOrigins = origins
++            }
++        }
++
+         /// Every origin and page, most frecent first.
+         fileprivate let entries: [Entry]
+         /// What a query is matched against, entry by entry.
+@@ -83,6 +104,7 @@ enum Ranking {
+         /// an origin: what removing a row deletes (issue #57).
+         fileprivate let urlsByPage: [String: [String]]
+         fileprivate let pagesByOrigin: [Origin: [String]]
++        fileprivate let overlay: DeltaOverlay?
+ 
+         static let empty = HistoryIndex(entries: [], visits: [:], urlsByPage: [:], pagesByOrigin: [:])
+ 
+@@ -94,6 +116,7 @@ enum Ranking {
+             self.origins = origins
+             self.urlsByPage = urlsByPage
+             self.pagesByOrigin = pagesByOrigin
++            self.overlay = nil
+ 
+             // `sorted` is stable, so equal origins stay most frecent first.
+             func sorted(by value: ((last: Double, count: Int)) -> Double) -> [Entry] {
+@@ -105,20 +128,90 @@ enum Ranking {
+             self.originsByVisits = sorted { Double($0.count) }
+         }
+ 
++        private init(base: HistoryIndex, origins: [Entry], originsByLastVisit: [Entry],
++                     originsByVisits: [Entry], overlay: DeltaOverlay) {
++            self.entries = base.entries
++            self.text = base.text
++            self.origins = origins
++            self.originsByLastVisit = originsByLastVisit
++            self.originsByVisits = originsByVisits
++            self.urlsByPage = base.urlsByPage
++            self.pagesByOrigin = base.pagesByOrigin
++            self.overlay = overlay
++        }
++
++        /// Merge a small batch of newly visited items without rebuilding the
++        /// base multi-MB `SearchText` or `entries` buffers.
++        func merging(_ deltaItems: [HistoryItem], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> HistoryIndex {
++            guard !deltaItems.isEmpty else { return self }
++            var mergedItems = overlay?.itemsByURL ?? [:]
++            for item in deltaItems { mergedItems[item.url] = item }
++            let deltaIndex = Ranking.buildIndex(items: Array(mergedItems.values), nowMs: nowMs)
++            let newOverlay = DeltaOverlay(itemsByURL: mergedItems, index: deltaIndex)
++
++            // Merge origins list (typically ~1,500 entries, <0.2ms).
++            var originMap: [Origin: Entry] = [:]
++            originMap.reserveCapacity(origins.count + deltaIndex.origins.count)
++            for o in origins { originMap[o.origin] = o }
++            for o in deltaIndex.origins {
++                if let prev = originMap[o.origin] {
++                    originMap[o.origin] = Entry(
++                        title: o.title.isEmpty ? prev.title : o.title,
++                        ownTitle: o.ownTitle.isEmpty ? prev.ownTitle : o.ownTitle,
++                        url: o.frecency >= prev.frecency ? o.url : prev.url,
++                        origin: o.origin,
++                        isOrigin: true,
++                        pageKey: o.pageKey,
++                        frecency: max(prev.frecency, o.frecency)
++                    )
++                } else {
++                    originMap[o.origin] = o
++                }
++            }
++            let mergedOrigins = Array(originMap.values).sorted(by: Entry.isBefore)
++            // Recently visited delta origins lead originsByLastVisit.
++            let touched = newOverlay.overriddenOrigins
++            let recentLead = deltaIndex.originsByLastVisit.compactMap { originMap[$0.origin] }
++            let recentTail = originsByLastVisit.filter { !touched.contains($0.origin) }
++            let visitsTail = originsByVisits.filter { !touched.contains($0.origin) }
++            let visitsUpdated = (recentLead + visitsTail)
++            return HistoryIndex(
++                base: self,
++                origins: mergedOrigins,
++                originsByLastVisit: recentLead + recentTail,
++                originsByVisits: visitsUpdated,
++                overlay: newOverlay
++            )
++        }
++
+         /// The pages `entry` stands for, as page keys: every page of an
+         /// origin, or the page itself.
+         func pages(of entry: Entry) -> [String] {
+-            entry.isOrigin ? pagesByOrigin[entry.origin] ?? [] : [entry.pageKey]
++            guard entry.isOrigin else { return [entry.pageKey] }
++            var result = pagesByOrigin[entry.origin] ?? []
++            if let extra = overlay?.index.pagesByOrigin[entry.origin] {
++                var seen = Set(result)
++                for p in extra where seen.insert(p).inserted { result.append(p) }
++            }
++            return result
+         }
+ 
+         /// Every URL history holds for `pages`.
+         func urls(of pages: [String]) -> [String] {
+-            pages.flatMap { urlsByPage[$0] ?? [] }
++            pages.flatMap { key -> [String] in
++                var urls = urlsByPage[key] ?? []
++                if let extra = overlay?.index.urlsByPage[key] {
++                    var seen = Set(urls)
++                    for u in extra where seen.insert(u).inserted { urls.append(u) }
++                }
++                return urls
++            }
+         }
+ 
+         /// The entry whose row opens `url`.
+         func entry(opening url: String, isOrigin: Bool) -> Entry? {
+-            (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
++            if let hit = overlay?.index.entry(opening: url, isOrigin: isOrigin) { return hit }
++            return (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
+         }
+     }
+ 
+@@ -253,13 +346,56 @@ enum Ranking {
+             rows.append(entry)
+         }
+ 
+-        var insideWords: [Int] = []
++        var insideWords: [Entry] = []
++        if let overlay = index.overlay {
++            var wordStartMatches: [Entry] = []
++            // Tiny delta overlay scan (typically 1-50 items)
++            var dNext = 0
++            while let found = overlay.index.text.firstEntry(containing: terms, from: dNext) {
++                let entry = overlay.index.entries[found.entry]
++                if found.startsWords { wordStartMatches.append(entry) } else { insideWords.append(entry) }
++                dNext = found.entry + 1
++            }
++            // Base scan, skipping entries overridden by the delta overlay.
++            // Track perOrigin + seen + removed so one chatty origin can't stop
++            // the base scan before finding `limit` distinct eligible matches.
++            var bNext = 0
++            var baseEligible = 0
++            var baseSeen = Set<String>()
++            var basePerOrigin: [Origin: Int] = [:]
++            while baseEligible < limit, let found = index.text.firstEntry(containing: terms, from: bNext) {
++                let entry = index.entries[found.entry]
++                bNext = found.entry + 1
++                if entry.isOrigin ? overlay.overriddenOrigins.contains(entry.origin) : overlay.overriddenPages.contains(entry.pageKey) {
++                    continue
++                }
++                if found.startsWords {
++                    if !removed.contains(entry),
++                       basePerOrigin[entry.origin, default: 0] < 3,
++                       baseSeen.insert(entry.pageKey).inserted {
++                        basePerOrigin[entry.origin, default: 0] += 1
++                        baseEligible += 1
++                        wordStartMatches.append(entry)
++                    }
++                } else {
++                    insideWords.append(entry)
++                }
++            }
++            wordStartMatches.sort(by: Entry.isBefore)
++            for entry in wordStartMatches where rows.count < limit { add(entry) }
++            if rows.count < limit {
++                insideWords.sort(by: Entry.isBefore)
++                for entry in insideWords where rows.count < limit { add(entry) }
++            }
++            return rows
++        }
++
+         var next = 0
+         while rows.count < limit, let found = index.text.firstEntry(containing: terms, from: next) {
+-            if found.startsWords { add(index.entries[found.entry]) } else { insideWords.append(found.entry) }
++            if found.startsWords { add(index.entries[found.entry]) } else { insideWords.append(index.entries[found.entry]) }
+             next = found.entry + 1
+         }
+-        for entry in insideWords where rows.count < limit { add(index.entries[entry]) }
++        for entry in insideWords where rows.count < limit { add(entry) }
+         return rows
+     }
+ 
+diff --git a/mac/Sources/LilChromiumApp/RelayClient.swift b/mac/Sources/LilChromiumApp/RelayClient.swift
+index 20d03cd..ac2b3dc 100644
+--- a/mac/Sources/LilChromiumApp/RelayClient.swift
++++ b/mac/Sources/LilChromiumApp/RelayClient.swift
+@@ -124,23 +124,42 @@ enum RelayClient {
+ 
+     /// Read one newline-delimited line of at most `maxBytes` (newline
+     /// excluded). Returns nil on EOF, on timeout without a complete line, or
+-    /// for a line over the cap.
++    /// for a line over the cap. Reads directly into a single growing `Data`
++    /// buffer and truncates in place on '\n' (zero extra copies).
+     static func readLine(_ fd: Int32, maxBytes: Int = 8 * 1024 * 1024) -> Data? {
+-        let lineBuffer = LineBuffer()
+-        var buf = [UInt8](repeating: 0, count: 65536)
++        var data = Data()
++        var used = 0
++        let maxChunk = 65536
++        let capLimit = maxBytes + 1 // need room for the terminating '\n' at index maxBytes
+         while true {
+-            let n = read(fd, &buf, buf.count)
++            if used == data.count {
++                if used >= capLimit { return nil }
++                let desired = data.isEmpty ? 4096 : min(data.count * 2, capLimit)
++                data.count = min(max(desired, used + min(maxChunk, capLimit - used)), capLimit)
++            }
++            let toRead = min(data.count - used, maxChunk)
++            let n: Int = data.withUnsafeMutableBytes { raw in
++                guard let base = raw.baseAddress else { return -1 }
++                return read(fd, base.advanced(by: used), toRead)
++            }
+             if n == 0 { return nil }
+             if n < 0 {
+                 if errno == EINTR { continue }
+                 return nil // includes EAGAIN on RCVTIMEO expiry
+             }
+-            // LineBuffer's one scan finds the delimiter; the cap is checked on
+-            // what it reports. At most one chunk is buffered past the cap.
+-            if let line = lineBuffer.append(Data(buf[0..<n])).first {
+-                return line.count <= maxBytes ? line : nil
++            let nlOffset: Int? = data.withUnsafeBytes { raw in
++                guard let base = raw.baseAddress else { return nil }
++                let start = base.advanced(by: used)
++                guard let found = memchr(start, 0x0A, n) else { return nil }
++                return used + start.distance(to: UnsafeRawPointer(found))
++            }
++            used += n
++            if let nl = nlOffset {
++                guard nl <= maxBytes else { return nil }
++                data.count = nl
++                return data
+             }
+-            if lineBuffer.pending.count > maxBytes { return nil }
++            if used > maxBytes { return nil }
+         }
+     }
+ 
+@@ -271,25 +290,40 @@ enum RelayClient {
+         throw lastError
+     }
+ 
+-    /// A history snapshot and the browser it came from.
++    /// A history snapshot (or incremental delta) and the browser it came from.
+     struct HistoryWindow: Sendable {
+         let browser: String
+         let items: [HistoryItem]
++        let epoch: String?
++        let delta: Bool
++
++        init(browser: String, items: [HistoryItem], epoch: String? = nil, delta: Bool = false) {
++            self.browser = browser
++            self.items = items
++            self.epoch = epoch
++            self.delta = delta
++        }
+     }
+ 
+-    /// Ask for the palette's history snapshot (the whole history window).
++    /// Ask for the palette's history snapshot (the whole history window, or an
++    /// incremental delta when `since` and `epoch` match the extension).
+     /// Tries routed sockets in order (steps 1–2, no browser launch) and
+     /// returns the first reply. Throws when no socket answers, so the caller
+     /// can keep the snapshot it has. Blocks; callers use the async
+     /// `historyWindow()`.
+-    private static func blockingHistoryWindow() throws -> HistoryWindow {
+-        let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString)
++    private static func blockingHistoryWindow(since: Double? = nil, epoch: String? = nil) throws -> HistoryWindow {
++        let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString, since: since, epoch: epoch)
+         var lastError: Error = RelayError.connectFailed
+         for target in routedSockets() {
+             do {
+-                let items = try historyQuery(message, socketPath: target.path)
++                let result = try historyResult(message, socketPath: target.path)
+                 setLastServed(target.slug)
+-                return HistoryWindow(browser: target.slug, items: items)
++                return HistoryWindow(
++                    browser: target.slug,
++                    items: result.items,
++                    epoch: result.epoch,
++                    delta: result.delta ?? false
++                )
+             } catch {
+                 lastError = error
+             }
+@@ -303,8 +337,8 @@ enum RelayClient {
+     /// on a GCD thread: blocking work stays off Swift concurrency's pool,
+     /// which has one thread per core (WWDC22 110350, "Visualize and
+     /// optimize Swift concurrency").
+-    static func historyWindow() async throws -> HistoryWindow {
+-        try await offConcurrencyPool { try blockingHistoryWindow() }
++    static func historyWindow(since: Double? = nil, epoch: String? = nil) async throws -> HistoryWindow {
++        try await offConcurrencyPool { try blockingHistoryWindow(since: since, epoch: epoch) }
+     }
+ 
+     /// Delete `urls` from the history of `browser`, the one whose snapshot
+@@ -332,9 +366,13 @@ enum RelayClient {
+     /// streams several MB, so its reads get a longer bound and the relay's full
+     /// message cap (PROTOCOL.md history-query). A reported failure throws.
+     static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
++        try historyResult(message, socketPath: socketPath).items
++    }
++
++    static func historyResult(_ message: HistoryQueryMessage, socketPath: String) throws -> HistoryResultMessage {
+         let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
+         if result.error != nil { throw RelayError.reportedFailure }
+-        return result.items
++        return result
+     }
+ 
+     /// One history-delete on one relay socket. A whole site is one browser call
+diff --git a/mac/Sources/LilShared/Messages.swift b/mac/Sources/LilShared/Messages.swift
+index 0484468..e0a17d9 100644
+--- a/mac/Sources/LilShared/Messages.swift
++++ b/mac/Sources/LilShared/Messages.swift
+@@ -252,18 +252,36 @@ public struct HistoryQueryMessage: Codable, Sendable {
+     public let id: String
+     public let text: String
+     public let maxResults: Int
++    public let since: Double?
++    public let epoch: String?
+ 
+-    public init(id: String, text: String, maxResults: Int) {
++    private enum CodingKeys: String, CodingKey {
++        case type, id, text, maxResults, since, epoch
++    }
++
++    public init(id: String, text: String, maxResults: Int, since: Double? = nil, epoch: String? = nil) {
+         self.type = MessageType.historyQuery.rawValue
+         self.id = id
+         self.text = text
+         self.maxResults = maxResults
++        self.since = since
++        self.epoch = epoch
++    }
++
++    public func encode(to encoder: Encoder) throws {
++        var c = encoder.container(keyedBy: CodingKeys.self)
++        try c.encode(type, forKey: .type)
++        try c.encode(id, forKey: .id)
++        try c.encode(text, forKey: .text)
++        try c.encode(maxResults, forKey: .maxResults)
++        try c.encodeIfPresent(since, forKey: .since)
++        try c.encodeIfPresent(epoch, forKey: .epoch)
+     }
+ 
+     /// Every item in the extension's history window (issue #41): `maxResults`
+     /// 0 is the protocol's "no cap" (docs/PROTOCOL.md history-query).
+-    public static func historyWindow(id: String) -> HistoryQueryMessage {
+-        HistoryQueryMessage(id: id, text: "", maxResults: 0)
++    public static func historyWindow(id: String, since: Double? = nil, epoch: String? = nil) -> HistoryQueryMessage {
++        HistoryQueryMessage(id: id, text: "", maxResults: 0, since: since, epoch: epoch)
+     }
+ }
+ 
+@@ -310,12 +328,20 @@ public struct HistoryResultMessage: Codable, Sendable {
+     public let id: String
+     public let items: [HistoryItem]
+     public let error: HistoryResultError?
++    public let epoch: String?
++    public let delta: Bool?
+ 
+-    public init(id: String, items: [HistoryItem]) {
++    private enum CodingKeys: String, CodingKey {
++        case type, id, items, error, epoch, delta
++    }
++
++    public init(id: String, items: [HistoryItem], epoch: String? = nil, delta: Bool? = nil) {
+         self.type = MessageType.historyResult.rawValue
+         self.id = id
+         self.items = items
+         self.error = nil
++        self.epoch = epoch
++        self.delta = delta
+     }
+ 
+     private init(id: String, error: HistoryResultError) {
+@@ -323,6 +349,18 @@ public struct HistoryResultMessage: Codable, Sendable {
+         self.id = id
+         self.items = []
+         self.error = error
++        self.epoch = nil
++        self.delta = nil
++    }
++
++    public func encode(to encoder: Encoder) throws {
++        var c = encoder.container(keyedBy: CodingKeys.self)
++        try c.encode(type, forKey: .type)
++        try c.encode(id, forKey: .id)
++        try c.encode(items, forKey: .items)
++        try c.encodeIfPresent(error, forKey: .error)
++        try c.encodeIfPresent(epoch, forKey: .epoch)
++        try c.encodeIfPresent(delta, forKey: .delta)
+     }
+ 
+     public static func failed(id: String, _ error: HistoryResultError) -> HistoryResultMessage {
+
+base-commit: 5c6383d7fa9fc15dbff88075a4ceaf73416ffbdb

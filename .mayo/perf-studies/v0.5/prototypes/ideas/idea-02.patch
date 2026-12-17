@@ -1,0 +1,620 @@
+From 5e791b74de6ba76d455a61f1f603ac99cb73089c Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:27:23 -0500
+Subject: [PATCH] =?UTF-8?q?perf(proto):=20idea=202=20=E2=80=94=20compact?=
+ =?UTF-8?q?=20HistoryIndex,=20bit-packed=20startsWord,=20fast=20ASCII=20UR?=
+ =?UTF-8?q?LParts?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ mac/Sources/LilChromiumApp/PaletteModel.swift |  21 +-
+ mac/Sources/LilChromiumApp/Ranking.swift      | 426 ++++++++++++++----
+ 2 files changed, 349 insertions(+), 98 deletions(-)
+
+diff --git a/mac/Sources/LilChromiumApp/PaletteModel.swift b/mac/Sources/LilChromiumApp/PaletteModel.swift
+index aa56c76..422abaf 100644
+--- a/mac/Sources/LilChromiumApp/PaletteModel.swift
++++ b/mac/Sources/LilChromiumApp/PaletteModel.swift
+@@ -490,16 +490,19 @@ final class PaletteModel {
+         let trimmed = query.trimmingWhitespace()
+ 
+         if trimmed.isEmpty {
+-            let origins = switch config.opening {
+-            case .frecent: index.origins
+-            case .recent: index.originsByLastVisit
+-            case .mostVisited: index.originsByVisits
+-            case .empty: [Ranking.Entry]()
++            let rows: [PaletteRow] = switch config.opening {
++            case .frecent:
++                index.origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow)
++            case .recent:
++                index.originsByLastVisitOrder.lazy.map { self.index.origins[$0] }
++                    .filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow)
++            case .mostVisited:
++                index.originsByVisitsOrder.lazy.map { self.index.origins[$0] }
++                    .filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow)
++            case .empty:
++                []
+             }
+-            return PaletteResults(
+-                rows: origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow),
+-                autocompleteOrigin: nil
+-            )
++            return PaletteResults(rows: rows, autocompleteOrigin: nil)
+         }
+ 
+         var rows: [PaletteRow] = []
+diff --git a/mac/Sources/LilChromiumApp/Ranking.swift b/mac/Sources/LilChromiumApp/Ranking.swift
+index 6985761..1f73c2d 100644
+--- a/mac/Sources/LilChromiumApp/Ranking.swift
++++ b/mac/Sources/LilChromiumApp/Ranking.swift
+@@ -49,13 +49,10 @@ enum Ranking {
+     /// A row history can give: a page, or an origin.
+     struct Entry {
+         let title: String
+-        /// The page's own title, empty if it has none. Queries match this one;
+-        /// `title` may be a stand-in that only labels the row.
+-        fileprivate let ownTitle: String
+         let url: String
+         let origin: Origin
+         let isOrigin: Bool
+-        /// `URLParts.pageKey` of `url`.
++        /// `URLParts.pageKey` of `url`. Shares storage with `url` when canonical.
+         let pageKey: String
+         let frecency: Double
+ 
+@@ -76,50 +73,75 @@ enum Ranking {
+         fileprivate let text: SearchText
+         /// The origins alone, most frecent first.
+         let origins: [Entry]
+-        /// The same origins by last visit, then by visit count (issue #45).
+-        let originsByLastVisit: [Entry]
+-        let originsByVisits: [Entry]
+-        /// Every URL history holds for a page, by `pageKey`, and every page of
+-        /// an origin: what removing a row deletes (issue #57).
+-        fileprivate let urlsByPage: [String: [String]]
+-        fileprivate let pagesByOrigin: [Origin: [String]]
+-
+-        static let empty = HistoryIndex(entries: [], visits: [:], urlsByPage: [:], pagesByOrigin: [:])
+-
+-        fileprivate init(entries: [Entry], visits: [Origin: (last: Double, count: Int)],
+-                         urlsByPage: [String: [String]], pagesByOrigin: [Origin: [String]]) {
+-            self.entries = entries.sorted(by: Entry.isBefore)
+-            self.text = SearchText(self.entries)
+-            let origins = self.entries.filter(\.isOrigin)
++        /// Indices into `origins` ordered by last visit, then by visit count (issue #45).
++        let originsByLastVisitOrder: [Int]
++        let originsByVisitsOrder: [Int]
++        /// Multi-URL pages only: maps `pageKey` -> every URL history holds for
++        /// that page. Single-URL pages (the 95%+ common case) use `entry.url`.
++        fileprivate let extraUrlsByPage: [String: [String]]
++
++        static let empty = HistoryIndex(entriesWithOwnTitles: [], visits: [:], extraUrlsByPage: [:])
++
++        fileprivate init(entriesWithOwnTitles: [(entry: Entry, ownTitle: String)],
++                         visits: [Origin: (last: Double, count: Int)],
++                         extraUrlsByPage: [String: [String]]) {
++            let sortedPairs = entriesWithOwnTitles.sorted { Entry.isBefore($0.entry, $1.entry) }
++            var entries: [Entry] = []
++            entries.reserveCapacity(sortedPairs.count)
++            for pair in sortedPairs { entries.append(pair.entry) }
++            self.entries = entries
++            self.text = SearchText(sortedPairs)
++
++            var origins: [Entry] = []
++            origins.reserveCapacity(visits.count)
++            for entry in entries where entry.isOrigin { origins.append(entry) }
+             self.origins = origins
+-            self.urlsByPage = urlsByPage
+-            self.pagesByOrigin = pagesByOrigin
++            self.extraUrlsByPage = extraUrlsByPage
+ 
+             // `sorted` is stable, so equal origins stay most frecent first.
+-            func sorted(by value: ((last: Double, count: Int)) -> Double) -> [Entry] {
+-                origins.map { ($0, visits[$0.origin].map(value) ?? 0) }
+-                    .sorted { $0.1 > $1.1 }
+-                    .map(\.0)
++            func sortedOrder(by value: ((last: Double, count: Int)) -> Double) -> [Int] {
++                let pairs = origins.indices.map { idx in
++                    (idx, visits[origins[idx].origin].map(value) ?? 0)
++                }
++                return pairs.sorted { $0.1 > $1.1 }.map(\.0)
+             }
+-            self.originsByLastVisit = sorted { $0.last }
+-            self.originsByVisits = sorted { Double($0.count) }
++            self.originsByLastVisitOrder = sortedOrder { $0.last }
++            self.originsByVisitsOrder = sortedOrder { Double($0.count) }
+         }
+ 
+         /// The pages `entry` stands for, as page keys: every page of an
+         /// origin, or the page itself.
+         func pages(of entry: Entry) -> [String] {
+-            entry.isOrigin ? pagesByOrigin[entry.origin] ?? [] : [entry.pageKey]
++            guard entry.isOrigin else { return [entry.pageKey] }
++            return entries.compactMap { !$0.isOrigin && $0.origin == entry.origin ? $0.pageKey : nil }
+         }
+ 
+         /// Every URL history holds for `pages`.
+         func urls(of pages: [String]) -> [String] {
+-            pages.flatMap { urlsByPage[$0] ?? [] }
++            guard !pages.isEmpty else { return [] }
++            let wanted = Set(pages)
++            var singleURL: [String: String] = [:]
++            for entry in entries where !entry.isOrigin && wanted.contains(entry.pageKey) {
++                singleURL[entry.pageKey] = entry.url
++            }
++            return pages.flatMap { key -> [String] in
++                if let multi = extraUrlsByPage[key] { return multi }
++                if let url = singleURL[key] { return [url] }
++                return []
++            }
+         }
+ 
+         /// The entry whose row opens `url`.
+         func entry(opening url: String, isOrigin: Bool) -> Entry? {
+             (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
+         }
++
++        fileprivate func allPagesRemoved(for origin: Origin, removedPages: Set<String>) -> Bool {
++            for entry in entries where !entry.isOrigin && entry.origin == origin {
++                if !removedPages.contains(entry.pageKey) { return false }
++            }
++            return true
++        }
+     }
+ 
+     /// What the user removed from a snapshot that still lists it (issue #57).
+@@ -132,7 +154,7 @@ enum Ranking {
+ 
+         init(pages: Set<String>, from removedOrigins: Set<Origin>, in index: HistoryIndex) {
+             self.pages = pages
+-            origins = removedOrigins.filter { index.pagesByOrigin[$0]?.allSatisfy(pages.contains) ?? true }
++            origins = removedOrigins.filter { index.allPagesRemoved(for: $0, removedPages: pages) }
+         }
+ 
+         func contains(_ entry: Entry) -> Bool {
+@@ -151,63 +173,99 @@ enum Ranking {
+         // Best first, in an order that depends on nothing but the items: the
+         // first item of a page or origin is its most frecent, ties going to the
+         // most recent visit, then the URL.
+-        let visited = items.compactMap { item -> Visited? in
+-            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { return nil }
+-            return Visited(item: item, parts: parts, frecency: frecency(of: item, nowMs: nowMs))
+-        }.sorted { a, b in
++        var visited: [Visited] = []
++        visited.reserveCapacity(items.count)
++        for item in items {
++            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { continue }
++            visited.append(Visited(item: item, parts: parts, frecency: frecency(of: item, nowMs: nowMs)))
++        }
++        visited.sort { a, b in
+             if a.frecency != b.frecency { return a.frecency > b.frecency }
+             if a.item.lastVisitTime != b.item.lastVisitTime { return a.item.lastVisitTime > b.item.lastVisitTime }
+             return a.item.url < b.item.url
+         }
+ 
+-        var pages: [String: Visited] = [:]
++        var internedOrigins: [Origin: Origin] = [:]
++        var pages: [String: (visit: Visited, origin: Origin, key: String)] = [:]
++        pages.reserveCapacity(visited.count)
+         var origins: [Origin: (best: Visited, title: String, frecency: Double)] = [:]
+         var visits: [Origin: (last: Double, count: Int)] = [:]
+-        var urlsByPage: [String: [String]] = [:]
+-        var pagesByOrigin: [Origin: [String]] = [:]
++        var extraUrlsByPage: [String: [String]] = [:]
+         for visit in visited {
+-            if urlsByPage[visit.parts.pageKey] == nil {
+-                pagesByOrigin[visit.parts.origin, default: []].append(visit.parts.pageKey)
++            let origin: Origin
++            if let existing = internedOrigins[visit.parts.origin] {
++                origin = existing
++            } else {
++                internedOrigins[visit.parts.origin] = visit.parts.origin
++                origin = visit.parts.origin
+             }
+-            urlsByPage[visit.parts.pageKey, default: []].append(visit.item.url)
+-            let before = visits[visit.parts.origin] ?? (last: 0, count: 0)
+-            visits[visit.parts.origin] = (last: max(before.last, visit.item.lastVisitTime),
+-                                          count: before.count + visit.item.visitCount)
+-            // One row per page: its most visited entry (issue #51).
+-            if visit.item.visitCount > pages[visit.parts.pageKey]?.item.visitCount ?? -1 {
+-                pages[visit.parts.pageKey] = visit
++            let key = visit.parts.pageKey
++            if let existing = pages[key] {
++                if extraUrlsByPage[key] == nil {
++                    extraUrlsByPage[key] = [existing.visit.item.url, visit.item.url]
++                } else {
++                    extraUrlsByPage[key]!.append(visit.item.url)
++                }
++                // One row per page: its most visited entry (issue #51).
++                if visit.item.visitCount > existing.visit.item.visitCount {
++                    pages[key] = (visit, origin, existing.key)
++                }
++            } else {
++                pages[key] = (visit, origin, key)
+             }
+-            var origin = origins[visit.parts.origin] ?? (best: visit, title: "", frecency: 0)
+-            if origin.title.isEmpty { origin.title = visit.item.title }
++            let before = visits[origin] ?? (last: 0, count: 0)
++            visits[origin] = (last: max(before.last, visit.item.lastVisitTime),
++                              count: before.count + visit.item.visitCount)
++            var originState = origins[origin] ?? (best: visit, title: "", frecency: 0)
++            if originState.title.isEmpty { originState.title = visit.item.title }
+             // Adapted: Firefox scores an origin as its typed pages' average
+             // times the days it was typed on
+             // (`#recalculateSomeOriginsFrecencies`,
+             // `PlacesFrecencyRecalculator.sys.mjs`). History doesn't give those
+             // days, so the pages are added up instead.
+-            origin.frecency += visit.frecency
+-            origins[visit.parts.origin] = origin
++            originState.frecency += visit.frecency
++            origins[origin] = originState
+         }
+ 
+-        let pageEntries = pages.map { key, page in
+-            Entry(title: page.item.title.isEmpty ? page.item.url : page.item.title, ownTitle: page.item.title,
+-                  url: page.item.url, origin: page.parts.origin, isOrigin: false, pageKey: key,
+-                  frecency: page.frecency)
++        var entriesWithOwnTitles: [(entry: Entry, ownTitle: String)] = []
++        entriesWithOwnTitles.reserveCapacity(pages.count + origins.count)
++        for (_, page) in pages {
++            let item = page.visit.item
++            // Share String storage when pageKey == url (canonical https URLs).
++            let storedKey = page.key == item.url ? item.url : page.key
++            let entry = Entry(
++                title: item.title.isEmpty ? item.url : item.title,
++                url: item.url,
++                origin: page.origin,
++                isOrigin: false,
++                pageKey: storedKey,
++                frecency: page.visit.frecency
++            )
++            entriesWithOwnTitles.append((entry, item.title))
+         }
+-        let originEntries = origins.map { key, origin in
++        for (key, origin) in origins {
+             // The row opens the most frecent page with its path removed, so its
+             // scheme, host and port come from history, never assumed (#54).
+             let url = origin.best.parts.originURL
+             let rootKey = pageKey(url)
+-            let rootTitle = pages[rootKey]?.item.title ?? ""
++            let rootTitle = pages[rootKey]?.visit.item.title ?? ""
+             let title = [rootTitle, origin.title, capitalizedHost(key.host)].first { !$0.isEmpty } ?? ""
+             // The row is the origin's root page, so it matches as that page. A
+             // title borrowed from another page only labels it; matching on it
+             // would list the origin for words that page alone has.
+-            return Entry(title: title, ownTitle: rootTitle, url: url, origin: key, isOrigin: true,
+-                         pageKey: rootKey, frecency: origin.frecency)
++            let storedKey = pages[rootKey]?.key ?? rootKey
++            let entry = Entry(
++                title: title,
++                url: url,
++                origin: key,
++                isOrigin: true,
++                pageKey: storedKey,
++                frecency: origin.frecency
++            )
++            entriesWithOwnTitles.append((entry, rootTitle))
+         }
+-        return HistoryIndex(entries: originEntries + pageEntries, visits: visits,
+-                            urlsByPage: urlsByPage, pagesByOrigin: pagesByOrigin)
++        return HistoryIndex(entriesWithOwnTitles: entriesWithOwnTitles, visits: visits,
++                            extraUrlsByPage: extraUrlsByPage)
+     }
+ 
+     // MARK: - Frecency
+@@ -273,24 +331,66 @@ enum Ranking {
+     fileprivate struct SearchText {
+         /// UTF-8: each entry's title, NUL, URL, NUL. No term spans a NUL.
+         private var bytes: [UInt8] = []
+-        /// For each byte, whether a word starts there (`isOnBoundary`,
+-        /// `SQLFunctions.cpp`): anywhere but at a lowercase a–z after a letter.
+-        /// So `Hub` starts a word in `GitHub`, and `hub` in `github` doesn't.
+-        private var startsWord: [Bool] = []
++        /// Bit-packed word-start flags (1 bit per byte in `bytes`): anywhere
++        /// but at a lowercase a–z after a letter.
++        private var startsWordBits: [UInt64] = []
+         /// Where each entry's title starts, then the end of the last entry.
+-        private var starts = [0]
++        private var starts: [UInt32] = [0]
+ 
+         /// Firefox searches the first 255 characters of a title and of a URL
+         /// (`MAX_CHARS_TO_SEARCH_THROUGH`).
+-        init(_ entries: [Entry]) {
+-            for entry in entries {
+-                for field in [entry.ownTitle, SearchText.withoutEscapesOrScheme(entry.url)] {
+-                    append(String(field.unicodeScalars.prefix(255)))
+-                    bytes.append(0)
+-                    startsWord.append(true)
+-                }
+-                starts.append(bytes.count)
++        init(_ entries: [(entry: Entry, ownTitle: String)]) {
++            if !entries.isEmpty {
++                let estBytes = entries.count * 100
++                bytes.reserveCapacity(estBytes)
++                startsWordBits.reserveCapacity((estBytes + 63) >> 6)
++                starts.reserveCapacity(entries.count + 1)
++            }
++            for (entry, ownTitle) in entries {
++                appendField(ownTitle)
++                appendField(SearchText.withoutEscapesOrScheme(entry.url))
++                starts.append(UInt32(bytes.count))
+             }
++            // Trim growth slack so steady-state SearchText holds exact capacity.
++            if bytes.capacity > bytes.count + 4096 {
++                var exact: [UInt8] = []
++                exact.reserveCapacity(bytes.count)
++                exact.append(contentsOf: bytes)
++                bytes = exact
++            }
++            if startsWordBits.capacity > startsWordBits.count + 512 {
++                var exact: [UInt64] = []
++                exact.reserveCapacity(startsWordBits.count)
++                exact.append(contentsOf: startsWordBits)
++                startsWordBits = exact
++            }
++        }
++
++        private mutating func appendField(_ field: String) {
++            if field.utf8.count <= 255 {
++                append(field)
++            } else {
++                append(String(field.unicodeScalars.prefix(255)))
++            }
++            appendByte(0, startsWord: true)
++        }
++
++        @inline(__always)
++        private mutating func appendByte(_ byte: UInt8, startsWord: Bool) {
++            let idx = bytes.count
++            bytes.append(byte)
++            let wordIdx = idx >> 6
++            let bit = idx & 63
++            if wordIdx == startsWordBits.count {
++                startsWordBits.append(startsWord ? 1 : 0)
++            } else if startsWord {
++                startsWordBits[wordIdx] |= (UInt64(1) << bit)
++            }
++        }
++
++        @inline(__always)
++        private func isWordStart(_ offset: Int) -> Bool {
++            (startsWordBits[offset >> 6] & (UInt64(1) << (offset & 63))) != 0
+         }
+ 
+         /// The strings a row must contain: each typed word, or the whole text
+@@ -314,7 +414,7 @@ enum Ranking {
+         /// Percent-decoded, if that gives valid text, and without `http://`,
+         /// `https://` or `ftp://` (`fixupURISpec`, `SQLFunctions.cpp`).
+         private static func withoutEscapesOrScheme(_ url: String) -> String {
+-            let decoded = url.removingPercentEncoding ?? url
++            let decoded = url.utf8.contains(0x25) ? (url.removingPercentEncoding ?? url) : url
+             for scheme in ["https://", "http://", "ftp://"] where decoded.hasPrefix(scheme) {
+                 return String(decoded.dropFirst(scheme.count))
+             }
+@@ -322,24 +422,31 @@ enum Ranking {
+         }
+ 
+         private mutating func append(_ text: String) {
+-            var text = text
+-            if !text.utf8.allSatisfy({ $0 < 0x80 }) {
+-                let combiningDiacritics: ClosedRange<Unicode.Scalar> = "\u{300}"..."\u{36F}"
+-                text = text.decomposedStringWithCanonicalMapping
+-                text.unicodeScalars.removeAll(where: combiningDiacritics.contains)
++            if text.utf8.allSatisfy({ $0 < 0x80 }) {
++                var afterLetter = false
++                for b in text.utf8 {
++                    let isLowercase = b >= 0x61 && b <= 0x7A
++                    let isUppercase = b >= 0x41 && b <= 0x5A
++                    let starts = !(isLowercase && afterLetter)
++                    afterLetter = isLowercase || isUppercase
++                    appendByte(b | (isUppercase ? 0x20 : 0), startsWord: starts)
++                }
++                return
+             }
++            let combiningDiacritics: ClosedRange<Unicode.Scalar> = "\u{300}"..."\u{36F}"
++            var text = text.decomposedStringWithCanonicalMapping
++            text.unicodeScalars.removeAll(where: combiningDiacritics.contains)
+             var afterLetter = false
+             for scalar in text.unicodeScalars {
+                 let isLowercase = ("a"..."z").contains(scalar), isUppercase = ("A"..."Z").contains(scalar)
+                 let starts = !(isLowercase && afterLetter)
+                 afterLetter = isLowercase || isUppercase
+                 if scalar.isASCII {
+-                    bytes.append(UInt8(scalar.value) | (isUppercase ? 0x20 : 0))
+-                    startsWord.append(starts)
++                    appendByte(UInt8(scalar.value) | (isUppercase ? 0x20 : 0), startsWord: starts)
+                 } else {
+-                    let lowercased = scalar.properties.lowercaseMapping.utf8
+-                    bytes += lowercased
+-                    startsWord += lowercased.map { _ in starts }
++                    for b in scalar.properties.lowercaseMapping.utf8 {
++                        appendByte(b, startsWord: starts)
++                    }
+                 }
+             }
+         }
+@@ -355,9 +462,9 @@ enum Ranking {
+             var agreeing = 0
+             while agreeing < terms.count {
+                 for term in terms where agreeing < terms.count {
+-                    guard let offset = firstOffset(of: term, in: starts[entry]..<bytes.count) else { return nil }
+-                    if offset >= starts[entry + 1] {
+-                        repeat { entry += 1 } while offset >= starts[entry + 1]
++                    guard let offset = firstOffset(of: term, in: Int(starts[entry])..<bytes.count) else { return nil }
++                    if offset >= Int(starts[entry + 1]) {
++                        repeat { entry += 1 } while offset >= Int(starts[entry + 1])
+                         agreeing = 0
+                     }
+                     agreeing += 1
+@@ -367,9 +474,9 @@ enum Ranking {
+         }
+ 
+         private func startsWord(_ term: [UInt8], in entry: Int) -> Bool {
+-            var rest = starts[entry]..<starts[entry + 1]
++            var rest = Int(starts[entry])..<Int(starts[entry + 1])
+             while let offset = firstOffset(of: term, in: rest) {
+-                if startsWord[offset] { return true }
++                if isWordStart(offset) { return true }
+                 rest = offset + 1..<rest.upperBound
+             }
+             return false
+@@ -411,6 +518,10 @@ enum Ranking {
+ 
+         /// Nil without a scheme and host.
+         init?(_ urlString: String) {
++            if let fast = Self.parseFastASCII(urlString) {
++                self = fast
++                return
++            }
+             guard let comps = URLComponents(string: urlString),
+                   let scheme = comps.scheme?.lowercased(), let rawHost = comps.host else { return nil }
+             let fullHost = rawHost.lowercased()
+@@ -426,6 +537,143 @@ enum Ranking {
+             // (`http://[::1]:3000/` → `[::1]`), so this stays a parseable URL.
+             self.originURL = "\(scheme)://\(fullHost)" + (port.map { ":\($0)" } ?? "")
+         }
++
++        private init(scheme: String, origin: Origin, path: String, pageKey: String, originURL: String) {
++            self.scheme = scheme
++            self.origin = origin
++            self.path = path
++            self.pageKey = pageKey
++            self.originURL = originURL
++        }
++
++        /// Fast zero-ObjC parser for standard unescaped ASCII http/https URLs;
++        /// returns nil to fall back to `URLComponents` on any unusual input.
++        private static func parseFastASCII(_ urlString: String) -> URLParts? {
++            urlString.utf8.withContiguousStorageIfAvailable { bytes -> URLParts? in
++                let count = bytes.count
++                guard count >= 8 else { return nil }
++                // Bail out on non-ASCII, control/space, percent-escapes, userinfo, brackets, or unsafe chars.
++                for i in 0..<count {
++                    let b = bytes[i]
++                    if b <= 0x20 || b >= 0x7F { return nil }
++                    switch b {
++                    case 0x25, 0x40, 0x5B, 0x5D, 0x5C, 0x5E, 0x60, 0x7B, 0x7C, 0x7D, 0x3C, 0x3E, 0x22:
++                        return nil // % @ [ ] \ ^ ` { | } < > "
++                    default: break
++                    }
++                }
++                // Match `http://` or `https://` (case-insensitive)
++                let isHttp = (bytes[0] | 0x20) == 0x68 && (bytes[1] | 0x20) == 0x74
++                    && (bytes[2] | 0x20) == 0x74 && (bytes[3] | 0x20) == 0x70
++                guard isHttp else { return nil }
++                let scheme: String
++                let authStart: Int
++                let schemeAlreadyLower: Bool
++                let schemeAlreadyLowerHttps: Bool
++                if bytes[4] == 0x3A && bytes[5] == 0x2F && bytes[6] == 0x2F {
++                    scheme = "http"
++                    authStart = 7
++                    schemeAlreadyLower = bytes[0] == 0x68 && bytes[1] == 0x74
++                        && bytes[2] == 0x74 && bytes[3] == 0x70
++                    schemeAlreadyLowerHttps = false
++                } else if count >= 9 && (bytes[4] | 0x20) == 0x73
++                    && bytes[5] == 0x3A && bytes[6] == 0x2F && bytes[7] == 0x2F {
++                    scheme = "https"
++                    authStart = 8
++                    schemeAlreadyLowerHttps = bytes[0] == 0x68 && bytes[1] == 0x74
++                        && bytes[2] == 0x74 && bytes[3] == 0x70 && bytes[4] == 0x73
++                    schemeAlreadyLower = schemeAlreadyLowerHttps
++                } else {
++                    return nil
++                }
++
++                // Find end of authority (`/`, `?`, `#`, or end)
++                var i = authStart
++                var colonIdx = -1
++                var hostHasUpper = false
++                while i < count {
++                    let b = bytes[i]
++                    if b == 0x2F || b == 0x3F || b == 0x23 { break }
++                    if b == 0x3A {
++                        if colonIdx != -1 { return nil } // multiple colons
++                        colonIdx = i
++                    } else if colonIdx == -1 {
++                        let ok = (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A)
++                            || (b >= 0x30 && b <= 0x39) || b == 0x2D || b == 0x2E
++                        if !ok { return nil }
++                        if b >= 0x41 && b <= 0x5A { hostHasUpper = true }
++                    } else {
++                        if b < 0x30 || b > 0x39 { return nil }
++                    }
++                    i += 1
++                }
++                let authEnd = i
++                let hostEnd = colonIdx == -1 ? authEnd : colonIdx
++                guard hostEnd > authStart else { return nil }
++
++                var rawPort: Int? = nil
++                if colonIdx != -1 {
++                    guard authEnd > colonIdx + 1 else { return nil } // empty port -> URLComponents
++                    if bytes[colonIdx + 1] == 0x30 { return nil } // leading-zero port -> URLComponents
++                    var p = 0
++                    for j in (colonIdx + 1)..<authEnd {
++                        p = p * 10 + Int(bytes[j] - 0x30)
++                        if p > 65535 { return nil }
++                    }
++                    rawPort = p
++                }
++                let isDefaultPort = (scheme == "http" && rawPort == 80) || (scheme == "https" && rawPort == 443)
++                let port: Int? = isDefaultPort ? nil : rawPort
++
++                // Scan path / query / fragment boundaries
++                let pathStart = authEnd
++                var queryStart = -1
++                var fragStart = -1
++                while i < count {
++                    let b = bytes[i]
++                    if b == 0x23 { fragStart = i; break }
++                    if b == 0x3F && queryStart == -1 { queryStart = i }
++                    i += 1
++                }
++                let pathEnd = queryStart != -1 ? queryStart : (fragStart != -1 ? fragStart : count)
++                let queryEnd = fragStart != -1 ? fragStart : count
++
++                func sliceString(_ a: Int, _ b: Int) -> String {
++                    if a == b { return "" }
++                    return String(decoding: bytes[a..<b], as: UTF8.self)
++                }
++
++                let fullHost: String
++                if hostHasUpper {
++                    var lower = [UInt8](repeating: 0, count: hostEnd - authStart)
++                    for j in authStart..<hostEnd {
++                        let b = bytes[j]
++                        lower[j - authStart] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
++                    }
++                    fullHost = String(decoding: lower, as: UTF8.self)
++                } else {
++                    fullHost = sliceString(authStart, hostEnd)
++                }
++                let hasWWW = fullHost.count >= 4 && fullHost.hasPrefix("www.")
++                let host = hasWWW ? String(fullHost.dropFirst(4)) : fullHost
++                let origin = Origin(host: host, port: port)
++                let path = sliceString(pathStart, pathEnd)
++
++                // Fast zero-allocation pageKey when URL is already canonical!
++                let pageKey: String
++                if schemeAlreadyLowerHttps && !hostHasUpper && !hasWWW && !isDefaultPort
++                    && fragStart == -1 && !path.isEmpty {
++                    pageKey = urlString
++                } else {
++                    let q = queryStart != -1 ? sliceString(queryStart, queryEnd) : ""
++                    pageKey = "https://" + origin.text + (path.isEmpty ? "/" : path) + q
++                }
++                let originURL = (schemeAlreadyLower && !hostHasUpper && !isDefaultPort && pathStart == count)
++                    ? urlString
++                    : "\(scheme)://\(fullHost)" + (port.map { ":\($0)" } ?? "")
++                return URLParts(scheme: scheme, origin: origin, path: path, pageKey: pageKey, originURL: originURL)
++            } ?? nil
++        }
+     }
+ 
+     /// `URLParts.pageKey`; a URL that doesn't parse is its own page.
+
+base-commit: 5c6383d7fa9fc15dbff88075a4ceaf73416ffbdb

@@ -1,0 +1,2812 @@
+# test/lighter-combined (23efcef) as one diff from its base e2bf43a, which is on main.
+# Apply: git checkout --detach e2bf43a && git apply <this file>
+diff --git a/extension/background.js b/extension/background.js
+index d139f6b..bb990a2 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -342,16 +342,19 @@ const closingWindows = new Set();
+ // The seed is a snapshot in flight: once a tab has been forgotten it is
+ // dropped, as it could resurrect that tab as a phantom id.
+ const windowTabs = new Map(); // windowId -> Set<tabId>
++const tabWindows = new Map(); // tabId -> windowId for webNavigation events
+ let tabForgotten = false;
+ 
+ function trackTab(windowId, tabId) {
+   if (!windowTabs.has(windowId)) windowTabs.set(windowId, new Set());
+   windowTabs.get(windowId).add(tabId);
++  tabWindows.set(tabId, windowId);
+ }
+ 
+ // Forget a tab; true when it was the last one the window held.
+ function untrackTab(windowId, tabId) {
+   tabForgotten = true;
++  tabWindows.delete(tabId);
+   const ids = windowTabs.get(windowId);
+   if (!ids) return false;
+   ids.delete(tabId);
+@@ -360,10 +363,6 @@ function untrackTab(windowId, tabId) {
+   return true;
+ }
+ 
+-safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed").then((wins) => {
+-  if (tabForgotten) return;
+-  for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
+-});
+ chrome.tabs.onCreated.addListener((tab) => trackTab(tab.windowId, tab.id));
+ chrome.tabs.onAttached.addListener((tabId, info) => trackTab(info.newWindowId, tabId));
+ chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId, tabId));
+@@ -424,14 +423,10 @@ function knownPriorContext(windowId) {
+   return priorContexts.get(windowId);
+ }
+ 
+-// A lil's prior context from storage; undefined for anything else. The
+-// fallback for a lil this worker has not written since it woke.
++// A close can wake the worker before either set of lils has loaded.
+ async function storedPriorContext(windowId) {
+-  await incognitoLilsLoaded;
+-  if (incognitoLils.has(windowId)) return incognitoLils.get(windowId);
+-  const reg = await getRegistry();
+-  const entry = reg[String(windowId)];
+-  return entry ? entry.priorContext : undefined;
++  await Promise.all([incognitoLilsLoaded, priorContextsLoaded]);
++  return knownPriorContext(windowId);
+ }
+ 
+ // LILFOCUS: let the diagnostic seam tell lils from ordinary windows without
+@@ -495,11 +490,15 @@ let lilsComingForward = 0; // focus changes during one are not the user's
+ function askToFront(win, extra) {
+   const id = "lil-" + win.id;
+   const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
++  let timer;
+   return new Promise((resolve) => {
+     frontReplies.set(id, resolve);
+     if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
+-    setTimeout(resolve, FRONT_REPLY_MS, null);
+-  }).finally(() => frontReplies.delete(id));
++    else timer = setTimeout(resolve, FRONT_REPLY_MS, null);
++  }).finally(() => {
++    clearTimeout(timer);
++    frontReplies.delete(id);
++  });
+ }
+ 
+ async function bringLilForward(win) {
+@@ -620,6 +619,7 @@ async function setPriorContext(windowId, prior) {
+     void saveIncognitoLils();
+     return overwrote;
+   }
++  if (!(await isRegisteredLil(windowId))) return undefined;
+   return updateRegistry((reg) => {
+     const entry = reg[String(windowId)];
+     if (!entry) return undefined;
+@@ -832,8 +832,31 @@ async function getRegistry() {
+   return (obj && obj[REGISTRY_KEY]) || {};
+ }
+ 
+-async function setRegistry(reg) {
+-  await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
++// Seed the existing focus map once per worker. Only the worker adds or
++// removes lils, so its keys also tell ordinary windows to skip storage.
++// Registry edits still read fresh data (the nap page can change an entry).
++const priorContexts = new Map();
++const priorContextsLoaded = seedWindows();
++
++async function seedWindows() {
++  const initialWindows = safe(chrome.windows.getAll({ populate: true }), "getAll tab ledger seed");
++  initialWindows.then((wins) => {
++    if (tabForgotten) return;
++    for (const win of wins || []) for (const tab of win.tabs || []) trackTab(win.id, tab.id);
++  });
++  const reg = await getRegistry();
++  for (const [id, entry] of Object.entries(reg)) priorContexts.set(Number(id), entry?.priorContext);
++
++  // A worker restart can interrupt a drag before its trailing write. Compare
++  // the live frames with storage, ignoring a snapshot overtaken by a move.
++  initialWindows.then((wins) => {
++    for (const win of wins || []) {
++      const saved = reg[win.id]?.bounds;
++      if (!saved || movedSinceWake.has(win.id)) continue;
++      if (["top", "left", "width", "height"].some((key) => win[key] !== saved[key])) void recordBounds(win);
++    }
++    movedSinceWake = null;
++  });
+ }
+ 
+ // Every registry change goes through here: one serialized read → change →
+@@ -842,13 +865,15 @@ async function setRegistry(reg) {
+ // there, and returns a result for the caller. Other I/O (captures, tab
+ // queries) stays outside, so one lil's stall never holds another's update.
+ // An unchanged registry is not rewritten.
+-let registryQueue = Promise.resolve();
+-function updateRegistry(change) {
++let registryQueue = priorContextsLoaded;
++function updateRegistry(change, lastSize) {
+   const run = async () => {
+     const reg = await getRegistry();
+     const before = JSON.stringify(reg);
+     const result = change(reg);
+-    if (JSON.stringify(reg) !== before) await setRegistry(reg);
++    const patch = lastSize ? { [LAST_SIZE_KEY]: lastSize } : {};
++    if (JSON.stringify(reg) !== before) patch[REGISTRY_KEY] = reg;
++    if (Object.keys(patch).length) await safe(chrome.storage.local.set(patch), "set registry");
+     return result;
+   };
+   const next = registryQueue.then(run, run);
+@@ -892,8 +917,9 @@ async function registerWindow(windowId, url, bounds, extra) {
+ }
+ 
+ async function deregisterWindow(windowId) {
+-  priorContexts.delete(windowId);
++  if (pendingBounds.has(windowId)) void flushBounds();
+   await updateRegistry((reg) => {
++    priorContexts.delete(windowId);
+     delete reg[String(windowId)];
+   });
+ }
+@@ -909,22 +935,18 @@ async function isEphemeralWindow(windowId) {
+ 
+ async function isRegisteredLil(windowId) {
+   if (windowId === undefined || windowId === null) return false;
+-  const reg = await getRegistry();
+-  return Object.prototype.hasOwnProperty.call(reg, String(windowId));
++  await priorContextsLoaded;
++  return priorContexts.has(windowId);
+ }
+ 
+ async function getLastSize() {
++  if (pendingSize) return pendingSize;
+   const obj = await safe(chrome.storage.local.get(LAST_SIZE_KEY), "get lastSize");
+   const s = obj && obj[LAST_SIZE_KEY];
+   if (s && typeof s.width === "number" && typeof s.height === "number") return s;
+   return { ...DEFAULT_SIZE };
+ }
+ 
+-async function setLastSize(width, height) {
+-  if (typeof width !== "number" || typeof height !== "number") return;
+-  await safe(chrome.storage.local.set({ [LAST_SIZE_KEY]: { width, height } }), "set lastSize");
+-}
+-
+ // ===========================================================================
+ // DISPLAY CLAMPING (unchanged from v2).
+ // ===========================================================================
+@@ -997,10 +1019,6 @@ function saveIncognitoLils() {
+   const lils = Object.fromEntries(incognitoLils);
+   return safe(chrome.storage.session.set({ [INCOGNITO_LILS_KEY]: lils }), "set incognito lils");
+ }
+-// window id -> prior context, mirroring the registry entry of every lil this
+-// worker registered, remapped, or rewrote, so a teardown reads it without a
+-// storage round trip. A woken worker's registry is the fallback (knownPriorContext).
+-const priorContexts = new Map();
+ // Host/group promotion empties the source lil and Chrome removes that window.
+ // That onRemoved is a lifecycle transfer, not a close/unwind.
+ const promotingWindowIds = new Set();
+@@ -1115,16 +1133,16 @@ function signalCreationChange() {
+   settled.resolve();
+ }
+ 
+-// Settles once `windowId` is a known lil, or no pending creation can still be
++// Answers once `windowId` is a known lil, or no pending creation can still be
+ // its own: its own creation, or one whose window is not yet known. Re-checked
+ // on every creation change, not fixed when the wait starts.
+-async function lilCreationSettled(windowId) {
++async function isLilAfterCreation(windowId) {
+   for (;;) {
+     // Take the signal before checking, so a change during the check still wakes us.
+     const changed = creationChange.promise;
+-    if (await isEphemeralWindow(windowId)) return;
++    if (await isEphemeralWindow(windowId)) return true;
+     const couldBeSender = (c) => c.windowId === undefined || c.windowId === windowId;
+-    if (![...lilCreations].some(couldBeSender)) return;
++    if (![...lilCreations].some(couldBeSender)) return false;
+     await changed;
+   }
+ }
+@@ -1493,12 +1511,11 @@ async function restoreWindows() {
+   const entries = await updateRegistry((reg) => {
+     const parked = Object.entries(reg);
+     for (const [key] of parked) delete reg[key];
++    priorContexts.clear();
+     return parked;
+   });
+   if (!entries.length) return;
+ 
+-  priorContexts.clear();
+-
+   const ctx = await getContext();
+ 
+   let restored = 0;
+@@ -1570,7 +1587,7 @@ function inLilOrder(windowId, task) {
+ 
+ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+   if (!changeInfo.url) return;
+-  if (!tab || tab.windowId === undefined) return;
++  if (!tab || !(await isRegisteredLil(tab.windowId))) return;
+   // The capture deletion runs after the lil's queue lets go: capture I/O never
+   // holds that lil's later navigations.
+   const staleCapture = await inLilOrder(tab.windowId, () => handleNavigation(changeInfo, tab));
+@@ -1607,29 +1624,49 @@ async function handleNavigation(changeInfo, tab) {
+   return (await clearNapRegistry(windowId, leftover.captureKey)) ? leftover.captureKey : null;
+ }
+ 
+-// A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
+-// and a restored one open at the size the user chose.
+-chrome.windows.onBoundsChanged.addListener(async (win) => {
+-  if (!win || win.id === undefined || win.state !== "normal") return;
+-  const isLil = await updateRegistry((reg) => {
+-    const entry = reg[String(win.id)];
+-    if (!entry) return false;
+-    entry.bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+-    return true;
+-  });
+-  if (!isLil) return;
+-  if (typeof win.width === "number" && typeof win.height === "number") {
+-    await setLastSize(win.width, win.height);
+-  }
+-});
++// Write a single move at once. During a drag keep only each window's latest
++// frame and always flush the last one, even if its lil closes first.
++const BOUNDS_INTERVAL_MS = 200;
++let movedSinceWake = new Set();
++let pendingBounds = new Map();
++let pendingSize;
++let boundsTimer;
++
++async function flushBounds() {
++  clearTimeout(boundsTimer);
++  boundsTimer = setTimeout(() => {
++    boundsTimer = null;
++    if (pendingBounds.size) void flushBounds();
++  }, BOUNDS_INTERVAL_MS);
++  const frames = pendingBounds;
++  pendingBounds = new Map();
++  const size = pendingSize;
++  await updateRegistry((reg) => {
++    for (const [id, bounds] of frames) {
++      if (reg[id]) reg[id].bounds = bounds;
++    }
++  }, size);
++  if (pendingSize === size) pendingSize = null;
++}
++
++async function recordBounds(win) {
++  // A full-screen or zoomed lil keeps the frame it goes back to.
++  if (win?.type !== "popup" || win.state !== "normal") return;
++  movedSinceWake?.add(win.id);
++  if (!(await isRegisteredLil(win.id))) return;
++  const { left, top, width, height } = win;
++  pendingBounds.set(win.id, { left, top, width, height });
++  if (typeof width === "number" && typeof height === "number") pendingSize = { width, height };
++  if (!boundsTimer) await flushBounds();
++}
++chrome.windows.onBoundsChanged.addListener(recordBounds);
+ 
+ chrome.windows.onRemoved.addListener(async (windowId) => {
+   await incognitoLilsLoaded;
+   const incognitoPriorContext = incognitoLils.get(windowId);
+   const wasIncognito = incognitoLils.delete(windowId);
+   if (wasIncognito) void saveIncognitoLils();
+-  const reg = await getRegistry();
+-  const entry = reg[String(windowId)];
++  const entry = (await isRegisteredLil(windowId)) ? (await getRegistry())[windowId] : undefined;
+   const wasLil = !!entry || wasIncognito;
+ 
+   const wasFocused = teardownFocus.has(windowId) ? teardownFocus.get(windowId) : focusedWindowId === windowId;
+@@ -1637,6 +1674,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
+   const teardownRestore = teardownRestores.get(windowId);
+   teardownRestores.delete(windowId);
+   closingWindows.delete(windowId);
++  for (const tabId of windowTabs.get(windowId) || []) tabWindows.delete(tabId);
+   windowTabs.delete(windowId);
+   everFocused.delete(windowId);
+   explicitFocus.delete(windowId);
+@@ -1667,8 +1705,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
+   if (entry && entry.sleepCaptureKey) {
+     await safe(idbDelete(entry.sleepCaptureKey), "idb delete onRemoved");
+   }
+-  await deregisterWindow(windowId);
+-
++  if (entry) await deregisterWindow(windowId);
+ });
+ 
+ // ===========================================================================
+@@ -1742,8 +1779,9 @@ async function cascadeTabToLil(tabId, srcWindowId, fallbackUrl) {
+ // tabs.onCreated for the new tab before this event). Command+T / utility opens
+ // never fire it. Claimed synchronously at listener entry so the claim always
+ // lands before the new-tab flow's settle-then-decide checks; tab ids are
+-// session-unique, so entries are kept for the life of the service worker.
++// session-unique, so a claim can be forgotten when the tab goes away.
+ const linkOwnedTabIds = new Set();
++chrome.tabs.onRemoved.addListener((tabId) => linkOwnedTabIds.delete(tabId));
+ 
+ chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
+   if (details && typeof details.tabId === "number") linkOwnedTabIds.add(details.tabId);
+@@ -2348,7 +2386,6 @@ async function ensureSweepAlarm() {
+ 
+ chrome.alarms.onAlarm.addListener((alarm) => {
+   if (!alarm || alarm.name !== SWEEP_ALARM) return;
+-  dropIdleSuggestionBurst();
+   runSweep();
+ });
+ 
+@@ -2431,8 +2468,16 @@ async function cleanupOrphanCaptures() {
+ // reports only changes, and the worker can sleep and wake between them.
+ const formDirtyKey = (tabId) => "formDirty:" + tabId;
+ 
+-function setFormDirty(tabId, dirty) {
++// Only this worker writes the flags and ledgers. Remember which keys exist
++// so ordinary tabs don't read or retract state they never had. If the key
++// list is unavailable, fall back to checking storage.
++const sessionKeys = safe(chrome.storage.session.getKeys?.(), "session keys").then((keys) => keys && new Set(keys));
++
++async function setFormDirty(tabId, dirty) {
+   const key = formDirtyKey(tabId);
++  const keys = await sessionKeys;
++  if (dirty) keys?.add(key);
++  else if (keys && !keys.delete(key)) return;
+   const change = dirty ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key);
+   return safe(change, "set form dirty");
+ }
+@@ -2620,20 +2665,30 @@ const ledgerKey = (tabId) => "backLedger:" + tabId;
+ function updateLedger(tabId, change) {
+   return inLilOrder(ledgerKey(tabId), async () => {
+     const key = ledgerKey(tabId);
+-    const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
++    const keys = await sessionKeys;
++    const stored = keys && !keys.has(key) ? null : await safe(chrome.storage.session.get(key), "get ledger");
++    const ledger = stored?.[key] ?? null;
+     const next = await change(ledger);
+     if (next === undefined) return ledger;
+-    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+-    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
++    if (next) {
++      keys?.add(key);
++      await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
++    } else if (ledger) {
++      keys?.delete(key);
++      await safe(chrome.storage.session.remove(key), "drop ledger");
++    }
+     return next;
+   });
+ }
+ 
+ async function tabIsInLil(tabId) {
+-  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
+-  if (!tab) return false;
+-  await lilCreationSettled(tab.windowId);
+-  return isEphemeralWindow(tab.windowId);
++  // A commit can wake the worker before its window snapshot arrives.
++  const windowId = tabWindows.get(tabId) ?? (await safe(chrome.tabs.get(tabId), "tabs.get commit"))?.windowId;
++  if (windowId === undefined) return false;
++  const inLil = await isLilAfterCreation(windowId);
++  // A second move can overtake the first while creation is pending.
++  if (tabWindows.has(tabId) && tabWindows.get(tabId) !== windowId) return tabIsInLil(tabId);
++  return inLil;
+ }
+ 
+ // The nap page takes the place of the page it covers, and waking puts that
+@@ -2786,7 +2841,8 @@ for (const event of ["onCreated", "onRemoved", "onChanged", "onMoved"]) {
+ // Reading and indexing the whole window costs far more than ranking it, so the
+ // keystrokes of one burst share an index. The next burst reads history afresh.
+ const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
+-let suggestionBurst = null; // { windowDays, lastUsed, index: Promise<index | null> }
++let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
++let suggestionExpiry;
+ 
+ async function loadHistoryIndex() {
+   const items = await safe(
+@@ -2796,24 +2852,24 @@ async function loadHistoryIndex() {
+   return items && buildHistoryIndex(items, Date.now());
+ }
+ 
+-async function omniboxSuggest(query) {
+-  if (typeof query !== "string" || !query) return [];
++// Editing and typing share even an unfinished read. Release it after a pause,
++// even if the user only opened the field to copy the address.
++async function suggestionIndex() {
+   const { windowDays } = (await getContext()).history;
+-  dropIdleSuggestionBurst();
+   if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
++  clearTimeout(suggestionExpiry);
++  suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
+   const burst = suggestionBurst;
+-  burst.lastUsed = Date.now();
+   const index = await burst.index;
+-  if (!index) {
+-    if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
+-    return [];
+-  }
+-  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
++  if (!index && suggestionBurst === burst) suggestionBurst = null; // retry a failed search next time
++  return index;
+ }
+ 
+-// The sweep calls this too, so an idle worker doesn't hold the history.
+-function dropIdleSuggestionBurst() {
+-  if (suggestionBurst && Date.now() - suggestionBurst.lastUsed > SUGGESTION_BURST_MS) suggestionBurst = null;
++async function omniboxSuggest(query) {
++  if (typeof query !== "string" || !query) return [];
++  const index = await suggestionIndex();
++  if (!index) return [];
++  return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
+ }
+ 
+ // ===========================================================================
+@@ -2946,9 +3002,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+           // A known lil answers at once; any other sender may be a lil still
+           // being created. Only this answer waits: isEphemeralWindow also
+           // runs inside createLil, where waiting would deadlock.
+-          if (senderWindowId !== undefined) await lilCreationSettled(senderWindowId);
+           sendResponse({
+-            ephemeral: await isEphemeralWindow(senderWindowId),
++            ephemeral: senderWindowId !== undefined && (await isLilAfterCreation(senderWindowId)),
+             incognito: incognitoLils.has(senderWindowId),
+           });
+           return;
+@@ -3010,6 +3065,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+           sendResponse({ ok: res !== null, url });
+           return;
+         }
++        case "warmOmnibox":
++          await suggestionIndex();
++          sendResponse({ ok: true });
++          return;
+         case "omnibox": {
+           const suggestions = await omniboxSuggest(msg.query);
+           const ctx = await getContext();
+@@ -3121,10 +3180,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+           return;
+         }
+         case "closeWindow": {
+-          if (senderWindowId !== undefined) {
+-            await closeLil(senderWindowId, "windows.remove close");
+-          }
+-          sendResponse({ ok: true });
++          // A moved tab can still have the old key listener until it hears from us.
++          const inLil = await isEphemeralWindow(senderWindowId);
++          if (inLil) await closeLil(senderWindowId, "windows.remove close");
++          sendResponse({ ok: inLil });
+           return;
+         }
+         default:
+@@ -3142,49 +3201,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+   return true;
+ });
+ 
+-// Put the overlay in a page that loaded without it. One already there keeps
+-// running, and this does nothing.
+-async function injectOverlay(tabId) {
+-  const target = { tabId };
+-  // The overlay must know that the page may already hold unsent text.
+-  const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
+-  await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
++// An adopted tab or a page that survived an update may already hold unsent
++// text. A fresh navigation targets the exact document, at document_idle.
++async function injectOverlay(target, pageInUse) {
++  if (pageInUse) {
++    const markInUse = () => void (globalThis.__lilChromiumPageInUse = true);
++    await safe(chrome.scripting.executeScript({ target, func: markInUse }), "mark page in use");
++  }
+   await safe(chrome.scripting.executeScript({ target, files: ["overlay.js"] }), "inject overlay");
+ }
+ 
+-// A page settles its hoverbar on one `isEphemeral` answer, and a moved tab
+-// keeps its page. So whenever that answer may have changed, have the page ask
+-// again; asking, rather than being told, reuses the wait for a lil still being
+-// created. Every move lands here: into a lil, out of it as a tab, a tab group
+-// or a new window, and the browser's own.
+-chrome.tabs.onAttached.addListener((tabId) => sendToTab(tabId, { action: "recheckEphemeral" }));
+-// A page open since before an extension update has no overlay to ask.
+-chrome.tabs.onAttached.addListener((tabId) => {
+-  void tabIsInLil(tabId).then((inLil) => inLil && injectOverlay(tabId));
+-});
+-// Back/forward can revive a cached page, which heard nothing while its tab moved.
+-chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualifiers }) => {
+-  if (frameId === 0 && transitionQualifiers.includes("forward_back")) {
+-    sendToTab(tabId, { action: "recheckEphemeral" });
++// A move keeps the current page. Back/forward can also revive one that
++// missed the move. Ask any surviving scripts to stand down even if the
++// worker restarted and has no memory of injecting them.
++async function fitPage(tabId, commit) {
++  const restored = commit?.transitionQualifiers.includes("forward_back");
++  if (!(await tabIsInLil(tabId))) {
++    if (!commit || (restored && commit.frameId === 0)) sendToTab(tabId, { action: "recheckEphemeral" });
++    return;
+   }
+-});
+ 
+-// ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+-// and in the ones a tab brings along when it moves into a lil.
+-async function watchCloseKey(tabId, documentId) {
+-  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
+-  if (windowId === undefined) return;
+-  await lilCreationSettled(windowId);
+-  if (!(await isEphemeralWindow(windowId))) return;
+-  await injectCloseKey(documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true });
++  // ⌘W must work in every frame, even while the page is still loading.
++  const target = commit ? { tabId, documentIds: [commit.documentId] } : { tabId };
++  void injectCloseKey(!commit || (restored && commit.frameId === 0) ? { tabId, allFrames: true } : target);
++  if (commit && (commit.frameId !== 0 || !/^(https?|file):/.test(commit.url))) return;
++  await injectOverlay(target, !commit || restored);
+ }
+ 
+ // Rejects on the browser's own pages, where ⌘W stays the browser's.
+ function injectCloseKey(target) {
+   return safe(chrome.scripting.executeScript({ target, files: ["close-key.js"], injectImmediately: true }), "close key");
+ }
+-chrome.webNavigation.onCommitted.addListener(({ tabId, documentId }) => void watchCloseKey(tabId, documentId));
+-chrome.tabs.onAttached.addListener((tabId) => void watchCloseKey(tabId));
++
++// Creating a lil can itself attach a tab. Never hold that event waiting for registration.
++chrome.webNavigation.onCommitted.addListener((details) => void fitPage(details.tabId, details));
++chrome.tabs.onAttached.addListener((tabId) => void fitPage(tabId));
+ 
+ chrome.commands.onCommand.addListener(async (command) => {
+   const tabs = await safe(chrome.tabs.query({ active: true, lastFocusedWindow: true }), "tabs.query command");
+@@ -3256,8 +3307,10 @@ function contextActionAllowed(menuItemId, snap) {
+   }
+ }
+ 
++const menuState = new Map();
+ function createContextMenus() {
+   chrome.contextMenus.removeAll(() => {
++    menuState.clear();
+     void chrome.runtime.lastError;
+     try {
+       // Hidden until the shared policy runs; Chrome otherwise shows every item.
+@@ -3325,11 +3378,16 @@ async function updateContextMenusForTab(tab) {
+   const registeredLil = await isRegisteredLil(tab.windowId);
+   const snap = await contextActionSnapshot(tab, registeredLil);
+   const host = snap.host;
+-  const ctx = await getContext();
+-  const whitelisted = hostWhitelisted(host, ctx.sleep && ctx.sleep.whitelist);
++  const showSite = contextActionAllowed(CTX_WHITELIST, snap);
++  const whitelisted = showSite && hostWhitelisted(host, (await getContext()).sleep.whitelist);
+ 
+   const setItem = (id, props) => {
+-    chrome.contextMenus.update(id, props, () => void chrome.runtime.lastError);
++    const previous = menuState.get(id);
++    if (previous?.visible === props.visible && (!props.visible || previous.title === props.title)) return;
++    menuState.set(id, props);
++    chrome.contextMenus.update(id, props, () => {
++      if (chrome.runtime.lastError && menuState.get(id) === props) menuState.delete(id);
++    });
+   };
+ 
+   setItem(CTX_THIS_LIL, { visible: contextActionAllowed(CTX_THIS_LIL, snap) });
+@@ -3341,7 +3399,7 @@ async function updateContextMenusForTab(tab) {
+   });
+   setItem(CTX_WHITELIST, {
+     title: host ? (whitelisted ? "Allow Napping " + host : "Never Nap " + host) : "Never Nap This Site",
+-    visible: contextActionAllowed(CTX_WHITELIST, snap),
++    visible: showSite,
+   });
+   setItem(CTX_SEND_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TO_LIL, snap) });
+   setItem(CTX_SEND_TAB_TO_LIL, { visible: contextActionAllowed(CTX_SEND_TAB_TO_LIL, snap) });
+@@ -3444,15 +3502,20 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+ // verified: Chrome 159 headless on macOS 27, 2026-12-16 — on an unpacked reload
+ // the swap is done by the time onInstalled fires.
+ async function refitOpenLils() {
+-  for (const [key, entry] of Object.entries(await getRegistry())) {
+-    const windowId = Number(key);
+-    const [tab] = (await safe(chrome.tabs.query({ windowId, active: true }), "tabs.query refit")) || [];
+-    if (!tab) continue;
+-    if (!entry.slept) {
+-      await injectOverlay(tab.id);
+-      await injectCloseKey({ tabId: tab.id, allFrames: true });
+-    } else if (!(await napDocumentMayRemain(windowId))) {
+-      await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
++  await incognitoLilsLoaded;
++  const registry = await getRegistry();
++  const ids = [...Object.keys(registry).map(Number), ...incognitoLils.keys()];
++  for (const windowId of ids) {
++    const tabs = (await safe(chrome.tabs.query({ windowId }), "tabs.query refit")) || [];
++    const entry = registry[windowId];
++    for (const tab of tabs) {
++      if (entry?.slept && tab.active) {
++        if (!(await napDocumentMayRemain(windowId))) {
++          await safe(chrome.tabs.update(tab.id, { url: napUrlOf(entry, await getContext()) }), "tabs.update nap again");
++        }
++      } else {
++        await fitPage(tab.id);
++      }
+     }
+   }
+ }
+diff --git a/extension/close-key.js b/extension/close-key.js
+index 2b0992e..a26fb29 100644
+--- a/extension/close-key.js
++++ b/extension/close-key.js
+@@ -8,10 +8,24 @@
+ // verified: Chrome 159 on macOS 27, 2026-12-15 — an extension popup's page gets
+ // ⌘W before the browser does, and preventDefault() keeps the window open.
+ 
+-addEventListener("keydown", (event) => {
+-  if (event.key.toLowerCase() !== "w" || !event.metaKey || event.ctrlKey || event.altKey) return;
+-  if (event.defaultPrevented || !event.isTrusted) return;
+-  if (!chrome.runtime?.id) return; // an updated extension left this copy behind; the browser closes the lil
+-  event.preventDefault();
+-  chrome.runtime.sendMessage({ action: "closeWindow" });
+-});
++(() => {
++  // An attached or restored frame can already have the key. Keep one copy,
++  // and give the key back when its tab leaves the lil.
++  if (globalThis.__lilChromiumCloseKey) return;
++  globalThis.__lilChromiumCloseKey = true;
++  function leave(msg) {
++    if (msg.action !== "recheckEphemeral") return;
++    removeEventListener("keydown", close);
++    chrome.runtime.onMessage.removeListener(leave);
++    delete globalThis.__lilChromiumCloseKey;
++  }
++  function close(event) {
++    if (event.key.toLowerCase() !== "w" || !event.metaKey || event.ctrlKey || event.altKey) return;
++    if (event.defaultPrevented || !event.isTrusted) return;
++    if (!chrome.runtime?.id) return; // an updated extension left this copy behind; the browser closes the lil
++    event.preventDefault();
++    chrome.runtime.sendMessage({ action: "closeWindow" });
++  }
++  chrome.runtime.onMessage.addListener(leave);
++  addEventListener("keydown", close);
++})();
+diff --git a/extension/hoverbar/address.js b/extension/hoverbar/address.js
+index 1200682..490c4ae 100644
+--- a/extension/hoverbar/address.js
++++ b/extension/hoverbar/address.js
+@@ -2,10 +2,8 @@
+ // (an omnibox) while it is edited.
+ 
+ function createAddress({ root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
+-  const DEBOUNCE_MS = 120;
+   let suggestions = []; // [{type: "history"|"search", url?, title, detail?, query?}]
+   let chosen = -1;
+-  let debounce = null;
+   let asked = 0;
+   let shown = ""; // the address the display holds
+ 
+@@ -22,6 +20,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
+ 
+   function edit() {
+     onEdit();
++    void send({ action: "warmOmnibox" });
+     display.classList.add("hidden");
+     input.classList.remove("hidden");
+     input.value = location.href;
+@@ -43,10 +42,8 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
+ 
+   // --- Suggestions ---------------------------------------------------------
+ 
+-  // Closing, by any path, drops any reply still pending and any query still
+-  // waiting out the debounce.
++  // Closing, by any path, drops any reply still pending.
+   function close() {
+-    clearTimeout(debounce);
+     asked++;
+     suggestions = [];
+     choose(-1);
+@@ -147,13 +144,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
+     if (index >= 0) go(index);
+   });
+ 
+-  input.addEventListener("input", () => {
+-    clearTimeout(debounce);
+-    // Only a relay query waits out the debounce. An emptied field closes
+-    // suggestions now, so no reply still pending can reopen them.
+-    if (typedQuery()) debounce = setTimeout(query, DEBOUNCE_MS);
+-    else close();
+-  });
++  input.addEventListener("input", query);
+   input.addEventListener("blur", stop);
+   input.addEventListener("keydown", (e) => {
+     if (e.isComposing) return; // Return and the arrows belong to the input method
+diff --git a/extension/hoverbar/icons.js b/extension/hoverbar/icons.js
+index 4589fc8..fee2707 100644
+--- a/extension/hoverbar/icons.js
++++ b/extension/hoverbar/icons.js
+@@ -5,9 +5,8 @@
+ // Inlined rather than loaded as a font: Chromium ignores @font-face inside a
+ // closed shadow root, and inline paths inherit the bar's colour for free.
+ //
+-// The files in hoverbar/ share overlay.js's isolated world, where the manifest
+-// loads them first. They only declare functions: a page pays for running them
+-// when its hoverbar is first needed, not when it loads.
++// The files in hoverbar/ share overlay.js's isolated world, where the worker
++// loads them on the first request for the bar.
+ 
+ function iconPath(name) {
+   const paths = {
+@@ -75,6 +74,7 @@ function siteIconSlot() {
+ // Fills slots with the browser's cached site icons. Slots asked for together go
+ // to the worker in one message, and an icon already seen fills at once.
+ function createSiteIcons(send) {
++  const MAX_ICONS = 64; // several menus of results, even on a long-lived page
+   const seen = new Map(); // page address -> data URL, or null for none
+   let wanted = []; // [{slot, url}]
+ 
+@@ -91,6 +91,7 @@ function createSiteIcons(send) {
+     const { icons = [] } = (await send({ action: "siteIcons", urls })) || {};
+     urls.forEach((url, i) => seen.set(url, icons[i] || null));
+     for (const { slot, url } of batch) put(slot, seen.get(url));
++    while (seen.size > MAX_ICONS) seen.delete(seen.keys().next().value);
+   }
+   return {
+     fill(slot, url) {
+diff --git a/extension/manifest.json b/extension/manifest.json
+index 2963129..9dd76a1 100644
+--- a/extension/manifest.json
++++ b/extension/manifest.json
+@@ -2,7 +2,7 @@
+   "manifest_version": 3,
+   "name": "Lil Chromium",
+   "version": "0.5.0",
+-  "version_name": "0.5.1-restart-fixes",
++  "version_name": "0.5.2-lighter-pages",
+   "description": "Ephemeral lils (little popup windows) for Lil Chromium, a Little Arc-style browser.",
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvRie/WjcfwsitIKqeuieS2UFJRluyPSkwtvRGDu5OXsA9y8uzSKBzLy5BvtmxNr7GYS5+28dTK8FcKViuj3aD1h8p9PGKMxB/gmw3zEDs2NCnMxineVNwtTxDTX/fnkNJZz3XwTaPuu4RmrdeFN82TR4gaid8LYJi3GQarJMi5k/NkpQcB9CRLQ0s+GdgAL8O93mNo66nUVbhaCaRt1uNhHYoQ11M9/y9gZtRNMYUAgEMX1wqvNva59qSigwSv3jFQZGYe568ngXlViNEabixwT2NWH40rllrOW6v0zDoAXCWzNVYEW5Xl0Sk+rIDOdjlQA/ANtK+4UIgZLqg3COWwIDAQAB",
+   "icons": {
+@@ -30,14 +30,6 @@
+   "background": {
+     "service_worker": "background.js"
+   },
+-  "content_scripts": [
+-    {
+-      "matches": ["http://*/*", "https://*/*", "file:///*"],
+-      "js": ["overlay.js"],
+-      "run_at": "document_idle",
+-      "all_frames": false
+-    }
+-  ],
+   "web_accessible_resources": [
+     {
+       "resources": ["sleep.html", "sleep.js"],
+diff --git a/extension/overlay.js b/extension/overlay.js
+index 8269399..58f0555 100644
+--- a/extension/overlay.js
++++ b/extension/overlay.js
+@@ -1,17 +1,11 @@
+ // lil-chromium overlay content script.
+ //
+-// Runs on every http/https/file page. Asks the SW whether this tab lives in a
+-// lil (ephemeral popup window), and asks again whenever the SW says that may
+-// have changed. Outside a lil it only waits for that message: no UI, timers or
+-// page listeners (normal browsing must stay untouched). In a lil it reports
+-// what the worker needs to know of the page, has the worker add the hoverbar's
+-// files (hoverbar/*.js), and builds the bar the first time the pointer or ⌘L
+-// asks for it.
+-
++// The worker injects this into lil pages. A move or a return from the
++// back/forward cache can bring the same document back without a reload.
+ (() => {
+-  // Guard against double injection (SPA re-inject, doc replacement, etc.).
+-  if (window.__lilChromiumOverlayLoaded) return;
+-  window.__lilChromiumOverlayLoaded = true;
++  if (!["http:", "https:", "file:"].includes(location.protocol)) return;
++  if (window.__lilChromiumOverlayLoaded) return void window.__lilChromiumOverlayLoaded();
++  window.__lilChromiumOverlayLoaded = followTab;
+ 
+   const REVEAL_DELAY_MS = 80;
+   // Fallback only until the worker's context arrives; the live value is
+@@ -41,26 +35,27 @@
+     if (reachesWorker()) chrome.runtime.sendMessage(message, () => void chrome.runtime.lastError);
+   }
+ 
+-  // Handle the worker's `action` messages, until `signal` (if any) aborts.
+-  function onWorkerMessage(action, handler, signal) {
++  // Handle the worker's `action` messages until this page leaves the lil.
++  function onWorkerMessage(action, handler) {
+     const listener = (msg) => {
+       if (msg && msg.action === action) handler(msg);
+     };
+     if (!reachesWorker()) return;
+     chrome.runtime.onMessage.addListener(listener);
+-    if (signal) signal.addEventListener("abort", () => chrome.runtime?.onMessage?.removeListener(listener));
++    signal.addEventListener("abort", () => chrome.runtime?.onMessage?.removeListener(listener));
+   }
+ 
+   // Everything this page runs only in a lil hangs off this controller's signal;
+-  // aborting it takes all of that down. Null outside a lil.
+-  let lil = null;
++  // aborting it takes all of that down, including the recheck listener.
++  const lil = new AbortController();
++  const { signal } = lil;
++  let mounted = false;
+   let lastCheck = 0;
+-  let hoverbarFiles = null; // asked for once: a second copy would redeclare the first
+ 
+   function leaveLil() {
+-    const left = lil;
+-    lil = null;
+-    left?.abort();
++    if (signal.aborted) return;
++    delete window.__lilChromiumOverlayLoaded;
++    lil.abort();
+   }
+ 
+   // Match the page to the window its tab is in now. Moving a tab does not
+@@ -70,14 +65,13 @@
+     const resp = await send({ action: "isEphemeral" });
+     // Only the newest check counts, and one that failed changes nothing.
+     if (check !== lastCheck || !resp || typeof resp.ephemeral !== "boolean") return;
+-    if (resp.ephemeral === (lil !== null)) return;
++    if (signal.aborted) return;
+     if (!resp.ephemeral) return leaveLil();
+-    lil = new AbortController();
+-    const { signal } = lil;
+-    startFormDirtyTracking(signal, check > 1 || !!window.__lilChromiumPageInUse);
++    if (mounted) return;
++    mounted = true;
++    startFormDirtyTracking(signal, check > 1 || !!globalThis.__lilChromiumPageInUse);
+     startInteractionReporting(signal);
+-    await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+-    if (!signal.aborted) mountUI(signal);
++    mountUI(signal);
+   }
+ 
+   // =========================================================================
+@@ -267,7 +261,17 @@
+     };
+     let back = { rows: [], more: false }; // the Back menu, as last heard
+     let bar = null;
+-    const hoverbar = () => (bar ||= createHoverbar({ signal, send, context, back }));
++    const loadFiles = () => (globalThis.__lilChromiumHoverbarFiles ||= send({ action: "loadHoverbar" }));
++    async function withBar(use) {
++      if (typeof createHoverbar !== "function") await loadFiles();
++      if (signal.aborted || !reachesWorker()) return;
++      if (typeof createHoverbar !== "function") {
++        globalThis.__lilChromiumHoverbarFiles = null; // retry a failed injection on the next request
++        return;
++      }
++      bar ||= createHoverbar({ signal, send, context, back });
++      use(bar);
++    }
+ 
+     // ---- Context. The worker pushes a replaced one to every live lil
+     // (issue #12): style, tint, names and the reveal zone apply at once. ----
+@@ -277,7 +281,7 @@
+       if (bar) bar.setContext(next);
+     }
+     const fetchContext = () => send({ action: "getContext" }).then((resp) => setContext(resp && resp.context));
+-    onWorkerMessage("contextUpdate", (msg) => setContext(msg.context), signal);
++    onWorkerMessage("contextUpdate", (msg) => setContext(msg.context));
+     void fetchContext();
+ 
+     // ---- Reveal zone. Zero turns pointer reveal off (never near the top, so a
+@@ -293,8 +297,10 @@
+         if (near === nearTop) return;
+         nearTop = near;
+         clearTimeout(revealTimer);
+-        if (near) revealTimer = setTimeout(() => reachesWorker() && hoverbar().setPointerNear(true), REVEAL_DELAY_MS);
+-        else if (bar) bar.setPointerNear(false);
++        if (near) {
++          void loadFiles(); // overlap injection with the pointer's dwell time
++          revealTimer = setTimeout(() => withBar((bar) => bar.setPointerNear(nearTop)), REVEAL_DELAY_MS);
++        } else if (bar) bar.setPointerNear(false);
+       },
+       { capture: true, signal }
+     );
+@@ -308,7 +314,7 @@
+         if ((key !== "l" && key !== "o") || !reachesWorker()) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (key === "l") hoverbar().editAddress();
++        if (key === "l") void withBar((bar) => bar.editAddress());
+         else void send({ action: "promote", dest: "primary" });
+       },
+       { capture: true, signal }
+@@ -320,7 +326,7 @@
+         if (e.key.toLowerCase() !== "d" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
+         if (!reachesWorker()) return;
+         e.preventDefault();
+-        hoverbar().bookmarkPage();
++        void withBar((bar) => bar.bookmarkPage());
+       },
+       { signal }
+     );
+@@ -381,14 +387,14 @@
+       { signal }
+     );
+ 
+-    onWorkerMessage("bookmarksChanged", () => bar && bar.refresh(), signal);
++    onWorkerMessage("bookmarksChanged", () => bar && bar.refresh());
+ 
+     // ---- Incognito notice: an incognito lil fell back to a normal one. ----
+     const showHint = () =>
+-      hoverbar().toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
++      withBar((bar) => bar.toast("That link couldn’t open in incognito. Turn on “Allow in Incognito” for Lil Chromium.", {
+         action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
+-      });
+-    onWorkerMessage("incognitoHint", showHint, signal);
++      }));
++    onWorkerMessage("incognitoHint", showHint);
+     // Ask for one that was sent before this page could listen.
+     void send({ action: "pendingIncognitoHint" }).then((resp) => {
+       if (resp && resp.hint && !signal.aborted) showHint();
+diff --git a/extension/sleep.js b/extension/sleep.js
+index 34933a5..24a1ff4 100644
+--- a/extension/sleep.js
++++ b/extension/sleep.js
+@@ -126,13 +126,15 @@
+     });
+   }
+ 
+-  let objectUrl = null;
+   (async () => {
+     if (!captureKey) return;
+     try {
+       const blob = await idbGet(captureKey);
+       if (blob) {
+-        objectUrl = URL.createObjectURL(blob);
++        const objectUrl = URL.createObjectURL(blob);
++        const release = () => URL.revokeObjectURL(objectUrl);
++        shot.addEventListener("load", release, { once: true });
++        shot.addEventListener("error", release, { once: true });
+         shot.src = objectUrl;
+       }
+     } catch (_) {
+@@ -140,10 +142,6 @@
+     }
+   })();
+ 
+-  window.addEventListener("beforeunload", () => {
+-    if (objectUrl) URL.revokeObjectURL(objectUrl);
+-  });
+-
+   // ---- Wake on any click. The worker owns the bounded transition
+   // (`wakeLil`). The direct fallback below fires only on an explicit
+   // worker failure or genuine unreachability — never in parallel with the
+diff --git a/extension/test/chrome.js b/extension/test/chrome.js
+index 56dedf9..433b301 100644
+--- a/extension/test/chrome.js
++++ b/extension/test/chrome.js
+@@ -780,6 +780,9 @@ export function createChrome(options = {}) {
+         },
+       },
+       session: {
++        async getKeys() {
++          return Object.keys(session);
++        },
+         async get(keys) {
+           return structuredClone(readStorage(session, keys));
+         },
+diff --git a/extension/test/focus.test.js b/extension/test/focus.test.js
+index f30ba4e..8807e88 100644
+--- a/extension/test/focus.test.js
++++ b/extension/test/focus.test.js
+@@ -306,6 +306,13 @@ test("the red button of a window that isn't the focused lil moves no focus", asy
+   assert.deepEqual(requests(env, "restore-focus"), []);
+ });
+ 
++test("a close request racing a move out of a lil cannot close the ordinary window", async () => {
++  const env = await boot();
++  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
++  await env.message({ action: "closeWindow" }, sender(normal));
++  assert.ok(env.windows().some((w) => w.id === normal.id));
++});
++
+ test("only documents in a lil get the close key", async () => {
+   const env = await bootInBackground();
+   const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });
+@@ -313,9 +320,11 @@ test("only documents in a lil get the close key", async () => {
+   const lil = lilAt(env, "https://example.com/from-mail");
+ 
+   await env.committed({ tabId: normal.tabs[0].id, documentId: "ordinary" });
+-  await env.committed({ tabId: lil.tabs[0].id, documentId: "page" });
++  await env.committed({ tabId: lil.tabs[0].id, url: lil.tabs[0].url, documentId: "page" });
+   await env.committed({ tabId: lil.tabs[0].id, frameId: 7, documentId: "frame" });
+   await env.flush();
++  const overlays = env.journal().filter((e) => e.files?.includes("overlay.js"));
++  assert.deepEqual(overlays.map((e) => [e.tabId, ...e.target.documentIds]), [[lil.tabs[0].id, "page"]]);
+   const watched = env.journal().filter((e) => e.files?.includes("close-key.js"));
+   assert.deepEqual(JSON.parse(JSON.stringify(watched.map((e) => e.target.documentIds))), [["page"], ["frame"]]);
+ });
+@@ -325,7 +334,7 @@ test("⌘W closes through the worker unless the page or a dead extension claims
+   function press(event, runtimeId = "lil") {
+     const sent = [];
+     let onKeydown;
+-    const chrome = { runtime: { id: runtimeId, sendMessage: (msg) => sent.push(msg.action) } };
++    const chrome = { runtime: { id: runtimeId, onMessage: { addListener() {} }, sendMessage: (msg) => sent.push(msg.action) } };
+     vm.runInNewContext(source, { chrome, addEventListener: (_, listener) => (onKeydown = listener) });
+     const key = { key: "w", metaKey: true, isTrusted: true, defaultPrevented: false, ...event };
+     key.preventDefault = () => (key.defaultPrevented = true);
+diff --git a/extension/test/harness.js b/extension/test/harness.js
+index 156ff0b..9c8c603 100644
+--- a/extension/test/harness.js
++++ b/extension/test/harness.js
+@@ -79,7 +79,9 @@ function sandbox({ chrome, indexedDB, clock }) {
+     chrome,
+     indexedDB,
+     console: quietConsole,
+-    setTimeout: clock ? clock.setTimeout : setTimeout,
++    // Idle cleanup (such as discarding the suggestion index) should not
++    // keep Node alive after the last test, just as it cannot keep MV3 awake.
++    setTimeout: clock ? clock.setTimeout : (...args) => setTimeout(...args).unref(),
+     clearTimeout: clock ? clock.clearTimeout : clearTimeout,
+     setInterval,
+     clearInterval,
+diff --git a/extension/test/hoverbar.test.js b/extension/test/hoverbar.test.js
+index a87818b..5217fdb 100644
+--- a/extension/test/hoverbar.test.js
++++ b/extension/test/hoverbar.test.js
+@@ -222,7 +222,10 @@ test("a filled star edits: Done saves the name, Escape keeps it as it was, Remov
+ test("only a page in a lil asks for the hoverbar's files, and once", async () => {
+   const outside = await mount({}, { ephemeral: false });
+   assert.deepEqual(sent(outside, "loadHoverbar"), []);
+-  const inside = await mount();
++  const inside = await mount({}, { reveal: false });
++  assert.deepEqual(sent(inside, "loadHoverbar"), []);
++  await inside.reveal();
++  await inside.reveal();
+   assert.equal(sent(inside, "loadHoverbar").length, 1);
+ });
+ 
+diff --git a/extension/test/moved-tab.test.js b/extension/test/moved-tab.test.js
+index 5b7ca95..294164d 100644
+--- a/extension/test/moved-tab.test.js
++++ b/extension/test/moved-tab.test.js
+@@ -6,10 +6,10 @@ import { boot } from "./harness.js";
+ import { mountOverlay } from "./overlay-harness.js";
+ import { fixture } from "./fixture.js";
+ 
+-const IDLE = { hoverbars: 0, pageListeners: 0, workerListeners: 1, intervals: 0 };
++const IDLE = { hoverbars: 0, pageListeners: 0, workerListeners: 0, intervals: 0 };
+ const GROUP = { id: 7, title: "Work", color: "blue" };
+ 
+-// A normal window holding one other tab and `url`, with the overlay on `url`.
++// A normal window holding one other tab and `url`, with no page script.
+ async function pageInNormalWindow({ url = "https://move.example/", ...options } = {}) {
+   const group = { ...GROUP };
+   const env = await boot({ tabGroups: [group], ...options });
+@@ -19,6 +19,7 @@ async function pageInNormalWindow({ url = "https://move.example/", ...options }
+   group.windowId = normal.id;
+   const { id: tabId } = await env.chrome.tabs.create({ windowId: normal.id, url, active: true });
+   const page = await mountOverlay({ url, clock: true, worker: { env, tabId } });
++  await env.committed({ tabId, url, documentId: "page" });
+   const tab = () => env.windows().flatMap((w) => w.tabs).find((t) => t.id === tabId);
+   return {
+     env,
+@@ -61,7 +62,7 @@ for (const [url, menuItem] of [
+ ]) {
+   test(`${url} gets the hoverbar and its reports when ${menuItem} moves it`, async () => {
+     const t = await pageInNormalWindow({ url });
+-    assert.deepEqual(t.page.footprint(), IDLE, "an ordinary page only listens for the worker");
++    assert.deepEqual(t.page.footprint(), IDLE, "an ordinary page runs no script");
+ 
+     await t.sendToLil(menuItem);
+     assert.equal(t.isInLil(), true);
+@@ -84,6 +85,7 @@ for (const [label, dest, extra] of [
+     await t.sendToLil();
+     // Leave with the bar revealed and a suggestions query waiting.
+     t.page.key(t.page.window, "l", { metaKey: true });
++    await t.page.flush();
+     type(t.page, t.page.addr, "git");
+ 
+     await t.promote(dest, extra);
+@@ -100,6 +102,18 @@ for (const [label, dest, extra] of [
+   });
+ }
+ 
++test("dragging a tab out after a worker restart leaves the ordinary page alone", async () => {
++  const t = await pageInNormalWindow();
++  const { id, windowId } = t.tab();
++  await t.sendToLil();
++  await t.page.reveal();
++  assert.equal(t.page.footprint().hoverbars, 1);
++  await t.env.restartWorker();
++  await t.env.chrome.tabs.move(id, { windowId, index: -1 });
++  await t.page.flush();
++  assert.deepEqual(t.page.footprint(), IDLE);
++});
++
+ test("a tab promoted into a new window loses the hoverbar", async () => {
+   const t = await pageInNormalWindow();
+   await t.sendToLil();
+@@ -178,14 +192,27 @@ test("only the newest answer counts when a tab moves again before the first arri
+ test("a cached page revived by back/forward catches up on a move it missed", async () => {
+   const t = await pageInNormalWindow();
+   // In the back/forward cache, a page receives no messages.
+-  const receive = t.env.chrome.tabs.sendMessage;
+-  t.env.chrome.tabs.sendMessage = () => {};
++  const execute = t.env.chrome.scripting.executeScript;
++  t.env.chrome.scripting.executeScript = async () => [];
+   await t.sendToLil();
+-  t.env.chrome.tabs.sendMessage = receive;
++  t.env.chrome.scripting.executeScript = execute;
+   await t.page.reveal();
+   assert.equal(t.page.footprint().hoverbars, 0);
+ 
+-  await t.env.committed({ tabId: t.tab().id, transitionQualifiers: ["forward_back"] });
++  await t.env.committed({ tabId: t.tab().id, url: t.tab().url, documentId: "cached", transitionQualifiers: ["forward_back"] });
+   await t.page.reveal();
+   assert.equal(t.page.footprint().hoverbars, 1);
+ });
++
++test("a lil page revived in an ordinary window after missing the move stands down", async () => {
++  const t = await pageInNormalWindow();
++  await t.sendToLil();
++  await t.page.reveal();
++  const receive = t.env.chrome.tabs.sendMessage;
++  t.env.chrome.tabs.sendMessage = () => {};
++  await t.promote();
++  t.env.chrome.tabs.sendMessage = receive;
++  assert.equal(t.page.footprint().hoverbars, 1);
++  await t.env.committed({ tabId: t.tab().id, url: t.tab().url, transitionQualifiers: ["forward_back"] });
++  assert.deepEqual(t.page.footprint(), IDLE);
++});
+diff --git a/extension/test/overlay-harness.js b/extension/test/overlay-harness.js
+index 0f08a07..8bf2a2c 100644
+--- a/extension/test/overlay-harness.js
++++ b/extension/test/overlay-harness.js
+@@ -47,7 +47,7 @@ export async function flush(turns = 8) {
+ 
+ /**
+  * Opt-in overlay clock. Tests that need a deadline (copy-reset) step it;
+- * everyone else keeps unref'd real timers so reveal/omnibox waits still work.
++ * everyone else keeps unref'd real timers for pointer reveal.
+  */
+ function createClock() {
+   let now = 0;
+@@ -278,7 +278,7 @@ function createChrome(options = {}) {
+       },
+       sendMessage(msg, cb) {
+         messages.push(msg);
+-        if (msg.action === "loadHoverbar") options.loadHoverbar(); // the worker's injection
++        if (msg.action === "loadHoverbar" && !options.worker?.env.chrome) options.loadHoverbar(); // the worker's injection
+         if (sendToWorker) {
+           sendToWorker(msg).then((reply) => cb && cb(reply));
+           return;
+@@ -324,37 +324,6 @@ function createChrome(options = {}) {
+   return chrome;
+ }
+ 
+-/**
+- * Chromium's match-pattern test for exactly the patterns the manifest uses.
+- * Any other pattern throws, so a manifest change cannot slip past the harness.
+- */
+-const MATCH_PATTERNS = new Map([
+-  ["http://*/*", (url) => url.protocol === "http:"],
+-  ["https://*/*", (url) => url.protocol === "https:"],
+-  ["file:///*", (url) => url.protocol === "file:"],
+-]);
+-
+-function patternTest(pattern) {
+-  const test = MATCH_PATTERNS.get(pattern);
+-  if (!test) throw new Error(`overlay harness cannot read match pattern ${pattern}`);
+-  return test;
+-}
+-
+-const CONTENT_SCRIPT = MANIFEST.content_scripts.find((cs) => cs.js.includes("overlay.js"));
+-
+-/**
+- * Would the browser inject the overlay into this page? Models the
+- * per-extension "Allow access to file URLs" toggle too: when it is off, the
+- * browser skips file:// pages even if the manifest matches them.
+- */
+-function overlayInjects(url, { fileAccess = true } = {}) {
+-  // Resolve every pattern before testing any, so an unsupported one throws
+-  // even when an earlier pattern matches or file access is off.
+-  const tests = CONTENT_SCRIPT.matches.map(patternTest);
+-  if (!fileAccess && url.protocol === "file:") return false;
+-  return tests.some((test) => test(url));
+-}
+-
+ /** window.navigation, reduced to what the history report reads. */
+ function createNavigation(href, EventTarget) {
+   const navigation = new EventTarget();
+@@ -413,6 +382,8 @@ export async function mountOverlay(options = {}) {
+   const sandbox = {
+     window,
+     document,
++    addEventListener: window.addEventListener.bind(window),
++    removeEventListener: window.removeEventListener.bind(window),
+     chrome,
+     location: window.location,
+     history: window.history,
+@@ -466,10 +437,22 @@ export async function mountOverlay(options = {}) {
+     vm.runInContext(fs.readFileSync(file, "utf8"), world, { filename: file });
+   };
+   const loadHoverbar = () => fs.readdirSync(new URL("../hoverbar/", import.meta.url)).forEach((name) => runFile("hoverbar/" + name));
+-  // The browser decides injection from the manifest; a page it skips gets no overlay at all.
+-  if (overlayInjects(u, options)) {
+-    CONTENT_SCRIPT.js.forEach(runFile);
+-  }
++  // Connected pages run only scripts actually sent by the worker. Standalone
++  // tests start at the point where Chrome injects the overlay into a lil.
++  const scripting = options.worker?.env.chrome?.scripting;
++  const allowed = u.protocol !== "file:" || options.fileAccess !== false;
++  if (scripting) {
++    const execute = scripting.executeScript;
++    scripting.executeScript = async (details) => {
++      const result = await execute(details);
++      if (details.target.tabId === options.worker.tabId && allowed) {
++        if (details.func) vm.runInContext(`(${details.func})()`, world);
++        for (const file of details.files || []) runFile(file);
++      }
++      return result;
++    };
++    if (allowed) for (const entry of MANIFEST.content_scripts || []) entry.js.forEach(runFile);
++  } else if (allowed) runFile("overlay.js");
+   await flush();
+   // Past the 80 ms the pointer must stay in the reveal zone.
+   async function reveal() {
+@@ -506,9 +489,8 @@ export async function mountOverlay(options = {}) {
+     // The worker's injectOverlay: a new copy, in a world of its own.
+     async injectOverlay() {
+       delete window.__lilChromiumOverlayLoaded;
+-      window.__lilChromiumPageInUse = true;
+       chrome = createChrome({ ...options, loadHoverbar: () => loadHoverbar() });
+-      const fresh = { ...sandbox, chrome };
++      const fresh = { ...sandbox, chrome, __lilChromiumPageInUse: true, __lilChromiumHoverbarFiles: null };
+       fresh.globalThis = fresh;
+       world = vm.createContext(fresh);
+       runFile("overlay.js");
+diff --git a/extension/test/overlay.test.js b/extension/test/overlay.test.js
+index 9370dbf..ef22931 100644
+--- a/extension/test/overlay.test.js
++++ b/extension/test/overlay.test.js
+@@ -44,6 +44,7 @@ test("Command+L reveals and focuses the address field when mouse reveal is disab
+   assert.equal(page.bar, null);
+ 
+   page.key(page.window, "l", { metaKey: true });
++  await page.flush();
+   assert.equal(page.bar.classList.contains("show"), true);
+   assert.equal(page.root.activeElement === page.addr, true);
+   assert.equal(page.addr.classList.contains("hidden"), false);
+@@ -52,9 +53,9 @@ test("Command+L reveals and focuses the address field when mouse reveal is disab
+ test("Escape closes suggestions first and the hoverbar on the next Escape", async () => {
+   const page = await mountOverlay();
+   page.key(page.window, "l", { metaKey: true });
++  assert.equal(page.chrome.messages.at(-1).action, "warmOmnibox");
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+   assert.equal(page.omni.classList.contains("open"), true);
+ 
+@@ -74,7 +75,6 @@ test("arrow keys still navigate suggestions without leaking to the page", async
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+ 
+   const down = page.key(page.addr, "ArrowDown");
+@@ -96,7 +96,6 @@ test("a suggestion with no title shows its address, so two of one site differ",
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+ 
+   const rows = [...page.omni.querySelectorAll(".orow")].slice(0, 2);
+@@ -118,7 +117,6 @@ test("clicking the Search row searches for the typed text, even when it names a
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "localhost";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+ 
+   const rows = page.omni.querySelectorAll(".orow");
+@@ -136,7 +134,7 @@ for (const [label, emptied] of [
+     page.key(page.window, "l", { metaKey: true });
+     page.addr.value = "git";
+     page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-    await new Promise((r) => setTimeout(r, 150));
++    await page.flush();
+     assert.equal(page.chrome.messages.at(-1).action, "omnibox", "the query for git is pending");
+ 
+     page.addr.value = emptied;
+@@ -144,10 +142,6 @@ for (const [label, emptied] of [
+     page.chrome.releaseOmnibox();
+     await page.flush();
+     assert.equal(page.omni.classList.contains("open"), false, "the reply for git does not open suggestions");
+-
+-    await new Promise((r) => setTimeout(r, 150));
+-    await page.flush();
+-    assert.equal(page.omni.classList.contains("open"), false, "nothing reopens them later");
+   });
+ }
+ 
+@@ -160,7 +154,6 @@ test("a long whitespace run in typed text trims in linear time", async () => {
+   const start = performance.now();
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+   assert.ok(performance.now() - start < 100, "the input handler answers at once");
+-  await new Promise((r) => setTimeout(r, 150));
+   assert.equal(page.chrome.messages.findLast((m) => m.action === "omnibox").query, typed, "the query is the typed text, trimmed");
+ });
+ 
+@@ -169,14 +162,14 @@ test("Escape drops a suggestions reply still pending", async () => {
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
++  await page.flush();
+   page.chrome.releaseOmnibox();
+   await page.flush();
+   assert.equal(page.omni.classList.contains("open"), true, "suggestions for git are open");
+ 
+   page.addr.value = "gith";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
++  await page.flush();
+   assert.equal(page.chrome.messages.at(-1).query, "gith", "the query for gith is pending");
+ 
+   page.key(page.addr, "Escape");
+@@ -186,19 +179,17 @@ test("Escape drops a suggestions reply still pending", async () => {
+   assert.equal(page.omni.classList.contains("open"), false, "the reply for gith does not reopen them");
+ });
+ 
+-test("Escape drops a suggestions query still waiting out the debounce", async () => {
++test("Escape in the same turn as input cancels its suggestions", async () => {
+   const page = await mountOverlay();
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+   assert.equal(page.omni.classList.contains("open"), true, "suggestions for git are open");
+ 
+   page.addr.value = "gith";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+   page.key(page.addr, "Escape");
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+   assert.equal(page.omni.classList.contains("open"), false, "the query for gith does not reopen them");
+ });
+@@ -307,7 +298,6 @@ test("omnibox and menu rows use the same icon system as the bar", async () => {
+   page.key(page.window, "l", { metaKey: true });
+   page.addr.value = "git";
+   page.addr.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+-  await new Promise((r) => setTimeout(r, 150));
+   await page.flush();
+ 
+   const searchRow = [...page.omni.querySelectorAll(".orow")].find((row) =>
+diff --git a/extension/test/sleep-page-harness.js b/extension/test/sleep-page-harness.js
+index 9a1b97c..1b8afb5 100644
+--- a/extension/test/sleep-page-harness.js
++++ b/extension/test/sleep-page-harness.js
+@@ -192,6 +192,7 @@ export async function mountSleepPage(options = {}) {
+     },
+   };
+ 
++  const revoked = [];
+   const sandbox = {
+     window,
+     document,
+@@ -203,7 +204,7 @@ export async function mountSleepPage(options = {}) {
+     clearTimeout: clock.clearTimeout,
+     queueMicrotask,
+     // The page only builds object URLs and parses query strings.
+-    URL: { createObjectURL: () => "blob:stub", revokeObjectURL() {} },
++    URL: { createObjectURL: () => "blob:stub", revokeObjectURL: (url) => revoked.push(url) },
+     URLSearchParams,
+     Date,
+     Math,
+@@ -251,6 +252,7 @@ export async function mountSleepPage(options = {}) {
+     document,
+     chrome,
+     indexedDB,
++    revoked,
+     sleepPath: SLEEP_PAGE_PATH,
+     wakeMessages,
+     navigatedTo() {
+diff --git a/extension/test/sleep-page.test.js b/extension/test/sleep-page.test.js
+index f993257..b19ab41 100644
+--- a/extension/test/sleep-page.test.js
++++ b/extension/test/sleep-page.test.js
+@@ -7,6 +7,15 @@ const ORIGINAL_TITLE = "Example Docs";
+ const CAPTURE_KEY = "7-1700000000000";
+ const WINDOW_KEY = "7";
+ 
++test("the nap page releases the screenshot URL as soon as its image loads", async () => {
++  const page = await mountSleepPage();
++  const shot = page.document.getElementById("shot");
++  assert.deepEqual(page.revoked, []);
++  shot.dispatchEvent(new page.window.Event("load"));
++  assert.deepEqual(page.revoked, [shot.src]);
++  assert.equal(page.captures().has(CAPTURE_KEY), true);
++});
++
+ test("a successful worker reply keeps the nap page on the worker's bounded transition", async () => {
+   const page = await mountSleepPage({ reply: "ok" });
+   page.click();
+diff --git a/extension/test/worker.test.js b/extension/test/worker.test.js
+index 0ad9c59..1e0e70a 100644
+--- a/extension/test/worker.test.js
++++ b/extension/test/worker.test.js
+@@ -200,6 +200,33 @@ test("tab URL update is recorded on the lil registry", async () => {
+   assert.ok(journalHas(env, "tabs.update", (e) => e.update.url === "https://example.com/other"));
+ });
+ 
++test("ordinary navigation and dragging need no storage or repeated menu changes", async () => {
++  const env = await boot();
++  await env.deliver(fixture("message-context"));
++  const normal = await env.chrome.windows.create({ type: "normal", url: "https://one.example/" });
++  await env.installed();
++  const calls = [];
++  for (const api of [env.chrome.storage.local, env.chrome.storage.session, env.chrome.contextMenus]) {
++    for (const method of ["get", "set", "remove", "update"]) {
++      if (!api[method]) continue;
++      const original = api[method];
++      api[method] = (...args) => {
++        calls.push(method);
++        return original(...args);
++      };
++    }
++  }
++  const tabId = normal.tabs[0].id;
++  const url = "https://two.example/";
++  await env.chrome.tabs.update(tabId, { url });
++  await env.setTabState(tabId, { title: "Two" });
++  await env.committed({ tabId, url, documentId: "top" });
++  await env.committed({ tabId, url, documentId: "sub", frameId: 1 });
++  await env.chrome.windows.update(normal.id, { left: 160 });
++  await env.flush();
++  assert.deepEqual(calls, []);
++});
++
+ test("resized lil updates registry bounds", async () => {
+   const env = await boot();
+   await env.deliver(fixture("message-context"));
+@@ -214,6 +241,49 @@ test("resized lil updates registry bounds", async () => {
+   assert.equal(bounds.height, 600);
+ });
+ 
++test("a drag writes the first and final frames and the next lil gets the latest size", async () => {
++  const env = await boot({ clock: true });
++  const lil = await openTitledLil(env);
++  const writes = [];
++  const { set } = env.chrome.storage.local;
++  env.chrome.storage.local.set = (items) => {
++    if (items.ephemeralWindows) writes.push(items.ephemeralWindows[lil.id].bounds.left);
++    return set(items);
++  };
++  for (let i = 1; i <= 30; i++) {
++    await env.chrome.windows.update(lil.id, { left: i, width: 800 + i });
++  }
++  assert.deepEqual(writes, [1]);
++  await env.clock.advance(200);
++  assert.deepEqual(writes, [1, 30]);
++  assert.equal(env.registry()[lil.id].bounds.width, 830);
++  await env.chrome.windows.update(lil.id, { width: 850 });
++  await env.chrome.windows.update(lil.id, { width: 860 });
++  await env.deliver({ type: "open", url: "https://next.example/" });
++  assert.equal(env.windows().at(-1).width, 860);
++});
++
++test("closing a lil before the trailing write saves its last size without reviving it", async () => {
++  const env = await boot({ clock: true });
++  const lil = await openTitledLil(env);
++  await env.chrome.windows.update(lil.id, { width: 800 });
++  await env.chrome.windows.update(lil.id, { width: 840 });
++  await env.chrome.windows.remove(lil.id);
++  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 840);
++  await env.clock.advance(200);
++  assert.equal(env.registry()[lil.id], undefined);
++});
++
++test("a worker restart during a drag recovers the live lil's final frame", async () => {
++  const env = await boot({ clock: true });
++  const lil = await openTitledLil(env);
++  await env.chrome.windows.update(lil.id, { left: 120 });
++  await env.chrome.windows.update(lil.id, { left: 240, width: 810 });
++  await env.restartWorker();
++  assert.equal(env.registry()[lil.id].bounds.left, 240);
++  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 810);
++});
++
+ test("a full-screen lil passes its size neither to the next lil nor to its own restore", async () => {
+   const env = await boot();
+   await env.deliver(fixture("message-context"));
+@@ -626,6 +696,28 @@ async function suggestionUrls(env) {
+   return Array.from(suggestions, (s) => s.url).sort();
+ }
+ 
++test("editing the address starts one history read for the burst, even while it is pending", async () => {
++  const env = await boot({ clock: true });
++  const pending = Promise.withResolvers();
++  let searches = 0;
++  env.chrome.history.search = () => {
++    searches++;
++    return pending.promise;
++  };
++  const warm = env.messageLater({ action: "warmOmnibox" });
++  await env.flush();
++  assert.equal(searches, 1);
++  const typed = suggestionUrls(env);
++  await env.flush();
++  pending.resolve(datedHistory());
++  await warm;
++  assert.equal((await typed).length, 4);
++  assert.equal(searches, 1);
++  await env.clock.advance(10_001);
++  await suggestionUrls(env);
++  assert.equal(searches, 2);
++});
++
+ test("history reaches back 90 days until the config says otherwise (#43)", async () => {
+   const env = await boot({ history: datedHistory() });
+   const within90 = ["https://news20.example/", "https://news3.example/", "https://news60.example/"];
+@@ -783,33 +875,14 @@ test("an early page stops waiting once its own lil registers", async () => {
+     if (++created === 1) return other;
+     asked = env.messageLater({ action: "isEphemeral" }, { tab });
+   });
+-  // Hold the file lil's creation just after it registers: the first storage
+-  // read after its registry write is the menu refresh that follows.
+-  let releaseTail;
+-  const tail = new Promise((r) => (releaseTail = r));
+-  let armed = false;
+-  const { get, set } = env.chrome.storage.local;
+-  env.chrome.storage.local.set = async (items) => {
+-    await set.call(env.chrome.storage.local, items);
+-    const reg = items.ephemeralWindows;
+-    if (reg && Object.values(reg).some((e) => e.url === FILE)) armed = true;
+-  };
+-  env.chrome.storage.local.get = async (keys) => {
+-    if (armed) {
+-      armed = false;
+-      await tail;
+-    }
+-    return get.call(env.chrome.storage.local, keys);
+-  };
+   const openingOther = env.deliver({ type: "open", url: "https://example.org/", left: 20, top: 20 });
+   await env.flush();
+   const opening = env.deliver({ type: "open", url: FILE, left: 10, top: 10 });
+   await env.flush();
+   const reply = await settlesNow(env, asked);
+-  releaseTail();
+   releaseOther();
+   await Promise.all([opening, openingOther]);
+-  assert.ok(reply, "answered once its own lil registered, before its creation ended");
++  assert.ok(reply, "answered once its own lil registered, while the other was still pending");
+   assert.equal(reply.ephemeral, true);
+ });
+ 
+@@ -3626,6 +3699,8 @@ test("an incognito lil is still one after the worker restarts, and nothing of it
+   assert.deepEqual(await env.message({ action: "isEphemeral" }, sender(secret)), { ephemeral: true, incognito: true });
+   assert.doesNotMatch(JSON.stringify(await env.chrome.storage.local.get(null)), /private\.example|incognito/i);
+ 
++  await env.committed({ tabId: secret.tabs[0].id, documentId: "private", url: secret.tabs[0].url });
++  assert.ok(env.journal().some((e) => e.files?.includes("overlay.js") && e.tabId === secret.tabs[0].id));
+   const before = env.journal().length;
+   await env.closeTab(secret.tabs[0].id);
+   const focused = env.journal().slice(before).filter((e) => e.op === "windows.update" && e.update.focused);
+@@ -3641,6 +3716,7 @@ test("an extension update gives every open lil its page side back, and no other
+   assert.match(napUrl, /sleep\.html/);
+   await env.deliver({ type: "open", url: "https://awake.example/", left: 10, top: 10 });
+   const awake = env.windows().find((w) => w.tabs[0].url === "https://awake.example/");
++  const extra = await env.chrome.tabs.create({ windowId: awake.id, active: false, url: "https://extra.example/" });
+   await env.chrome.windows.create({ url: "https://host.example/", type: "normal" });
+ 
+   // Chromium closes the extension's own pages, which leaves the lil a new tab.
+@@ -3651,7 +3727,7 @@ test("an extension update gives every open lil its page side back, and no other
+   const injected = env.journal().slice(before).filter((e) => e.op === "scripting.executeScript" && e.files);
+   assert.deepEqual(
+     injected.map((e) => [e.tabId, ...e.files]),
+-    [[awake.tabs[0].id, "overlay.js"], [awake.tabs[0].id, "close-key.js"]]
++    [awake.tabs[0].id, extra.id].flatMap((id) => [[id, "close-key.js"], [id, "overlay.js"]])
+   );
+   assert.equal(lilTab(env, napping).url, napUrl, "the nap page is back");
+   assert.equal(env.registry()[String(napping.id)].slept, true);
+diff --git a/mac/Sources/LilChromiumApp/AppDelegate.swift b/mac/Sources/LilChromiumApp/AppDelegate.swift
+index c0fccc2..f7e7359 100644
+--- a/mac/Sources/LilChromiumApp/AppDelegate.swift
++++ b/mac/Sources/LilChromiumApp/AppDelegate.swift
+@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+     func applicationDidFinishLaunching(_ notification: Notification) {
+         NSApp.setActivationPolicy(.accessory)
+         LilPaths.ensureStateDir()
++        DispatchQueue.global(qos: .utility).async { FaviconCache.trimDiskCache() }
+ 
+         // First-run detection must happen BEFORE we scan+write config, since
+         // the scan creates config.json.
+diff --git a/mac/Sources/LilChromiumApp/FaviconCache.swift b/mac/Sources/LilChromiumApp/FaviconCache.swift
+index 87cb5cc..432b99b 100644
+--- a/mac/Sources/LilChromiumApp/FaviconCache.swift
++++ b/mac/Sources/LilChromiumApp/FaviconCache.swift
+@@ -20,23 +20,24 @@ import LilShared
+ ///
+ /// Threading: this type is main-thread confined by contract. All public/private
+ /// methods must be called on the main thread (the palette is UI code, so this
+-/// holds naturally); the only work that leaves the main thread is the disk read
+-/// and the URLSession request, both of which hop back to main before touching
+-/// any cache state. NSCache itself is thread-safe regardless.
++/// holds naturally). Background disk and network work hops back to main before
++/// touching the in-memory caches.
+ @MainActor
+ final class FaviconCache {
+ 
+     /// Fetches one URL and calls back on any queue. The seam tests replace.
+     typealias Fetch = (URL, @escaping @Sendable (Data?, URLResponse?) -> Void) -> Void
+ 
++    private nonisolated static let directory = LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true)
++
+     static let shared: FaviconCache = {
+-        // URLSession with default config (respects system proxy/TLS).
+-        let config = URLSessionConfiguration.default
++        // The PNG files already cache responses across launches.
++        let config = URLSessionConfiguration.ephemeral
++        config.urlCache = nil
+         config.timeoutIntervalForRequest = 8
+-        config.requestCachePolicy = .returnCacheDataElseLoad
+         let session = URLSession(configuration: config)
+         return FaviconCache(
+-            diskDir: LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true),
++            diskDir: directory,
+             fetch: { url, done in
+                 session.dataTask(with: url) { data, response, _ in done(data, response) }.resume()
+             }
+@@ -55,9 +56,9 @@ final class FaviconCache {
+     /// every waiter gets its result, so a row built mid-fetch still fills in.
+     private var waiters: [String: [(NSImage?) -> Void]] = [:]
+ 
+-    /// When each host's last fetch failed. Rows ask again on every redraw, so
++    /// When each failed fetch can retry. Rows ask again on every redraw, so
+     /// without this a dead network would be asked on every keystroke.
+-    private var failures: [String: Date] = [:]
++    private let retryDates = NSCache<NSString, NSDate>()
+     private static let retryAfter: TimeInterval = 60
+ 
+     enum Source { case memory, disk, network }
+@@ -66,6 +67,35 @@ final class FaviconCache {
+         self.diskDir = diskDir
+         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+         fetchData = fetch
++        memory.countLimit = 250
++        memory.totalCostLimit = 8 * 1024 * 1024
++        retryDates.countLimit = memory.countLimit
++    }
++
++    /// Count the encoded data and estimate four bytes per decoded pixel.
++    /// Skip oversized images even if NSCache chooses to defer eviction.
++    private func remember(_ image: NSImage, for host: String, data: Data) {
++        let cost = image.representations.reduce(Double(data.count)) {
++            $0 + Double($1.pixelsWide) * Double($1.pixelsHigh) * 4
++        }
++        guard cost <= Double(memory.totalCostLimit) else { return }
++        memory.setObject(image, forKey: Self.key(host), cost: Int(cost))
++    }
++
++    /// Run once at launch. Only regular PNG files belong to this cache.
++    nonisolated static func trimDiskCache(in folder: URL = directory, keeping limit: Int = 500) {
++        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
++        guard let files = try? FileManager.default.contentsOfDirectory(
++            at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
++        ), files.count > limit else { return }
++        let icons = files.compactMap { file -> (url: URL, used: Date)? in
++            guard file.pathExtension == "png", let values = try? file.resourceValues(forKeys: keys),
++                  values.isRegularFile == true, let date = values.contentModificationDate else { return nil }
++            return (file, date)
++        }
++        for icon in icons.sorted(by: { $0.used > $1.used }).dropFirst(limit) {
++            try? FileManager.default.removeItem(at: icon.url)
++        }
+     }
+ 
+     /// Return an image for `host`. Calls `completion` on the main thread with the
+@@ -84,10 +114,15 @@ final class FaviconCache {
+         if FileManager.default.fileExists(atPath: diskURL.path) {
+             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                 let data = try? Data(contentsOf: diskURL)
++                // verified: reading a PNG on macOS 27 can leave its access date
++                // unchanged. Record disk hits for the next launch's trim.
++                if data != nil {
++                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskURL.path)
++                }
+                 DispatchQueue.main.async {
+                     guard let self = self else { return }
+                     if let data = data, let img = NSImage(data: data) {
+-                        self.memory.setObject(img, forKey: Self.key(host))
++                        self.remember(img, for: host, data: data)
+                         completion(img)
+                     } else {
+                         // Corrupt cache file → refetch.
+@@ -100,7 +135,7 @@ final class FaviconCache {
+         }
+ 
+         // 3. Network fetch.
+-        if let failed = failures[host], Date().timeIntervalSince(failed) < Self.retryAfter {
++        if let retry = retryDates.object(forKey: Self.key(host)), retry.timeIntervalSinceNow > 0 {
+             completion(nil)
+         } else {
+             fetch(host: host, completion: completion)
+@@ -111,6 +146,7 @@ final class FaviconCache {
+     /// Drop a host's icon: a site removed from history leaves no trace here.
+     func forget(_ host: String) {
+         memory.removeObject(forKey: Self.key(host))
++        retryDates.removeObject(forKey: Self.key(host))
+         try? FileManager.default.removeItem(at: diskPath(for: host))
+     }
+ 
+@@ -138,12 +174,12 @@ final class FaviconCache {
+                     let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                     let img = NSImage(data: data)
+                 else {
+-                    self.failures[host] = Date()
++                    self.retryDates.setObject(NSDate(timeIntervalSinceNow: Self.retryAfter), forKey: Self.key(host))
+                     callbacks.forEach { $0(nil) }
+                     return
+                 }
+-                self.failures[host] = nil
+-                self.memory.setObject(img, forKey: Self.key(host))
++                self.retryDates.removeObject(forKey: Self.key(host))
++                self.remember(img, for: host, data: data)
+                 // Persist to disk off the main thread (best-effort).
+                 DispatchQueue.global(qos: .utility).async {
+                     try? data.write(to: diskURL, options: .atomic)
+diff --git a/mac/Sources/LilChromiumApp/PaletteModel.swift b/mac/Sources/LilChromiumApp/PaletteModel.swift
+index 5d82fb7..7416418 100644
+--- a/mac/Sources/LilChromiumApp/PaletteModel.swift
++++ b/mac/Sources/LilChromiumApp/PaletteModel.swift
+@@ -302,9 +302,9 @@ final class PaletteModel {
+     func removal(of row: PaletteRow) -> PaletteRemoval? {
+         guard row.kind == .history, let source,
+               let entry = index.entry(opening: row.actionURL, isOrigin: row.isSite) else { return nil }
+-        let pages = index.pages(of: entry).filter { !removed.pages.contains($0) }
++        let pages = index.pages(of: entry).filter { !removed.contains($0) }
+         return PaletteRemoval(row: row, origin: entry.origin, isSite: entry.isOrigin,
+-                              pages: Set(pages), urls: index.urls(of: pages), browser: source)
++                              pages: Set(pages.map(\.pageKey)), urls: pages.flatMap(index.urls), browser: source)
+     }
+ 
+     /// The removal Undo takes back now.
+@@ -499,12 +499,7 @@ final class PaletteModel {
+         let trimmed = query.trimmingWhitespace()
+ 
+         if trimmed.isEmpty {
+-            let origins = switch config.opening {
+-            case .frecent: index.origins
+-            case .recent: index.originsByLastVisit
+-            case .mostVisited: index.originsByVisits
+-            case .empty: [Ranking.Entry]()
+-            }
++            let origins = index.origins(orderedBy: config.opening)
+             return PaletteResults(
+                 rows: origins.lazy.filter { !self.removed.contains($0) }.prefix(maxRows).map(historyRow),
+                 autocompleteOrigin: nil
+@@ -537,7 +532,7 @@ final class PaletteModel {
+         let typed = trimmed.lowercased()
+         return PaletteResults(
+             rows: rows,
+-            autocompleteOrigin: (namedOrigin ?? firstOrigin { $0.text.hasPrefix(typed) })?.origin
++            autocompleteOrigin: (namedOrigin ?? index.firstOrigin(without: removed) { $0.text.hasPrefix(typed) })?.origin
+         )
+     }
+ 
+@@ -549,12 +544,7 @@ final class PaletteModel {
+     /// against visited URLs the same way (`HistoryURLProvider::VisitClassifier`).
+     private func origin(named text: String) -> Ranking.Entry? {
+         let text = text.lowercased()
+-        return firstOrigin { $0.text == text }
+-    }
+-
+-    /// The most frecent origin, not removed, that `matches`.
+-    private func firstOrigin(where matches: (Ranking.Origin) -> Bool) -> Ranking.Entry? {
+-        index.origins.first { matches($0.origin) && !removed.contains($0) }
++        return index.firstOrigin(without: removed) { $0.text == text }
+     }
+ 
+     // MARK: - Row builders
+@@ -573,7 +563,7 @@ final class PaletteModel {
+ 
+     /// The origin row for `origin`, as ranking would show it.
+     private func originRow(for origin: Ranking.Origin) -> PaletteRow? {
+-        firstOrigin { $0 == origin }.map(historyRow)
++        index.firstOrigin(without: removed) { $0 == origin }.map(historyRow)
+     }
+ 
+     private func settingsRow() -> PaletteRow {
+diff --git a/mac/Sources/LilChromiumApp/Ranking.swift b/mac/Sources/LilChromiumApp/Ranking.swift
+index 36ec589..07036f8 100644
+--- a/mac/Sources/LilChromiumApp/Ranking.swift
++++ b/mac/Sources/LilChromiumApp/Ranking.swift
+@@ -49,12 +49,12 @@ enum Ranking {
+     /// A row history can give: a page, or an origin.
+     struct Entry {
+         let title: String
+-        /// The page's own title, empty if it has none. Queries match this one;
+-        /// `title` may be a stand-in that only labels the row.
+-        fileprivate let ownTitle: String
+         let url: String
+         let origin: Origin
+         let isOrigin: Bool
++        /// A label borrowed from another page or the URL isn't searchable.
++        fileprivate let hasOwnTitle: Bool
++        fileprivate var ownTitle: String { hasOwnTitle ? title : "" }
+         /// `URLParts.pageKey` of `url`.
+         let pageKey: String
+         let frecency: Double
+@@ -74,51 +74,64 @@ enum Ranking {
+         fileprivate let entries: [Entry]
+         /// What a query is matched against, entry by entry.
+         fileprivate let text: SearchText
+-        /// The origins alone, most frecent first.
+-        let origins: [Entry]
+-        /// The same origins by last visit, then by visit count (issue #45).
+-        let originsByLastVisit: [Entry]
+-        let originsByVisits: [Entry]
+-        /// Every URL history holds for a page, by `pageKey`, and every page of
+-        /// an origin: what removing a row deletes (issue #57).
+-        fileprivate let urlsByPage: [String: [String]]
+-        fileprivate let pagesByOrigin: [Origin: [String]]
+-
+-        static let empty = HistoryIndex(entries: [], visits: [:], urlsByPage: [:], pagesByOrigin: [:])
+-
+-        fileprivate init(entries: [Entry], visits: [Origin: (last: Double, count: Int)],
+-                         urlsByPage: [String: [String]], pagesByOrigin: [Origin: [String]]) {
+-            self.entries = entries.sorted(by: Entry.isBefore)
+-            self.text = SearchText(self.entries)
+-            let origins = self.entries.filter(\.isOrigin)
+-            self.origins = origins
+-            self.urlsByPage = urlsByPage
+-            self.pagesByOrigin = pagesByOrigin
++        /// Three orders for the same origin rows (issue #45).
++        private let frecent, recent, mostVisited: [Int]
++        /// Only pages with multiple spellings need a list for removal (#57).
++        private let variants: [String: [String]]
++
++        static let empty = HistoryIndex(entries: [], visits: [:], variants: [:])
++
++        fileprivate init(entries: [Entry], visits: [Origin: OriginVisits], variants: [String: [String]]) {
++            self.entries = entries
++            self.text = SearchText(entries)
++            self.variants = variants
+ 
+             // `sorted` is stable, so equal origins stay most frecent first.
+-            func sorted(by value: ((last: Double, count: Int)) -> Double) -> [Entry] {
+-                origins.map { ($0, visits[$0.origin].map(value) ?? 0) }
++            let origins = entries.indices.filter { entries[$0].isOrigin }
++            func sorted(by value: (OriginVisits) -> Double) -> [Int] {
++                origins.map { ($0, visits[entries[$0].origin].map(value) ?? 0) }
+                     .sorted { $0.1 > $1.1 }
+                     .map(\.0)
+             }
+-            self.originsByLastVisit = sorted { $0.last }
+-            self.originsByVisits = sorted { Double($0.count) }
++            frecent = origins
++            recent = sorted { $0.last }
++            mostVisited = sorted { Double($0.count) }
+         }
+ 
+-        /// The pages `entry` stands for, as page keys: every page of an
+-        /// origin, or the page itself.
+-        func pages(of entry: Entry) -> [String] {
+-            entry.isOrigin ? pagesByOrigin[entry.origin] ?? [] : [entry.pageKey]
++        var origins: some RandomAccessCollection<Entry> { origins(orderedBy: .frecent) }
++
++        /// On each keystroke, copy only the matching row.
++        func firstOrigin(without removed: Removed, where matches: (Origin) -> Bool) -> Entry? {
++            for i in frecent where matches(entries[i].origin) && !removed.contains(entries[i]) {
++                return entries[i]
++            }
++            return nil
++        }
++
++        func origins(orderedBy order: PaletteOpening) -> some RandomAccessCollection<Entry> {
++            let indices = switch order {
++            case .frecent: frecent
++            case .recent: recent
++            case .mostVisited: mostVisited
++            case .empty: [Int]()
++            }
++            return indices.lazy.map { entries[$0] }
+         }
+ 
+-        /// Every URL history holds for `pages`.
+-        func urls(of pages: [String]) -> [String] {
+-            pages.flatMap { urlsByPage[$0] ?? [] }
++        /// Only removal needs the pages grouped by origin.
++        func pages(of entry: Entry) -> [Entry] {
++            guard entry.isOrigin else { return [entry] }
++            return entries.filter { !$0.isOrigin && $0.origin == entry.origin }
++        }
++
++        func urls(of page: Entry) -> [String] {
++            variants[page.pageKey] ?? [page.url]
+         }
+ 
+         /// The entry whose row opens `url`.
+         func entry(opening url: String, isOrigin: Bool) -> Entry? {
+-            (isOrigin ? origins : entries).first { $0.url == url && $0.isOrigin == isOrigin }
++            if isOrigin { return origins.first { $0.url == url } }
++            return entries.first { !$0.isOrigin && $0.url == url }
+         }
+     }
+ 
+@@ -132,7 +145,13 @@ enum Ranking {
+ 
+         init(pages: Set<String>, from removedOrigins: Set<Origin>, in index: HistoryIndex) {
+             self.pages = pages
+-            origins = removedOrigins.filter { index.pagesByOrigin[$0]?.allSatisfy(pages.contains) ?? true }
++            origins = removedOrigins
++            for entry in index.entries {
++                if origins.isEmpty { break }
++                if !entry.isOrigin && origins.contains(entry.origin) && !pages.contains(entry.pageKey) {
++                    origins.remove(entry.origin)
++                }
++            }
+         }
+ 
+         func contains(_ entry: Entry) -> Bool {
+@@ -140,74 +159,77 @@ enum Ranking {
+         }
+     }
+ 
+-    /// One history item, parsed.
+-    private struct Visited {
+-        let item: HistoryItem
+-        let parts: URLParts
+-        let frecency: Double
++    /// The first visit supplies the origin's spelling and opening URL.
++    fileprivate struct OriginVisits {
++        let origin: Origin
++        let url: String
++        var title = ""
++        var frecency = 0.0
++        var last = 0.0
++        var count = 0
+     }
+ 
+     static func buildIndex(items: [HistoryItem], nowMs: Double = Date().timeIntervalSince1970 * 1000) -> HistoryIndex {
+         // Best first, in an order that depends on nothing but the items: the
+         // first item of a page or origin is its most frecent, ties going to the
+         // most recent visit, then the URL.
+-        let visited = items.compactMap { item -> Visited? in
+-            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { return nil }
+-            return Visited(item: item, parts: parts, frecency: frecency(of: item, nowMs: nowMs))
+-        }.sorted { a, b in
++        let visited = items.map { (item: $0, frecency: frecency(of: $0, nowMs: nowMs)) }.sorted { a, b in
+             if a.frecency != b.frecency { return a.frecency > b.frecency }
+             if a.item.lastVisitTime != b.item.lastVisitTime { return a.item.lastVisitTime > b.item.lastVisitTime }
+             return a.item.url < b.item.url
+         }
+ 
+-        var pages: [String: Visited] = [:]
+-        var origins: [Origin: (best: Visited, title: String, frecency: Double)] = [:]
+-        var visits: [Origin: (last: Double, count: Int)] = [:]
+-        var urlsByPage: [String: [String]] = [:]
+-        var pagesByOrigin: [Origin: [String]] = [:]
+-        for visit in visited {
+-            if urlsByPage[visit.parts.pageKey] == nil {
+-                pagesByOrigin[visit.parts.origin, default: []].append(visit.parts.pageKey)
+-            }
+-            urlsByPage[visit.parts.pageKey, default: []].append(visit.item.url)
+-            let before = visits[visit.parts.origin] ?? (last: 0, count: 0)
+-            visits[visit.parts.origin] = (last: max(before.last, visit.item.lastVisitTime),
+-                                          count: before.count + visit.item.visitCount)
+-            // One row per page: its most visited entry (issue #51).
+-            if visit.item.visitCount > pages[visit.parts.pageKey]?.item.visitCount ?? -1 {
+-                pages[visit.parts.pageKey] = visit
+-            }
+-            var origin = origins[visit.parts.origin] ?? (best: visit, title: "", frecency: 0)
+-            if origin.title.isEmpty { origin.title = visit.item.title }
++        var pages: [String: (item: HistoryItem, origin: Origin, frecency: Double)] = [:]
++        pages.reserveCapacity(visited.count)
++        var origins: [Origin: OriginVisits] = [:]
++        var variants: [String: [String]] = [:]
++        for (item, score) in visited {
++            guard let parts = URLParts(item.url), !parts.origin.host.isEmpty else { continue }
++            var site = origins[parts.origin] ?? OriginVisits(origin: parts.origin, url: parts.originURL)
++            site.last = max(site.last, item.lastVisitTime)
++            site.count += item.visitCount
++            if site.title.isEmpty { site.title = item.title }
+             // Adapted: Firefox scores an origin as its typed pages' average
+             // times the days it was typed on
+             // (`#recalculateSomeOriginsFrecencies`,
+             // `PlacesFrecencyRecalculator.sys.mjs`). History doesn't give those
+             // days, so the pages are added up instead.
+-            origin.frecency += visit.frecency
+-            origins[visit.parts.origin] = origin
++            site.frecency += score
++            origins[site.origin] = site
++
++            // Share the URL's storage for canonical keys and the site's host
++            // strings across all its pages.
++            let key = parts.pageKey == item.url ? item.url : parts.pageKey
++            if let previous = pages[key] {
++                variants[key, default: [previous.item.url]].append(item.url)
++                // One row per page: its most visited entry (issue #51).
++                guard item.visitCount > previous.item.visitCount else { continue }
++            }
++            pages[key] = (item, site.origin, score)
+         }
+ 
+-        let pageEntries = pages.map { key, page in
+-            Entry(title: page.item.title.isEmpty ? page.item.url : page.item.title, ownTitle: page.item.title,
+-                  url: page.item.url, origin: page.parts.origin, isOrigin: false, pageKey: key,
+-                  frecency: page.frecency)
+-        }
+-        let originEntries = origins.map { key, origin in
++        var entries: [Entry] = []
++        entries.reserveCapacity(pages.count + origins.count)
++        for site in origins.values {
+             // The row opens the most frecent page with its path removed, so its
+             // scheme, host and port come from history, never assumed (#54).
+-            let url = origin.best.parts.originURL
+-            let rootKey = pageKey(url)
++            let rootKey = pageKey(site.url)
+             let rootTitle = pages[rootKey]?.item.title ?? ""
+-            let title = [rootTitle, origin.title, capitalizedHost(key.host)].first { !$0.isEmpty } ?? ""
++            let title = [rootTitle, site.title, capitalizedHost(site.origin.host)].first { !$0.isEmpty } ?? ""
+             // The row is the origin's root page, so it matches as that page. A
+             // title borrowed from another page only labels it; matching on it
+             // would list the origin for words that page alone has.
+-            return Entry(title: title, ownTitle: rootTitle, url: url, origin: key, isOrigin: true,
+-                         pageKey: rootKey, frecency: origin.frecency)
++            entries.append(Entry(title: title, url: site.url, origin: site.origin, isOrigin: true,
++                                 hasOwnTitle: !rootTitle.isEmpty, pageKey: rootKey, frecency: site.frecency))
++        }
++        for (key, page) in pages {
++            let item = page.item
++            entries.append(Entry(title: item.title.isEmpty ? item.url : item.title, url: item.url,
++                                 origin: page.origin, isOrigin: false, hasOwnTitle: !item.title.isEmpty,
++                                 pageKey: key, frecency: page.frecency))
+         }
+-        return HistoryIndex(entries: originEntries + pageEntries, visits: visits,
+-                            urlsByPage: urlsByPage, pagesByOrigin: pagesByOrigin)
++        entries.sort(by: Entry.isBefore)
++        return HistoryIndex(entries: entries, visits: origins, variants: variants)
+     }
+ 
+     // MARK: - Frecency
+@@ -276,21 +298,40 @@ enum Ranking {
+         /// For each byte, whether a word starts there (`isOnBoundary`,
+         /// `SQLFunctions.cpp`): anywhere but at a lowercase a–z after a letter.
+         /// So `Hub` starts a word in `GitHub`, and `hub` in `github` doesn't.
+-        private var startsWord: [Bool] = []
++        private var wordStarts: [UInt64] = []
+         /// Where each entry's title starts, then the end of the last entry.
+-        private var starts = [0]
++        /// A history reply is capped at 64 MiB, well within 32-bit offsets.
++        private var starts: [UInt32] = [0]
+ 
+         /// Firefox searches the first 255 characters of a title and of a URL
+         /// (`MAX_CHARS_TO_SEARCH_THROUGH`).
+         init(_ entries: [Entry]) {
++            // Estimate before stripping schemes, decoding escapes and folding.
++            let estimate = entries.reduce(0) {
++                $0 + min($1.ownTitle.utf8.count, 255) + min($1.url.utf8.count, 255) + 2
++            }
++            bytes.reserveCapacity(estimate)
++            wordStarts.reserveCapacity((estimate + 63) / 64)
++            starts.reserveCapacity(entries.count + 1)
+             for entry in entries {
+-                for field in [entry.ownTitle, SearchText.withoutEscapesOrScheme(entry.url)] {
+-                    append(String(field.unicodeScalars.prefix(255)))
+-                    bytes.append(0)
+-                    startsWord.append(true)
+-                }
+-                starts.append(bytes.count)
++                appendField(entry.ownTitle)
++                appendField(Self.withoutEscapesOrScheme(entry.url))
++                starts.append(UInt32(bytes.count))
+             }
++            // Keep only the used bytes for the lifetime of the snapshot.
++            bytes = bytes.withUnsafeBufferPointer { Array($0) }
++        }
++
++        private mutating func appendField(_ field: String) {
++            append(field.utf8.count <= 255 ? field : String(field.unicodeScalars.prefix(255)))
++            appendByte(0, startsWord: true)
++        }
++
++        private mutating func appendByte(_ byte: UInt8, startsWord: Bool) {
++            let offset = bytes.count
++            if offset % 64 == 0 { wordStarts.append(0) }
++            if startsWord { wordStarts[offset / 64] |= 1 << (offset % 64) }
++            bytes.append(byte)
+         }
+ 
+         /// The strings a row must contain: each typed word, or the whole text
+@@ -314,7 +355,7 @@ enum Ranking {
+         /// Percent-decoded, if that gives valid text, and without `http://`,
+         /// `https://` or `ftp://` (`fixupURISpec`, `SQLFunctions.cpp`).
+         private static func withoutEscapesOrScheme(_ url: String) -> String {
+-            let decoded = url.removingPercentEncoding ?? url
++            let decoded = url.utf8.contains(UInt8(ascii: "%")) ? (url.removingPercentEncoding ?? url) : url
+             for scheme in ["https://", "http://", "ftp://"] where decoded.hasPrefix(scheme) {
+                 return String(decoded.dropFirst(scheme.count))
+             }
+@@ -334,12 +375,11 @@ enum Ranking {
+                 let starts = !(isLowercase && afterLetter)
+                 afterLetter = isLowercase || isUppercase
+                 if scalar.isASCII {
+-                    bytes.append(UInt8(scalar.value) | (isUppercase ? 0x20 : 0))
+-                    startsWord.append(starts)
++                    appendByte(UInt8(scalar.value) | (isUppercase ? 0x20 : 0), startsWord: starts)
+                 } else {
+-                    let lowercased = scalar.properties.lowercaseMapping.utf8
+-                    bytes += lowercased
+-                    startsWord += lowercased.map { _ in starts }
++                    for byte in scalar.properties.lowercaseMapping.utf8 {
++                        appendByte(byte, startsWord: starts)
++                    }
+                 }
+             }
+         }
+@@ -355,9 +395,9 @@ enum Ranking {
+             var agreeing = 0
+             while agreeing < terms.count {
+                 for term in terms where agreeing < terms.count {
+-                    guard let offset = firstOffset(of: term, in: starts[entry]..<bytes.count) else { return nil }
+-                    if offset >= starts[entry + 1] {
+-                        repeat { entry += 1 } while offset >= starts[entry + 1]
++                    guard let offset = firstOffset(of: term, in: Int(starts[entry])..<bytes.count) else { return nil }
++                    if offset >= Int(starts[entry + 1]) {
++                        repeat { entry += 1 } while offset >= Int(starts[entry + 1])
+                         agreeing = 0
+                     }
+                     agreeing += 1
+@@ -367,9 +407,9 @@ enum Ranking {
+         }
+ 
+         private func startsWord(_ term: [UInt8], in entry: Int) -> Bool {
+-            var rest = starts[entry]..<starts[entry + 1]
++            var rest = Int(starts[entry])..<Int(starts[entry + 1])
+             while let offset = firstOffset(of: term, in: rest) {
+-                if startsWord[offset] { return true }
++                if wordStarts[offset / 64] & (1 << (offset % 64)) != 0 { return true }
+                 rest = offset + 1..<rest.upperBound
+             }
+             return false
+diff --git a/mac/Sources/LilShared/Codec.swift b/mac/Sources/LilShared/Codec.swift
+index e8378f4..969a843 100644
+--- a/mac/Sources/LilShared/Codec.swift
++++ b/mac/Sources/LilShared/Codec.swift
+@@ -26,6 +26,66 @@ public enum LilCodec {
+         try JSONDecoder().decode(type, from: data)
+     }
+ 
++    /// Read the routing keys from the leading plain string members of a JSON
++    /// object. The rest of the payload goes untouched to the recipient.
++    public static func peekEnvelope(from data: Data) -> LilMessage? {
++        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
++            var index = 0
++
++            func skipWhitespace() {
++                while index < bytes.count {
++                    switch bytes[index] {
++                    case 0x20, 0x09, 0x0A, 0x0D: index += 1
++                    default: return
++                    }
++                }
++            }
++
++            func consume(_ byte: UInt8) -> Bool {
++                skipWhitespace()
++                guard index < bytes.count, bytes[index] == byte else { return false }
++                index += 1
++                return true
++            }
++
++            func plainString() -> String? {
++                guard consume(0x22) else { return nil } // "
++                let start = index
++                while index < bytes.count {
++                    switch bytes[index] {
++                    case 0x22:
++                        defer { index += 1 }
++                        return String(bytes: bytes[start..<index], encoding: .utf8)
++                    case 0...0x1F, 0x5C: return nil // Control byte or escape.
++                    default: index += 1
++                    }
++                }
++                return nil
++            }
++
++            guard consume(0x7B) else { return nil } // {
++            var type: String?
++            var id: String?
++            repeat {
++                guard let key = plainString(), consume(0x3A), // :
++                      let value = plainString() else { return nil }
++                switch key {
++                case "type" where type == nil: type = value
++                case "id" where id == nil: id = value
++                case "type", "id": return nil
++                default: break
++                }
++
++                skipWhitespace()
++                guard index < bytes.count else { return nil }
++                if let type, let id, bytes[index] == 0x2C || bytes[index] == 0x7D {
++                    return LilMessage(type: type, id: id)
++                }
++            } while consume(0x2C) // ,
++            return nil
++        }
++    }
++
+     /// Encode `value` as a single newline-terminated JSON line (UTF-8).
+     public static func encodeLine<T: Encodable>(_ value: T) throws -> Data {
+         var data = try encode(value)
+diff --git a/mac/Sources/LilShared/SettingsAction.swift b/mac/Sources/LilShared/SettingsAction.swift
+index 310ba5b..68a638e 100644
+--- a/mac/Sources/LilShared/SettingsAction.swift
++++ b/mac/Sources/LilShared/SettingsAction.swift
+@@ -12,11 +12,6 @@ public enum SettingsAction {
+     public static var scheme: String { LilChannel.current.settingsScheme }
+     public static let host = "settings"
+ 
+-    /// `/usr/bin/open` arguments that target Lil Chromium specifically.
+-    public static var openArguments: [String] {
+-        ["-b", bundleId, urlString]
+-    }
+-
+     /// True for palette queries that should surface the Settings result:
+     /// the complete case-insensitive words “settings” or “preferences”.
+     public static func matchesQuery(_ raw: String) -> Bool {
+diff --git a/mac/Sources/lilchromium-host/HostURLOpener.swift b/mac/Sources/lilchromium-host/HostURLOpener.swift
+new file mode 100644
+index 0000000..3ce482b
+--- /dev/null
++++ b/mac/Sources/lilchromium-host/HostURLOpener.swift
+@@ -0,0 +1,45 @@
++import AppKit
++import LilShared
++
++struct HostURLOpener: Sendable {
++    typealias Completion = @Sendable (String?) -> Void
++    typealias Launch = @MainActor @Sendable (URL, String, @escaping Completion) -> Void
++
++    private let inFlight = DispatchGroup()
++    private let launch: Launch
++
++    init(launch: @escaping Launch = { launchWithWorkspace($0, $1, $2) }) {
++        self.launch = launch
++    }
++
++    func openSettings(completion: @escaping Completion) {
++        open(URL(string: SettingsAction.urlString)!, bundleId: SettingsAction.bundleId, completion: completion)
++    }
++
++    func open(_ url: URL, bundleId: String, completion: @escaping Completion) {
++        // Register on the native read thread before it can observe EOF.
++        inFlight.enter()
++        Task { @MainActor in
++            launch(url, bundleId) { error in
++                completion(error)
++                inFlight.leave()
++            }
++        }
++    }
++
++    func waitForOpens(until deadline: DispatchTime) -> Bool {
++        inFlight.wait(timeout: deadline) == .success
++    }
++
++    @MainActor
++    private static func launchWithWorkspace(_ url: URL, _ bundleId: String, _ completion: @escaping Completion) {
++        let workspace = NSWorkspace.shared
++        guard let appURL = workspace.urlForApplication(withBundleIdentifier: bundleId) else {
++            completion("no application for \(bundleId)")
++            return
++        }
++        workspace.open([url], withApplicationAt: appURL, configuration: .init()) { _, error in
++            completion(error?.localizedDescription)
++        }
++    }
++}
+diff --git a/mac/Sources/lilchromium-host/NativeMessaging.swift b/mac/Sources/lilchromium-host/NativeMessaging.swift
+index 7d6ee51..5d32a74 100644
+--- a/mac/Sources/lilchromium-host/NativeMessaging.swift
++++ b/mac/Sources/lilchromium-host/NativeMessaging.swift
+@@ -66,7 +66,16 @@ final class NativeMessaging {
+     /// Read exactly `count` bytes from stdin (fd 0), looping over partial reads.
+     /// Returns nil on EOF (0-byte read) or a hard error.
+     private func readExactly(_ count: Int) -> Data? {
+-        var buffer = Data(count: count)
++        // macOS 27 keeps freed malloc blocks this large charged to the process.
++        // Let Data unmap the pages on release, including when a frame is cut short.
++        var buffer: Data
++        if count >= 256 * 1024,
++           let mapping = mmap(nil, count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
++           mapping != MAP_FAILED {
++            buffer = Data(bytesNoCopy: mapping, count: count, deallocator: .unmap)
++        } else {
++            buffer = Data(count: count)
++        }
+         var total = 0
+         let ok: Bool = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
+             guard let base = raw.baseAddress else { return false }
+diff --git a/mac/Sources/lilchromium-host/SocketServer.swift b/mac/Sources/lilchromium-host/SocketServer.swift
+index c2f27a7..261a048 100644
+--- a/mac/Sources/lilchromium-host/SocketServer.swift
++++ b/mac/Sources/lilchromium-host/SocketServer.swift
+@@ -22,12 +22,16 @@ final class SocketConnection {
+         self.id = id
+     }
+ 
+-    /// Write a newline-terminated JSON line. Returns false if the peer is gone.
++    /// Write a JSON line, optionally supplying its terminator separately.
+     @discardableResult
+-    func writeLine(_ data: Data) -> Bool {
++    func writeLine(_ data: Data, appendNewline: Bool = false) -> Bool {
+         writeLock.lock()
+         defer { writeLock.unlock() }
+         if closed { return false }
++        return writeAll(data) && (!appendNewline || writeAll(Data([0x0A])))
++    }
++
++    private func writeAll(_ data: Data) -> Bool {
+         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+             guard let base = raw.baseAddress else { return true }
+             var total = 0
+@@ -66,6 +70,7 @@ final class SocketServer {
+     /// Called (on a connection thread) for each complete inbound line, with the
+     /// connection it arrived on so replies can be routed back.
+     var onLine: ((Data, SocketConnection) -> Void)?
++    var onDisconnect: ((SocketConnection) -> Void)?
+ 
+     init(path: String) {
+         self.path = path
+@@ -223,6 +228,7 @@ final class SocketServer {
+             }
+         }
+         conn.close()
++        onDisconnect?(conn)
+     }
+ 
+     // MARK: - Shutdown
+diff --git a/mac/Sources/lilchromium-host/main.swift b/mac/Sources/lilchromium-host/main.swift
+index 5d95f26..8e15b60 100644
+--- a/mac/Sources/lilchromium-host/main.swift
++++ b/mac/Sources/lilchromium-host/main.swift
+@@ -1,6 +1,7 @@
+ import AppKit
+ import Foundation
+ import LilShared
++import Synchronization
+ 
+ #if canImport(Glibc)
+ import Glibc
+@@ -33,6 +34,7 @@ import Darwin
+ 
+ final class Relay {
+     private let native = NativeMessaging()
++    private let urlOpener = HostURLOpener()
+ 
+     // The browser that launched us (detected at startup) and the socket path
+     // we bind for it.
+@@ -52,10 +54,7 @@ final class Relay {
+         self.lilFronter = lilFronter
+     }
+ 
+-    // Map: history-query or history-delete id -> the socket connection
+-    // awaiting its reply.
+-    private var pendingHistory: [String: SocketConnection] = [:]
+-    private let pendingLock = NSLock()
++    private let pendingHistory = PendingHistory()
+ 
+     // The extension port (stdout) is considered up for the life of the process.
+     // Accessed from both the socket thread and native-messaging threads, so it
+@@ -85,6 +84,7 @@ final class Relay {
+         server.onLine = { [weak self] line, conn in
+             self?.handleSocketLine(line, from: conn)
+         }
++        server.onDisconnect = pendingHistory.remove(for:)
+         server.start()
+ 
+         // 3) Wire native messaging (extension) -> relay handler.
+@@ -167,10 +167,8 @@ final class Relay {
+             if let reply = try? LilCodec.encodeLine(failure) { conn.writeLine(reply) }
+         }
+         guard extensionUp else { return replyDisconnected() }
+-        pendingLock.lock()
+-        pendingHistory[id] = conn
+-        pendingLock.unlock()
+-        if !forwardToExtension(line, kind: kind), takePendingHistory(id) != nil { replyDisconnected() }
++        pendingHistory.insert(conn, for: id)
++        if !forwardToExtension(line, kind: kind), pendingHistory.take(id) != nil { replyDisconnected() }
+     }
+ 
+     /// Open a link the extension could not take in this host's browser.
+@@ -180,7 +178,9 @@ final class Relay {
+             hlog("host: incognito open dropped with no extension to open it")
+             return
+         }
+-        openExternal(external)
++        // This runs on a socket thread as the native port is closing. The
++        // child can finish handing the link to Launch Services after our exit.
++        openExternal(external, detached: true)
+     }
+ 
+     /// Where an `open` goes when the extension cannot take it: a normal tab of
+@@ -206,18 +206,10 @@ final class Relay {
+         return ok
+     }
+ 
+-    /// Atomically claim the connection awaiting the reply to `id`, so only
+-    /// one path (its reply, or a failed forward) answers it.
+-    private func takePendingHistory(_ id: String) -> SocketConnection? {
+-        pendingLock.lock()
+-        defer { pendingLock.unlock() }
+-        return pendingHistory.removeValue(forKey: id)
+-    }
+-
+     // MARK: - Extension -> relay
+ 
+     private func handleExtensionMessage(_ data: Data) {
+-        guard let env = try? LilCodec.decode(LilMessage.self, from: data) else {
++        guard let env = LilCodec.peekEnvelope(from: data) ?? (try? LilCodec.decode(LilMessage.self, from: data)) else {
+             hlog("extension: undecodable message dropped")
+             return
+         }
+@@ -228,13 +220,11 @@ final class Relay {
+                 hlog("extension: \(env.type) without id dropped")
+                 return
+             }
+-            guard let conn = takePendingHistory(id) else {
++            guard let conn = pendingHistory.take(id) else {
+                 hlog("extension: \(env.type) for unknown id \(id) dropped")
+                 return
+             }
+-            var line = data
+-            line.append(0x0A)
+-            conn.writeLine(line)
++            conn.writeLine(data, appendNewline: true)
+             // The app closes after receiving; we leave close to the peer.
+ 
+         case MessageType.getContext.rawValue:
+@@ -321,11 +311,9 @@ final class Relay {
+         openExternal(msg)
+     }
+ 
+-    /// Launch a URL in a browser via `/usr/bin/open -b <bundleId> <url>`.
+-    /// Validates the URL scheme (http/https/file only) and resolves the bundle id
+-    /// from the slug table. Fire-and-forget; failures are logged.
+-    private func openExternal(_ msg: OpenExternalMessage) {
+-        guard msg.isLaunchable else {
++    /// Launch a validated URL in the browser named by the message.
++    private func openExternal(_ msg: OpenExternalMessage, detached: Bool = false) {
++        guard msg.isLaunchable, let url = URL(string: msg.url) else {
+             hlog("host: open-external refused non-http(s)/file url")
+             return
+         }
+@@ -334,28 +322,35 @@ final class Relay {
+             return
+         }
+ 
+-        let proc = Process()
+-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+-        proc.arguments = ["-b", bundleId, msg.url]
+-        do {
+-            try proc.run()
+-            hlog("host: open-external \(msg.browser) \(msg.url)")
+-        } catch {
+-            hlog("host: open-external launch failed: \(error)")
++        let report = openReport("open-external", destination: "\(msg.browser) \(msg.url)")
++        if detached {
++            let proc = Process()
++            proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
++            proc.arguments = ["-b", bundleId, msg.url]
++            do {
++                try proc.run()
++                report(nil)
++            } catch {
++                report(error.localizedDescription)
++            }
++        } else {
++            urlOpener.open(url, bundleId: bundleId, completion: report)
+         }
+     }
+ 
+     /// Launch Lil Chromium's dedicated Settings URL targeted at this app —
+     /// never at a browser. Fire-and-forget; failures are logged.
+     private func handleOpenSettings() {
+-        let proc = Process()
+-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+-        proc.arguments = SettingsAction.openArguments
+-        do {
+-            try proc.run()
+-            hlog("host: open-settings \(SettingsAction.urlString)")
+-        } catch {
+-            hlog("host: open-settings launch failed: \(error)")
++        urlOpener.openSettings(completion: openReport("open-settings", destination: SettingsAction.urlString))
++    }
++
++    private func openReport(_ action: String, destination: String) -> HostURLOpener.Completion {
++        { error in
++            if let error {
++                hlog("host: \(action) launch failed: \(error)")
++            } else {
++                hlog("host: \(action) \(destination)")
++            }
+         }
+     }
+ 
+@@ -402,10 +397,31 @@ final class Relay {
+         // Remove the socket file explicitly (server.stop unlinks too — belt and
+         // braces in case bind used a path that differs from a symlink target).
+         unlink(socketPath)
++        if !urlOpener.waitForOpens(until: .now() + .seconds(2)) {
++            hlog("host: timed out waiting for Launch Services")
++        }
+         exit(0)
+     }
+ }
+ 
++/// Requests awaiting a reply, keyed by message ID.
++final class PendingHistory {
++    private let connections = Mutex([String: SocketConnection]())
++
++    func insert(_ conn: SocketConnection, for id: String) {
++        connections.withLock { $0[id] = conn }
++    }
++
++    // Only the reply or a failed forward can claim the requesting connection.
++    func take(_ id: String) -> SocketConnection? {
++        connections.withLock { $0.removeValue(forKey: id) }
++    }
++
++    func remove(for conn: SocketConnection) {
++        connections.withLock { $0 = $0.filter { $0.value !== conn } }
++    }
++}
++
+ // Entry point. Route logging to host-<slug>.log before anything else runs.
+ let browserSlug = BrowserDetect.detectParentBrowser()
+ // A write to a closed pipe or socket must fail with EPIPE rather than end the
+diff --git a/mac/Tests/LilChromiumTests/FaviconCacheTests.swift b/mac/Tests/LilChromiumTests/FaviconCacheTests.swift
+index c882624..f4a32bf 100644
+--- a/mac/Tests/LilChromiumTests/FaviconCacheTests.swift
++++ b/mac/Tests/LilChromiumTests/FaviconCacheTests.swift
+@@ -3,11 +3,61 @@ import Foundation
+ import Testing
+ @testable import LilChromiumApp
+ 
+-/// Favicon fetch coalescing: rows that ask for a host while its fetch is in
+-/// flight all get the result, and the service is hit once (#40 P3).
+ @MainActor
+ struct FaviconCacheTests {
+ 
++    private func png(size: Int) throws -> Data {
++        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
++                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
++                                      isPlanar: false, colorSpaceName: .deviceRGB,
++                                      bytesPerRow: 0, bitsPerPixel: 0)
++        return try #require(bitmap?.representation(using: .png, properties: [:]))
++    }
++
++    @Test("A disk hit keeps an old icon through trimming, and only icon files are evicted")
++    func trimKeepsRecentlyReadIcons() async throws {
++        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let cache = FaviconCache(diskDir: dir) { _, done in
++            Issue.record("Unexpected network fetch")
++            done(nil, nil)
++        }
++        defer { withExtendedLifetime(cache) {} }
++        let image = try png(size: 64)
++        let fm = FileManager.default
++        for (i, file) in ["used.png", "unused.png", "notes"].enumerated() {
++            let url = dir.appendingPathComponent(file)
++            try image.write(to: url)
++            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(i))], ofItemAtPath: url.path)
++        }
++        try fm.createDirectory(at: dir.appendingPathComponent("folder.png"), withIntermediateDirectories: false)
++        await withCheckedContinuation { continuation in
++            cache.icon(for: "used") { icon in
++                #expect(icon != nil)
++                continuation.resume()
++            }
++        }
++        FaviconCache.trimDiskCache(in: dir, keeping: 1)
++        #expect(try fm.contentsOfDirectory(atPath: dir.path).sorted() == ["folder.png", "notes", "used.png"])
++    }
++
++    @Test("An icon larger than the decoded memory budget displays without staying in memory")
++    func oversizedIcon() async throws {
++        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let cache = FaviconCache(diskDir: dir) { _, done in done(nil, nil) }
++        let url = dir.appendingPathComponent("large.png")
++        try png(size: 1_500).write(to: url)
++        await withCheckedContinuation { continuation in
++            cache.icon(for: "large") { icon in
++                #expect(icon != nil)
++                continuation.resume()
++            }
++        }
++        try FileManager.default.removeItem(at: url)
++        #expect(cache.icon(for: "large") { _ in } == .network)
++    }
++
+     @Test("A caller joining an in-flight fetch gets the image; one fetch runs", .bug(id: 40))
+     func joiningAnInFlightFetchGetsTheImage() async throws {
+         let diskDir = FileManager.default.temporaryDirectory
+@@ -22,11 +72,7 @@ struct FaviconCacheTests {
+         cache.icon(for: "example.com") { delivered.append($0) }  // joins in flight
+         #expect(pending.count == 1)
+ 
+-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
+-                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+-                                      isPlanar: false, colorSpaceName: .deviceRGB,
+-                                      bytesPerRow: 0, bitsPerPixel: 0)
+-        let png = bitmap?.representation(using: .png, properties: [:]) ?? Data()
++        let png = try png(size: 4)
+         let ok = HTTPURLResponse(url: URL(string: "https://www.google.com")!,
+                                  statusCode: 200, httpVersion: nil, headerFields: nil)
+         pending.forEach { $0(png, ok) }
+diff --git a/mac/Tests/LilChromiumTests/HistoryRankingTests.swift b/mac/Tests/LilChromiumTests/HistoryRankingTests.swift
+index df5b438..01f87ea 100644
+--- a/mac/Tests/LilChromiumTests/HistoryRankingTests.swift
++++ b/mac/Tests/LilChromiumTests/HistoryRankingTests.swift
+@@ -40,4 +40,18 @@ struct HistoryRankingTests {
+             }
+         }
+     }
++
++    @Test("A word start after multibyte text outranks an inside match at every bit position")
++    func wordStartsAcrossStorageBoundaries() {
++        for padding in 0..<64 {
++            let prefix = "東京" + String(repeating: "x", count: padding)
++            let items = [
++                HistoryItem(url: "https://example.com/a", title: "github", lastVisitTime: 0, visitCount: 10, typedCount: 0),
++                HistoryItem(url: "https://example.com/b", title: prefix + "GitHub", lastVisitTime: 0, visitCount: 1, typedCount: 0),
++            ]
++            let index = Ranking.buildIndex(items: items, nowMs: 0)
++            let rows = Ranking.rank(query: "hub", index: index, limit: 2)
++            #expect(rows.map(\.url) == [items[1].url, items[0].url])
++        }
++    }
+ }
+diff --git a/mac/Tests/LilChromiumTests/MessageTests.swift b/mac/Tests/LilChromiumTests/MessageTests.swift
+index 7ea945c..bf4384d 100644
+--- a/mac/Tests/LilChromiumTests/MessageTests.swift
++++ b/mac/Tests/LilChromiumTests/MessageTests.swift
+@@ -6,6 +6,26 @@ import Testing
+ /// (docs/MESSAGES.md): what an older component may send, and exactly what bytes
+ /// this component puts back on the wire.
+ struct MessageTests {
++    @Test(arguments: [
++        (#"{"type":"history-result","id":"a","items":[]}"#, true),
++        (#" { "id" : "été", "extra": "", "type" : "history-result" } "#, true),
++        (#"{"items":[{"type":"open-settings","id":"wrong"}],"id":"a","type":"history-result"}"#, false),
++        (#"{"nested":{"type":"open-settings"},"id":"a"}"#, false),
++        (#"{"type":"history-result","id":"a\u0062"}"#, false),
++        (#"{"t\u0079pe":"history-result","id":"a"}"#, false),
++        (#"{"type":"open-settings"}"#, false),
++        (#"{"count":1,"type":"history-result","id":"a"}"#, false),
++        (#"{"type":"history-result" "id":"a"}"#, false),
++    ])
++    func envelopeRoutingAgreesWithJSONDecoder(json: String, usesPrefix: Bool) {
++        let data = Data(json.utf8)
++        let prefix = LilCodec.peekEnvelope(from: data)
++        let decoded = try? LilCodec.decode(LilMessage.self, from: data)
++        let routed = prefix ?? decoded
++        #expect((prefix != nil) == usesPrefix)
++        #expect(routed?.type == decoded?.type)
++        #expect(routed?.id == decoded?.id)
++    }
+ 
+     // MARK: - open
+ 
+diff --git a/mac/Tests/LilChromiumTests/PaletteActionsTests.swift b/mac/Tests/LilChromiumTests/PaletteActionsTests.swift
+index 2087bb8..1eb6c31 100644
+--- a/mac/Tests/LilChromiumTests/PaletteActionsTests.swift
++++ b/mac/Tests/LilChromiumTests/PaletteActionsTests.swift
+@@ -63,6 +63,25 @@ struct PaletteRemovalTests {
+         #expect(model.results(for: "exam").autocompleteOrigin == nil)
+     }
+ 
++    @Test("Removing a site skips a hidden page and keeps every spelling of the others")
++    func siteAfterPageRemoval() throws {
++        let model = model([
++            visit("https://example.com/a", "Page A"),
++            visit("http://www.example.com/b#one", "Recent", visits: 3),
++            visit("https://example.com/b", "Most visits", visits: 5, hoursAgo: 1_000),
++            visit("https://example.com/b#two", "Another"),
++            visit("http://www.example.com/c#part", "Page C"),
++        ])
++        model.remove(try removal("Page A", "page", in: model))
++        let row = try #require(model.rows(for: "").first)
++        let site = try #require(model.removal(of: row))
++        #expect(site.pages.count == 2)
++        #expect(site.urls.sorted() == ["http://www.example.com/b#one", "http://www.example.com/c#part",
++                                      "https://example.com/b", "https://example.com/b#two"])
++        model.remove(site)
++        #expect(model.rows(for: "").isEmpty)
++    }
++
+     @Test("Undo takes back the last removal first", .bug(id: 57))
+     func undoTakesBackTheLastFirst() throws {
+         let model = model()
+diff --git a/mac/Tests/LilChromiumTests/RelayHistoryTests.swift b/mac/Tests/LilChromiumTests/RelayHistoryTests.swift
+index 36d71fb..397e773 100644
+--- a/mac/Tests/LilChromiumTests/RelayHistoryTests.swift
++++ b/mac/Tests/LilChromiumTests/RelayHistoryTests.swift
+@@ -29,9 +29,9 @@ struct RelayHistoryTests {
+             guard let query = try? LilCodec.decodeLine(HistoryQueryMessage.self, from: line) else { return }
+             // Longer than any single-read timeout the client used to allow.
+             Thread.sleep(forTimeInterval: 2.5)
+-            let reply = try! LilCodec.encodeLine(HistoryResultMessage(id: query.id, items: items))
++            let reply = try! LilCodec.encode(HistoryResultMessage(id: query.id, items: items))
+             #expect(reply.count > 8 * 1024 * 1024, "the reply must exceed the old 8 MB read cap")
+-            conn.writeLine(reply)
++            conn.writeLine(reply, appendNewline: true)
+         }
+         server.start()
+ 
+@@ -41,6 +41,43 @@ struct RelayHistoryTests {
+         #expect(received.last == items.last)
+     }
+ 
++    @Test func disconnectClearsAnUnansweredHistoryRequest() throws {
++        let path = "/tmp/lil-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
++        let server = SocketServer(path: path)
++        try #require(server.bindAndListen().ok)
++        defer { server.stop() }
++
++        let pending = PendingHistory()
++        let disconnected = DispatchSemaphore(value: 0)
++        server.onLine = { _, conn in
++            pending.insert(conn, for: "unanswered")
++            pending.insert(conn, for: "answered")
++            conn.writeLine(Data([0x0A]))
++        }
++        server.onDisconnect = { conn in
++            pending.remove(for: conn)
++            disconnected.signal()
++        }
++        server.start()
++
++        var address = try #require(UnixSocket.makeAddress(path: path))
++        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
++        try #require(fd >= 0)
++        defer { close(fd) }
++        var timeout = timeval(tv_sec: 2, tv_usec: 0)
++        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
++        try #require(UnixSocket.withSockaddr(&address) { connect(fd, $0, $1) } == 0)
++        let request = Data("{}\n".utf8)
++        try #require(request.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == request.count)
++        var byte: UInt8 = 0
++        try #require(read(fd, &byte, 1) == 1)
++        #expect(pending.take("answered") != nil)
++
++        shutdown(fd, SHUT_RDWR)
++        try #require(disconnected.wait(timeout: .now() + 2) == .success)
++        #expect(pending.take("unanswered") == nil)
++    }
++
+     /// A relay that reports a failure (no extension connected, or a failed
+     /// search) is a failure to the app, so the palette keeps its snapshot.
+     @Test(.bug(id: 41)) func aReportedFailureIsNotAnEmptyHistory() throws {
+diff --git a/mac/Tests/LilChromiumTests/SettingsActionTests.swift b/mac/Tests/LilChromiumTests/SettingsActionTests.swift
+index fa22df1..5733357 100644
+--- a/mac/Tests/LilChromiumTests/SettingsActionTests.swift
++++ b/mac/Tests/LilChromiumTests/SettingsActionTests.swift
+@@ -2,15 +2,31 @@ import Foundation
+ import Testing
+ @testable import LilChromiumApp
+ @testable import LilShared
++@testable import lilchromium_host
+ 
+ /// The dedicated Settings URL/action is protocol surface: the host launches it
+ /// targeted at Lil Chromium, and the app recognizes it before HTTP routing.
+ struct SettingsActionTests {
+ 
+-    @Test func dedicatedURLTargetsLilChromiumNotABrowser() {
+-        #expect(SettingsAction.urlString == "lilchromium://settings")
+-        #expect(SettingsAction.bundleId == "com.lilchromium.app")
+-        #expect(SettingsAction.openArguments == ["-b", "com.lilchromium.app", "lilchromium://settings"])
++    @Test(.timeLimit(.minutes(1)))
++    func settingsOpenTargetsLilChromiumAndSurvivesPortClosure() async throws {
++        let (launches, continuation) = AsyncStream.makeStream(
++            of: (URL, String, HostURLOpener.Completion).self
++        )
++        let opener = HostURLOpener { url, bundleId, complete in
++            continuation.yield((url, bundleId, complete))
++            continuation.finish()
++        }
++        opener.openSettings { #expect($0 == nil) }
++
++        var received = launches.makeAsyncIterator()
++        let (url, bundleId, complete) = try #require(await received.next())
++        #expect(url.absoluteString == "lilchromium://settings")
++        #expect(bundleId == "com.lilchromium.app")
++        #expect(!opener.waitForOpens(until: .now()))
++        let drain = Task.detached { opener.waitForOpens(until: .now() + 2) }
++        complete(nil)
++        #expect(await drain.value)
+     }
+ 
+     @Test(arguments: [

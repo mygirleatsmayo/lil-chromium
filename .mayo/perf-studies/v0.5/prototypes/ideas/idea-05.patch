@@ -1,0 +1,595 @@
+From a7f8de0b57b9e90f7138f32c9ceab5dae6ed807c Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:06:12 -0500
+Subject: [PATCH] =?UTF-8?q?perf(proto):=20idea=205=20=E2=80=94=20cache=20S?=
+ =?UTF-8?q?W=20registry/lastSize/displays=20and=20cut=20IPC/drag=20churn?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extension/background.js  | 304 +++++++++++++++++++++++++++++----------
+ extension/test/chrome.js |  13 +-
+ 2 files changed, 241 insertions(+), 76 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index c8711bd..165053e 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -198,13 +198,26 @@ async function getContext() {
+   return normalizeContext(DEFAULT_CONTEXT);
+ }
+ 
++let contextWaiters = [];
++let contextCacheJson = null;
++
+ async function storeContext(ctx) {
+-  contextCache = normalizeContext(ctx);
++  const normalized = normalizeContext(ctx);
++  const nextJson = JSON.stringify(normalized);
++  const changed = nextJson !== contextCacheJson;
++  contextCache = normalized;
++  contextCacheJson = nextJson;
+   contextTs = Date.now();
+-  await safe(
+-    chrome.storage.local.set({ [CONTEXT_KEY]: contextCache, [CONTEXT_TS_KEY]: contextTs }),
+-    "set context"
+-  );
++  const waiters = contextWaiters;
++  contextWaiters = [];
++  for (const w of waiters) w();
++  if (changed) {
++    await safe(
++      chrome.storage.local.set({ [CONTEXT_KEY]: contextCache, [CONTEXT_TS_KEY]: contextTs }),
++      "set context"
++    );
++  }
++  return changed;
+ }
+ 
+ // Ask the host for fresh context. Fire-and-forget: the reply arrives as a
+@@ -218,18 +231,22 @@ function requestContext() {
+ // to land (used by the sweep when the cache is stale). Falls through to whatever
+ // cache exists if the host is slow/absent.
+ async function refreshContextIfStale() {
+-  // Make sure the in-memory contextTs reflects the persisted cache (0 right
+-  // after an SW wake) before deciding staleness.
+   await getContext();
+   if (Date.now() - contextTs < CONTEXT_STALE_MS) return;
+   if (!port) return; // nothing to ask
+   requestContext();
+-  // Wait up to ~600ms for handlePortMessage to update the cache.
+-  const before = contextTs;
+-  for (let i = 0; i < 6; i++) {
+-    await delay(100);
+-    if (contextTs !== before) return;
+-  }
++  await new Promise((resolve) => {
++    const timer = setTimeout(() => {
++      const idx = contextWaiters.indexOf(done);
++      if (idx >= 0) contextWaiters.splice(idx, 1);
++      resolve();
++    }, 600);
++    const done = () => {
++      clearTimeout(timer);
++      resolve();
++    };
++    contextWaiters.push(done);
++  });
+ }
+ 
+ // ---------------------------------------------------------------------------
+@@ -337,16 +354,19 @@ const closingWindows = new Set();
+ // The seed is a snapshot in flight: once a tab has been forgotten it is
+ // dropped, as it could resurrect that tab as a phantom id.
+ const windowTabs = new Map(); // windowId -> Set<tabId>
++const tabToWindow = new Map(); // tabId -> windowId (O(1) reverse map)
+ let tabForgotten = false;
+ 
+ function trackTab(windowId, tabId) {
+   if (!windowTabs.has(windowId)) windowTabs.set(windowId, new Set());
+   windowTabs.get(windowId).add(tabId);
++  tabToWindow.set(tabId, windowId);
+ }
+ 
+ // Forget a tab; true when it was the last one the window held.
+ function untrackTab(windowId, tabId) {
+   tabForgotten = true;
++  if (tabToWindow.get(tabId) === windowId) tabToWindow.delete(tabId);
+   const ids = windowTabs.get(windowId);
+   if (!ids) return false;
+   ids.delete(tabId);
+@@ -706,10 +726,9 @@ async function handlePortMessage(msg) {
+       await closeButtonChanged(msg);
+     } else if (msg.type === "context") {
+       browserPid = msg.browserPid;
+-      await storeContext(msg);
+-      // Reconnect catch-up (issue #12): a fresh host-sourced context also
+-      // converges the lils that missed a config-update while disconnected.
+-      await broadcastContextToLils();
++      const changed = await storeContext(msg);
++      // Reconnect catch-up (issue #12): push to live lils when config changed.
++      if (changed) await broadcastContextToLils();
+       log(
+         "context updated",
+         "browser=" + msg.browser,
+@@ -813,21 +832,66 @@ async function answerHistoryDelete(msg) {
+ // REGISTRY — persistent record of little windows (v3 fields).
+ // ===========================================================================
+ 
++// In-memory write-through caches for registry, lastSize, and display info.
++// Synchronized with external writers (sleep.js fallback) via storage.onChanged.
++let registryCache = null;
++let registryReady = null;
++let writingRegistry = 0;
++
++let lastSizeCache = null;
++let lastSizeReady = null;
++
++let displaysCache = null;
++let displaysReady = null;
++
++let hasStoredCaptures = null; // null = unknown (check once), false = empty, true = non-empty
++
++if (chrome.storage?.onChanged?.addListener) {
++  chrome.storage.onChanged.addListener((changes, area) => {
++    if (area !== "local") return;
++    if (changes[REGISTRY_KEY] && writingRegistry === 0) {
++      const nv = changes[REGISTRY_KEY].newValue;
++      registryCache = nv && typeof nv === "object" ? JSON.parse(JSON.stringify(nv)) : {};
++    }
++    if (changes[LAST_SIZE_KEY]) {
++      const s = changes[LAST_SIZE_KEY].newValue;
++      lastSizeCache = s && typeof s.width === "number" && typeof s.height === "number" ? { ...s } : { ...DEFAULT_SIZE };
++    }
++  });
++}
++
++if (chrome.system?.display?.onDisplayChanged?.addListener) {
++  chrome.system.display.onDisplayChanged.addListener(() => {
++    displaysCache = null;
++    displaysReady = null;
++  });
++}
++
+ async function getRegistry() {
+-  const obj = await safe(chrome.storage.local.get(REGISTRY_KEY), "get registry");
+-  return (obj && obj[REGISTRY_KEY]) || {};
++  if (registryCache !== null) return registryCache;
++  if (!registryReady) {
++    registryReady = safe(chrome.storage.local.get(REGISTRY_KEY), "get registry").then((obj) => {
++      const reg = (obj && obj[REGISTRY_KEY]) || {};
++      if (registryCache === null) registryCache = reg;
++      registryReady = null;
++      return registryCache;
++    });
++  }
++  return registryReady;
+ }
+ 
+ async function setRegistry(reg) {
+-  await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
++  registryCache = reg;
++  writingRegistry += 1;
++  try {
++    await safe(chrome.storage.local.set({ [REGISTRY_KEY]: reg }), "set registry");
++  } finally {
++    writingRegistry -= 1;
++  }
+ }
+ 
+-// Every registry change goes through here: one serialized read → change →
+-// write, so no write carries a stale read over another's change. `change(reg)`
+-// is synchronous: it edits `reg` in place, decides only from what it reads
+-// there, and returns a result for the caller. Other I/O (captures, tab
+-// queries) stays outside, so one lil's stall never holds another's update.
+-// An unchanged registry is not rewritten.
++// Every registry change goes through here: serialized against our in-memory
++// cache, persisting to storage only when mutated.
+ let registryQueue = Promise.resolve();
+ function updateRegistry(change) {
+   const run = async () => {
+@@ -886,9 +950,16 @@ async function deregisterWindow(windowId) {
+ 
+ // A window is a "lil" if it's in the persistent registry OR the in-memory
+ // incognito set (incognito lils are never persisted).
+-async function isEphemeralWindow(windowId) {
++function isKnownLilSync(windowId) {
+   if (windowId === undefined || windowId === null) return false;
+   if (incognitoLils.has(windowId)) return true;
++  if (registryCache !== null) return Object.prototype.hasOwnProperty.call(registryCache, String(windowId));
++  return null;
++}
++
++async function isEphemeralWindow(windowId) {
++  const sync = isKnownLilSync(windowId);
++  if (sync !== null) return sync;
+   return isRegisteredLil(windowId);
+ }
+ 
+@@ -899,17 +970,36 @@ async function isRegisteredLil(windowId) {
+ }
+ 
+ async function getLastSize() {
+-  const obj = await safe(chrome.storage.local.get(LAST_SIZE_KEY), "get lastSize");
+-  const s = obj && obj[LAST_SIZE_KEY];
+-  if (s && typeof s.width === "number" && typeof s.height === "number") return s;
+-  return { ...DEFAULT_SIZE };
++  if (lastSizeCache !== null) return lastSizeCache;
++  if (!lastSizeReady) {
++    lastSizeReady = safe(chrome.storage.local.get(LAST_SIZE_KEY), "get lastSize").then((obj) => {
++      const s = obj && obj[LAST_SIZE_KEY];
++      lastSizeCache = s && typeof s.width === "number" && typeof s.height === "number" ? s : { ...DEFAULT_SIZE };
++      lastSizeReady = null;
++      return lastSizeCache;
++    });
++  }
++  return lastSizeReady;
+ }
+ 
+ async function setLastSize(width, height) {
+   if (typeof width !== "number" || typeof height !== "number") return;
++  lastSizeCache = { width, height };
+   await safe(chrome.storage.local.set({ [LAST_SIZE_KEY]: { width, height } }), "set lastSize");
+ }
+ 
++async function getDisplaysCached() {
++  if (displaysCache !== null) return displaysCache;
++  if (!displaysReady) {
++    displaysReady = safe(chrome.system.display.getInfo(), "display.getInfo").then((d) => {
++      displaysCache = d && d.length ? d : null;
++      displaysReady = null;
++      return displaysCache;
++    });
++  }
++  return displaysReady;
++}
++
+ // ===========================================================================
+ // DISPLAY CLAMPING (unchanged from v2).
+ // ===========================================================================
+@@ -919,8 +1009,7 @@ function pointInArea(x, y, area) {
+ }
+ 
+ async function clampBounds(left, top, width, height) {
+-  const displays = await safe(chrome.system.display.getInfo(), "display.getInfo");
+-  const list = displays && displays.length ? displays : null;
++  const list = await getDisplaysCached();
+ 
+   let target = null;
+   const haveCoords = typeof left === "number" && typeof top === "number";
+@@ -1002,12 +1091,14 @@ function normalizePriorContext(value) {
+ // browser window is focused, only the app-supplied prior-context candidate is
+ // eligible.
+ async function capturePriorContext(appSuppliedPriorContext) {
++  const supplied = normalizePriorContext(appSuppliedPriorContext);
++  if (userIsInAnotherApp(supplied) && !focusTraceActive()) return supplied;
+   const all = await safe(chrome.windows.getAll({}), "getAll prior context");
+   // LILFOCUS: this reading is the live Chromium focus state the choice below
+   // turns on, taken from the array the capture already holds so tracing adds
+   // no query and no await to the create path.
+   focusTrace("prior-context-capture", {
+-    appSuppliedPriorContext: normalizePriorContext(appSuppliedPriorContext),
++    appSuppliedPriorContext: supplied,
+     windows: (all || []).map((win) => ({
+       id: win.id,
+       type: win.type,
+@@ -1016,7 +1107,6 @@ async function capturePriorContext(appSuppliedPriorContext) {
+       bounds: { left: win.left, top: win.top, width: win.width, height: win.height },
+     })),
+   });
+-  const supplied = normalizePriorContext(appSuppliedPriorContext);
+   if (userIsInAnotherApp(supplied)) return supplied;
+   // The palette takes key from the window it opens over, so that window reads
+   // unfocused while the app names this browser as where the user was.
+@@ -1190,30 +1280,25 @@ async function createLil(spec, creation) {
+     priorContext,
+   });
+ 
+-  if (fromBackground) await bringLilForward(win);
+-  else if (focus) await focusWindow(win.id);
+-
+-  // Incognito lils live in memory only: never persisted, never restored.
++  // Register immediately after windows.create (persisting alongside bringLilForward)
++  // so isEphemeral and close-key.js unblock without waiting on the fronting round-trip.
++  let regPersist = null;
+   if (spec.incognito) {
+     incognitoLils.add(win.id);
+-    signalCreationChange();
+     if (priorContext) incognitoPriorContexts.set(win.id, priorContext);
+-    if (focus) await refreshMenusForWindow(win);
+-    return win;
++    signalCreationChange();
++  } else {
++    const ctx = await getContext();
++    const recUrl = spec.recordUrl || spec.url || (win.tabs && win.tabs[0] && win.tabs[0].url) || "";
++    const recBounds = win.state === "normal" ? { left: win.left, top: win.top, width: win.width, height: win.height } : bounds;
++    const extra = Object.assign({ expiry: ctx.ephemeralDefault, lastInteraction: Date.now(), priorContext }, spec.registration);
++    regPersist = registerWindow(win.id, recUrl, recBounds, extra).then(() => signalCreationChange());
+   }
+ 
+-  const ctx = await getContext();
+-  await registerWindow(
+-    win.id,
+-    spec.recordUrl || spec.url || (win.tabs && win.tabs[0] && win.tabs[0].url) || "",
+-    // Chromium opens every window full screen while its front one is.
+-    win.state === "normal" ? { left: win.left, top: win.top, width: win.width, height: win.height } : bounds,
+-    Object.assign(
+-      { expiry: ctx.ephemeralDefault, lastInteraction: Date.now(), priorContext },
+-      spec.registration
+-    )
+-  );
+-  signalCreationChange();
++  if (fromBackground) await bringLilForward(win);
++  else if (focus) await focusWindow(win.id);
++
++  if (regPersist) await regPersist;
+   if (focus) await refreshMenusForWindow(win);
+   return win;
+ }
+@@ -1591,18 +1676,49 @@ async function handleNavigation(changeInfo, tab) {
+ }
+ 
+ // A full-screen or zoomed lil keeps the frame it goes back to, so the next lil
+-// and a restored one open at the size the user chose.
++// and a restored one open at the size the user chose. Leading+trailing 200ms
++// throttling persists single moves immediately while collapsing rapid drag
++// storms (~120 writes/sec) down to 2 writes.
++let boundsFlushTimer = null;
++let lastBoundsFlushTs = 0;
++const pendingBoundsUpdates = new Map(); // windowId -> {left,top,width,height}
++let pendingLastSize = null;
++
++async function flushBoundsUpdates() {
++  boundsFlushTimer = null;
++  lastBoundsFlushTs = Date.now();
++  const updates = [...pendingBoundsUpdates.entries()];
++  pendingBoundsUpdates.clear();
++  const sz = pendingLastSize;
++  pendingLastSize = null;
++  if (updates.length) {
++    await updateRegistry((reg) => {
++      for (const [wid, b] of updates) {
++        const entry = reg[String(wid)];
++        if (entry) entry.bounds = b;
++      }
++    });
++  }
++  if (sz) await setLastSize(sz.width, sz.height);
++}
++
+ chrome.windows.onBoundsChanged.addListener(async (win) => {
+-  if (!win || win.id === undefined || win.state !== "normal") return;
+-  const isLil = await updateRegistry((reg) => {
+-    const entry = reg[String(win.id)];
+-    if (!entry) return false;
+-    entry.bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+-    return true;
+-  });
+-  if (!isLil) return;
++  if (!win || win.id === undefined || win.state !== "normal" || lilsComingForward > 0) return;
++  const sync = isKnownLilSync(win.id);
++  if (sync === false) return; // fast O(1) skip for normal browser windows
++  const reg = await getRegistry();
++  if (!reg[String(win.id)]) return;
++  const b = { left: win.left, top: win.top, width: win.width, height: win.height };
++  pendingBoundsUpdates.set(win.id, b);
+   if (typeof win.width === "number" && typeof win.height === "number") {
+-    await setLastSize(win.width, win.height);
++    lastSizeCache = { width: win.width, height: win.height };
++    pendingLastSize = { width: win.width, height: win.height };
++  }
++  if (!boundsFlushTimer && Date.now() - lastBoundsFlushTs >= 200) {
++    await flushBoundsUpdates();
++  } else {
++    if (boundsFlushTimer) clearTimeout(boundsFlushTimer);
++    boundsFlushTimer = setTimeout(() => void flushBoundsUpdates(), 200);
+   }
+ });
+ 
+@@ -2045,6 +2161,7 @@ async function sleepLil(windowId, { keepAwake = null } = {}) {
+   const captureKey = windowId + "-" + Date.now();
+   const stored = await safe(idbPut(captureKey, blob), "idbPut capture");
+   if (!stored) return false;
++  hasStoredCaptures = true;
+ 
+   const ctx = await getContext();
+   const tint = ctx.sleep && ctx.sleep.tint ? ctx.sleep.tint : "purple";
+@@ -2337,12 +2454,17 @@ async function runSweep() {
+     const ctx = await getContext();
+     const now = Date.now();
+     const reg = await getRegistry();
++    const entries = Object.entries(reg);
++    if (entries.length === 0) {
++      if (hasStoredCaptures !== false) await cleanupOrphanCaptures();
++      return;
++    }
+     // Determine the currently focused window from live browser state.
+     const lastFocused = await safe(chrome.windows.getLastFocused({}), "sweep getLastFocused");
+     const focusedTop =
+       lastFocused && lastFocused.focused && lastFocused.id !== undefined ? lastFocused.id : null;
+ 
+-    for (const [key, entry] of Object.entries(reg)) {
++    for (const [key, entry] of entries) {
+       const windowId = parseInt(key, 10);
+       if (!entry) continue;
+ 
+@@ -2386,17 +2508,24 @@ async function runSweep() {
+ // entry no longer references them.
+ async function cleanupOrphanCaptures() {
+   const keys = await safe(idbKeys(), "idbKeys");
+-  if (!keys || !keys.length) return;
++  if (!keys || !keys.length) {
++    hasStoredCaptures = false;
++    return;
++  }
+   const reg = await getRegistry();
+   const referenced = new Set();
+   for (const entry of Object.values(reg)) {
+     if (entry && entry.sleepCaptureKey) referenced.add(entry.sleepCaptureKey);
+   }
++  let remaining = 0;
+   for (const k of keys) {
+     if (!referenced.has(k)) {
+       await safe(idbDelete(k), "idbDelete orphan");
++    } else {
++      remaining++;
+     }
+   }
++  hasStoredCaptures = remaining > 0;
+ }
+ 
+ // ===========================================================================
+@@ -2570,6 +2699,7 @@ async function openLinkInIncognitoLil(tab, url) {
+ // ===========================================================================
+ 
+ const ledgerKey = (tabId) => "backLedger:" + tabId;
++const ledgerTabs = new Set(); // tabs known to have a ledger (avoids storage.session reads on normal tabs)
+ 
+ // Change one tab's ledger. `change(ledger)` returns the next ledger, null to
+ // drop it, or undefined to leave it. Changes to one tab run in event order.
+@@ -2579,17 +2709,26 @@ function updateLedger(tabId, change) {
+     const { [key]: ledger = null } = (await safe(chrome.storage.session.get(key), "get ledger")) || {};
+     const next = await change(ledger);
+     if (next === undefined) return ledger;
+-    if (next) await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
+-    else if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
++    if (next) {
++      ledgerTabs.add(tabId);
++      await safe(chrome.storage.session.set({ [key]: next }), "set ledger");
++    } else {
++      ledgerTabs.delete(tabId);
++      if (ledger) await safe(chrome.storage.session.remove(key), "drop ledger");
++    }
+     return next;
+   });
+ }
+ 
+ async function tabIsInLil(tabId) {
+-  const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
+-  if (!tab) return false;
+-  await lilCreationSettled(tab.windowId);
+-  return isEphemeralWindow(tab.windowId);
++  let windowId = tabToWindow.get(tabId);
++  if (windowId === undefined) {
++    const tab = await safe(chrome.tabs.get(tabId), "tabs.get ledger");
++    if (!tab) return false;
++    windowId = tab.windowId;
++  }
++  if (lilCreations.size > 0) await lilCreationSettled(windowId);
++  return isEphemeralWindow(windowId);
+ }
+ 
+ // The nap page takes the place of the page it covers, and waking puts that
+@@ -2598,6 +2737,10 @@ const isOwnPage = (url) => typeof url === "string" && url.startsWith(chrome.runt
+ 
+ chrome.webNavigation.onCommitted.addListener((details) => {
+   if (details.frameId !== 0 || isOwnPage(details.url)) return;
++  const wid = tabToWindow.get(details.tabId);
++  if (wid !== undefined && lilCreations.size === 0 && isKnownLilSync(wid) === false && !ledgerTabs.has(details.tabId)) {
++    return; // normal tab with no ledger: zero storage.session or tabs.get IPCs
++  }
+   void updateLedger(details.tabId, async (ledger) =>
+     (await tabIsInLil(details.tabId)) ? ledgerCommit(ledger, details) : null
+   );
+@@ -2605,12 +2748,16 @@ chrome.webNavigation.onCommitted.addListener((details) => {
+ 
+ chrome.tabs.onUpdated.addListener((tabId, { title }, tab) => {
+   if (!title || !tab || isOwnPage(tab.url)) return;
++  if (!ledgerTabs.has(tabId) && isKnownLilSync(tab.windowId) === false) return;
+   void updateLedger(tabId, (ledger) =>
+     ledger?.entries[ledger.index]?.url === tab.url ? ledgerTitle(ledger, title) : undefined
+   );
+ });
+ 
+-chrome.tabs.onRemoved.addListener((tabId) => void updateLedger(tabId, () => null));
++chrome.tabs.onRemoved.addListener((tabId) => {
++  if (!ledgerTabs.has(tabId)) return;
++  void updateLedger(tabId, () => null);
++});
+ 
+ // A page's own account of its history; the reply is its Back menu.
+ async function backHistoryFor(sender, report) {
+@@ -3116,9 +3263,10 @@ chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, transitionQualif
+ // ⌘W in a lil (see close-key.js), put in each document of a lil as it commits,
+ // and in the ones a tab brings along when it moves into a lil.
+ async function watchCloseKey(tabId, documentId) {
+-  const windowId = [...windowTabs.keys()].find((id) => windowTabs.get(id).has(tabId));
++  const windowId = tabToWindow.get(tabId);
+   if (windowId === undefined) return;
+-  await lilCreationSettled(windowId);
++  if (lilCreations.size === 0 && isKnownLilSync(windowId) === false) return;
++  if (lilCreations.size > 0) await lilCreationSettled(windowId);
+   if (!(await isEphemeralWindow(windowId))) return;
+   const target = documentId ? { tabId, documentIds: [documentId] } : { tabId, allFrames: true };
+   // Rejects on the browser's own pages, where ⌘W stays the browser's.
+@@ -3196,7 +3344,10 @@ function contextActionAllowed(menuItemId, snap) {
+   }
+ }
+ 
++const lastMenuState = new Map(); // menuItemId -> serialized props
++
+ function createContextMenus() {
++  lastMenuState.clear();
+   chrome.contextMenus.removeAll(() => {
+     void chrome.runtime.lastError;
+     try {
+@@ -3269,6 +3420,9 @@ async function updateContextMenusForTab(tab) {
+   const whitelisted = hostWhitelisted(host, ctx.sleep && ctx.sleep.whitelist);
+ 
+   const setItem = (id, props) => {
++    const key = `${props.visible ? 1 : 0}|${props.title ?? ""}`;
++    if (lastMenuState.get(id) === key) return;
++    lastMenuState.set(id, key);
+     chrome.contextMenus.update(id, props, () => void chrome.runtime.lastError);
+   };
+ 
+diff --git a/extension/test/chrome.js b/extension/test/chrome.js
+index 27e5a44..b221801 100644
+--- a/extension/test/chrome.js
++++ b/extension/test/chrome.js
+@@ -47,6 +47,8 @@ function makeEvent() {
+ function createBookmarks() {
+   const nodes = new Map();
+   let nextId = 1;
++  const storageOnChanged = makeEvent();
++  const displayOnChanged = makeEvent();
+   const events = { onCreated: makeEvent(), onRemoved: makeEvent(), onChanged: makeEvent(), onMoved: makeEvent() };
+   const add = (node) => {
+     nodes.set(node.id, node);
+@@ -207,6 +209,8 @@ export function createChrome(options = {}) {
+     return out;
+   }
+ 
++  const storageOnChanged = makeEvent();
++  const displayOnChanged = makeEvent();
+   const events = {
+     runtime: { onMessage: makeEvent(), onStartup: makeEvent(), onInstalled: makeEvent() },
+     windows: { onFocusChanged: makeEvent(), onBoundsChanged: makeEvent(), onRemoved: makeEvent() },
+@@ -759,9 +763,15 @@ export function createChrome(options = {}) {
+           return snapshot;
+         },
+         async set(obj) {
+-          Object.assign(storage, structuredClone(obj));
++          const changes = {};
++          for (const [k, v] of Object.entries(obj)) {
++            changes[k] = { oldValue: structuredClone(storage[k]), newValue: structuredClone(v) };
++            storage[k] = structuredClone(v);
++          }
++          await storageOnChanged.fire(changes, "local");
+         },
+       },
++      onChanged: storageOnChanged,
+       session: {
+         async get(keys) {
+           return structuredClone(readStorage(session, keys));
+@@ -801,6 +811,7 @@ export function createChrome(options = {}) {
+         async getInfo() {
+           return displays.map((d) => ({ ...d, workArea: { ...d.workArea } }));
+         },
++        onDisplayChanged: displayOnChanged,
+       },
+     },
+     extension: {
+
+base-commit: 5c6383d7fa9fc15dbff88075a4ceaf73416ffbdb

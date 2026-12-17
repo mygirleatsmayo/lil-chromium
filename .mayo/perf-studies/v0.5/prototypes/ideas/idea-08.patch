@@ -1,0 +1,121 @@
+From 89d8c0821a28e5557cad53fd49f40675f4ba42f7 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:19:14 -0500
+Subject: [PATCH] =?UTF-8?q?perf(proto):=20idea=208=20=E2=80=94=20warm=20om?=
+ =?UTF-8?q?nibox=20on=20edit,=20zero=20debounce,=20zero-slice=20startsWord?=
+ =?UTF-8?q?In?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extension/background.js       | 17 ++++++++++++++---
+ extension/hoverbar/address.js |  3 ++-
+ extension/ranking.js          | 20 +++++++++++++++-----
+ 3 files changed, 31 insertions(+), 9 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index c8711bd..519ad7f 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -2752,8 +2752,7 @@ async function loadHistoryIndex() {
+   return items && buildHistoryIndex(items, Date.now());
+ }
+ 
+-async function omniboxSuggest(query) {
+-  if (typeof query !== "string" || !query) return [];
++async function ensureSuggestionBurst() {
+   const { windowDays } = (await getContext()).history;
+   dropIdleSuggestionBurst();
+   if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+@@ -2762,8 +2761,15 @@ async function omniboxSuggest(query) {
+   const index = await burst.index;
+   if (!index) {
+     if (suggestionBurst === burst) suggestionBurst = null; // the search failed: try again next time
+-    return [];
++    return null;
+   }
++  return index;
++}
++
++async function omniboxSuggest(query) {
++  if (typeof query !== "string" || !query) return [];
++  const index = await ensureSuggestionBurst();
++  if (!index) return [];
+   return rankHistory(index, query, { rows: 7, perHost: 3 }).map(({ url, title, host }) => ({ url, title, host }));
+ }
+ 
+@@ -2965,6 +2971,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+           sendResponse({ ok: res !== null, url });
+           return;
+         }
++        case "warmOmnibox": {
++          void ensureSuggestionBurst();
++          sendResponse({ ok: true });
++          return;
++        }
+         case "omnibox": {
+           const suggestions = await omniboxSuggest(msg.query);
+           const ctx = await getContext();
+diff --git a/extension/hoverbar/address.js b/extension/hoverbar/address.js
+index 1200682..ca4da40 100644
+--- a/extension/hoverbar/address.js
++++ b/extension/hoverbar/address.js
+@@ -2,7 +2,7 @@
+ // (an omnibox) while it is edited.
+ 
+ function createAddress({ root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
+-  const DEBOUNCE_MS = 120;
++  const DEBOUNCE_MS = 0;
+   let suggestions = []; // [{type: "history"|"search", url?, title, detail?, query?}]
+   let chosen = -1;
+   let debounce = null;
+@@ -22,6 +22,7 @@ function createAddress({ root, field, display, input, list, icons, send, searchE
+ 
+   function edit() {
+     onEdit();
++    send({ action: "warmOmnibox" });
+     display.classList.add("hidden");
+     input.classList.remove("hidden");
+     input.value = location.href;
+diff --git a/extension/ranking.js b/extension/ranking.js
+index dcc55e1..1e99255 100644
+--- a/extension/ranking.js
++++ b/extension/ranking.js
+@@ -100,8 +100,17 @@ function nextPage({ starts, text }, terms, page) {
+     const at = text.indexOf(terms[i], starts[page]);
+     if (at === -1) return -1;
+     if (at >= starts[page + 1]) {
+-      do page++;
+-      while (at >= starts[page + 1]);
++      page++;
++      if (at >= starts[page + 1]) {
++        let lo = page + 1;
++        let hi = starts.length - 2;
++        while (lo < hi) {
++          const mid = (lo + hi) >>> 1;
++          if (starts[mid + 1] <= at) lo = mid + 1;
++          else hi = mid;
++        }
++        page = lo;
++      }
+       agreeing = 0;
+     }
+     agreeing++;
+@@ -113,10 +122,11 @@ function nextPage({ starts, text }, terms, page) {
+ function startsWordIn({ starts, text, cased }, term, page) {
+   const isLowercase = (code) => code >= 97 && code <= 122;
+   const start = starts[page];
+-  const pageText = text.slice(start, starts[page + 1]);
+-  for (let at = pageText.indexOf(term); at !== -1; at = pageText.indexOf(term, at + 1)) {
++  const end = starts[page + 1];
++  const maxAt = end - term.length;
++  for (let at = text.indexOf(term, start); at !== -1 && at <= maxAt; at = text.indexOf(term, at + 1)) {
+     // Anywhere but at a lowercase a–z after a letter (32 is the case bit).
+-    if (!isLowercase(cased.charCodeAt(start + at)) || !isLowercase(cased.charCodeAt(start + at - 1) | 32)) return true;
++    if (at === start || !isLowercase(cased.charCodeAt(at)) || !isLowercase(cased.charCodeAt(at - 1) | 32)) return true;
+   }
+   return false;
+ }
+
+base-commit: 5c6383d7fa9fc15dbff88075a4ceaf73416ffbdb

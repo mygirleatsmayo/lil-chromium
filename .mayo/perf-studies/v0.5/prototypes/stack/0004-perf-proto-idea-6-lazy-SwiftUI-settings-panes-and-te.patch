@@ -1,0 +1,217 @@
+From 102c3fccd8f694934c1f5ae660fa2270f07f2f54 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:21:17 -0500
+Subject: [PATCH 04/15] =?UTF-8?q?perf(proto):=20idea=206=20=E2=80=94=20laz?=
+ =?UTF-8?q?y=20SwiftUI=20settings=20panes=20and=20teardown=20on=20close?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../LilChromiumApp/SettingsWindow.swift       | 113 ++++++++++++++++--
+ .../LilChromiumApp/WelcomeWindow.swift        |   2 +
+ 2 files changed, 103 insertions(+), 12 deletions(-)
+
+diff --git a/mac/Sources/LilChromiumApp/SettingsWindow.swift b/mac/Sources/LilChromiumApp/SettingsWindow.swift
+index ea008d4..e6a0bb1 100644
+--- a/mac/Sources/LilChromiumApp/SettingsWindow.swift
++++ b/mac/Sources/LilChromiumApp/SettingsWindow.swift
+@@ -52,7 +52,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+     /// defaults once the user moves the window.
+     private static let frameAutosaveName = "LilChromiumSettings"
+ 
+-    let panes = SettingsPanesController()
++    private(set) var panes: SettingsPanesController?
+ 
+     /// Show (creating if needed) the singleton Settings window, at `pane` or at
+     /// the pane the user last had open. Always re-reads config.json and the
+@@ -65,7 +65,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+         let controller = shared ?? SettingsWindowController()
+         shared = controller
+         SettingsStore.shared.reload()
+-        if let pane { controller.panes.select(pane) }
++        controller.ensurePanesLoaded(selecting: pane)
+         controller.showWindow(nil)
+         NSApp.activate(ignoringOtherApps: true)
+     }
+@@ -78,8 +78,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+         window.toolbarStyle = .preference
+         window.isReleasedWhenClosed = false
+         window.delegate = self
+-        window.contentViewController = panes
+-        panes.showPaneInWindow(animated: false)
++        ensurePanesLoaded(selecting: nil)
+ 
+         // verified: setFrameUsingName(_:) reads defaults directly and returns
+         // false when nothing is stored, and setFrameAutosaveName(_:) does not
+@@ -90,7 +89,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+         // `force` takes the stored size too, which keeps the stored top edge;
+         // the pane then sets its own height below that edge.
+         if window.setFrameUsingName(Self.frameAutosaveName, force: true) {
+-            panes.showPaneInWindow(animated: false)
++            panes?.showPaneInWindow(animated: false)
+         } else if let screen = PalettePlacement.activeScreen {
+             // Line up with a centered palette, on the palette's display.
+             window.setFrameOrigin(PalettePlacement.centeredOrigin(forSize: window.frame.size, on: screen))
+@@ -98,6 +97,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+         window.setFrameAutosaveName(Self.frameAutosaveName)
+     }
+ 
++    private func ensurePanesLoaded(selecting pane: SettingsPane?) {
++        if let existing = panes {
++            if let pane { existing.select(pane) }
++            return
++        }
++        let created = SettingsPanesController(initialPane: pane)
++        panes = created
++        window?.contentViewController = created
++        created.showPaneInWindow(animated: false)
++    }
++
+     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+ 
+     // The user may come back from System Settings, or from a lil whose menu
+@@ -110,6 +120,63 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+ 
+     func windowWillClose(_ notification: Notification) {
+         SystemStatus.shared.dismissProblems()
++        // Tear down the SwiftUI view hierarchy while closed, keeping the
++        // singleton controller and NSWindow alive (PROTOCOL.md).
++        panes?.teardownAllPanes()
++        window?.contentViewController = nil
++        window?.toolbar = nil
++        panes = nil
++    }
++}
++
++/// Lightweight container that mounts a pane's SwiftUI NSHostingController only
++/// while that pane is selected, and releases it when switching away or closing.
++@MainActor
++private final class LazyPaneViewController: NSViewController {
++    let pane: SettingsPane
++    private var host: NSViewController?
++
++    init(pane: SettingsPane) {
++        self.pane = pane
++        super.init(nibName: nil, bundle: nil)
++    }
++
++    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
++
++    override func loadView() {
++        view = NSView(frame: NSRect(x: 0, y: 0, width: SettingsPanesController.paneWidth, height: 100))
++    }
++
++    func mountIfNeeded() {
++        guard host == nil else { return }
++        _ = view // ensure container view is loaded
++        let hosting = NSHostingController(rootView: pane.content
++            .formStyle(.grouped)
++            .frame(width: SettingsPanesController.paneWidth))
++        hosting.sizingOptions = .preferredContentSize
++        addChild(hosting)
++        hosting.view.translatesAutoresizingMaskIntoConstraints = false
++        view.addSubview(hosting.view)
++        NSLayoutConstraint.activate([
++            hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
++            hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
++            hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
++            hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
++        ])
++        host = hosting
++        preferredContentSize = hosting.preferredContentSize
++    }
++
++    func unmount() {
++        guard let hosting = host else { return }
++        hosting.view.removeFromSuperview()
++        hosting.removeFromParent()
++        host = nil
++    }
++
++    override func preferredContentSizeDidChange(for viewController: NSViewController) {
++        super.preferredContentSizeDidChange(for: viewController)
++        preferredContentSize = viewController.preferredContentSize
+     }
+ }
+ 
+@@ -122,28 +189,42 @@ final class SettingsPanesController: NSTabViewController {
+     static let paneWidth: CGFloat = 500
+ 
+     private let defaults: UserDefaults
++    private var containers: [LazyPaneViewController] = []
+ 
+-    init(defaults: UserDefaults = .standard) {
++    init(defaults: UserDefaults = .standard, initialPane: SettingsPane? = nil) {
+         self.defaults = defaults
+         super.init(nibName: nil, bundle: nil)
+         tabStyle = .toolbar
+         transitionOptions = []
++        let targetPane = initialPane
++            ?? defaults.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init)
++            ?? .general
+         for pane in SettingsPane.allCases {
+-            let host = NSHostingController(rootView: pane.content
+-                .formStyle(.grouped)
+-                .frame(width: Self.paneWidth))
+-            host.sizingOptions = .preferredContentSize
+-            let item = NSTabViewItem(viewController: host)
++            let container = LazyPaneViewController(pane: pane)
++            containers.append(container)
++            let item = NSTabViewItem(viewController: container)
+             item.identifier = pane.rawValue
+             item.label = pane.title
+             item.image = NSImage(systemSymbolName: pane.symbolName, accessibilityDescription: nil)
+             addTabViewItem(item)
+         }
+-        if let last = defaults.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init) { select(last) }
++        select(targetPane)
++        mountSelectedOnly()
+     }
+ 
+     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+ 
++    func teardownAllPanes() {
++        for container in containers { container.unmount() }
++    }
++
++    private func mountSelectedOnly() {
++        for (i, container) in containers.enumerated() {
++            if i == selectedTabViewItemIndex { container.mountIfNeeded() }
++            else { container.unmount() }
++        }
++    }
++
+     func select(_ pane: SettingsPane) {
+         selectedTabViewItemIndex = SettingsPane.allCases.firstIndex(of: pane) ?? 0
+     }
+@@ -153,8 +234,16 @@ final class SettingsPanesController: NSTabViewController {
+         selectedTabViewItemIndex = sender.tag
+     }
+ 
++    override func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
++        super.tabView(tabView, willSelect: tabViewItem)
++        if let item = tabViewItem, let idx = tabViewItems.firstIndex(of: item), containers.indices.contains(idx) {
++            containers[idx].mountIfNeeded()
++        }
++    }
++
+     override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+         super.tabView(tabView, didSelect: tabViewItem)
++        mountSelectedOnly()
+         if isViewLoaded, view.window != nil {
+             defaults.set(tabViewItem?.identifier as? String, forKey: Self.lastPaneKey)
+         }
+diff --git a/mac/Sources/LilChromiumApp/WelcomeWindow.swift b/mac/Sources/LilChromiumApp/WelcomeWindow.swift
+index f803c00..513ac94 100644
+--- a/mac/Sources/LilChromiumApp/WelcomeWindow.swift
++++ b/mac/Sources/LilChromiumApp/WelcomeWindow.swift
+@@ -66,6 +66,8 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
+         watch?.invalidate()
+         watch = nil
+         SystemStatus.shared.dismissProblems()
++        window?.contentViewController = nil
++        if Self.shared === self { Self.shared = nil }
+     }
+ }
+ 

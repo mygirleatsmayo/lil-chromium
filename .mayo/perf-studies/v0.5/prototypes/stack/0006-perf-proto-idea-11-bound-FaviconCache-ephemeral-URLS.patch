@@ -1,0 +1,168 @@
+From 2d846a43e2cf0ff916d553d17924c2af6c66588a Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:44:43 -0500
+Subject: [PATCH 06/15] =?UTF-8?q?perf(proto):=20idea=2011=20=E2=80=94=20bo?=
+ =?UTF-8?q?und=20FaviconCache=20+=20ephemeral=20URLSession=20+=20clean=20t?=
+ =?UTF-8?q?ab=20sets=20and=20icon=20map?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extension/background.js                       | 15 ++++--
+ extension/hoverbar/icons.js                   |  9 +++-
+ mac/Sources/LilChromiumApp/FaviconCache.swift | 47 ++++++++++++++++---
+ 3 files changed, 60 insertions(+), 11 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index 1ce08af..13e2089 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -377,6 +377,8 @@ chrome.tabs.onDetached.addListener((tabId, info) => untrackTab(info.oldWindowId,
+ // window fired 19–32 ms after tab-removed and, when the restoration waited
+ // for window-removed, left that window one step below the restored app.
+ chrome.tabs.onRemoved.addListener((tabId, info) => {
++  linkOwnedTabIds.delete(tabId);
++  dirtyTabs.delete(tabId);
+   const heldFocus = heldFocusAtClose(info.windowId);
+   const lastTab = untrackTab(info.windowId, tabId);
+   // LILFOCUS: the reading itself, plus both signs of a closing window.
+@@ -488,11 +490,18 @@ let lilsComingForward = 0; // focus changes during one are not the user's
+ function askToFront(win, extra) {
+   const id = "lil-" + win.id;
+   const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
++  let timer = null;
+   return new Promise((resolve) => {
+     frontReplies.set(id, resolve);
+-    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
+-    setTimeout(resolve, FRONT_REPLY_MS, null);
+-  }).finally(() => frontReplies.delete(id));
++    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) {
++      resolve(null);
++      return;
++    }
++    timer = setTimeout(resolve, FRONT_REPLY_MS, null);
++  }).finally(() => {
++    clearTimeout(timer);
++    frontReplies.delete(id);
++  });
+ }
+ 
+ async function bringLilForward(win) {
+diff --git a/extension/hoverbar/icons.js b/extension/hoverbar/icons.js
+index 4589fc8..aaab3c4 100644
+--- a/extension/hoverbar/icons.js
++++ b/extension/hoverbar/icons.js
+@@ -75,9 +75,16 @@ function siteIconSlot() {
+ // Fills slots with the browser's cached site icons. Slots asked for together go
+ // to the worker in one message, and an icon already seen fills at once.
+ function createSiteIcons(send) {
++  const MAX_SEEN = 64;
+   const seen = new Map(); // page address -> data URL, or null for none
+   let wanted = []; // [{slot, url}]
+ 
++  function remember(url, value) {
++    if (seen.has(url)) seen.delete(url);
++    else if (seen.size >= MAX_SEEN) seen.delete(seen.keys().next().value);
++    seen.set(url, value);
++  }
++
+   function put(slot, data) {
+     if (!data) return;
+     const img = element("img", "", "", { alt: "" });
+@@ -89,7 +96,7 @@ function createSiteIcons(send) {
+     wanted = [];
+     const urls = [...new Set(batch.map(({ url }) => url))];
+     const { icons = [] } = (await send({ action: "siteIcons", urls })) || {};
+-    urls.forEach((url, i) => seen.set(url, icons[i] || null));
++    urls.forEach((url, i) => remember(url, icons[i] || null));
+     for (const { slot, url } of batch) put(slot, seen.get(url));
+   }
+   return {
+diff --git a/mac/Sources/LilChromiumApp/FaviconCache.swift b/mac/Sources/LilChromiumApp/FaviconCache.swift
+index 87cb5cc..58e456b 100644
+--- a/mac/Sources/LilChromiumApp/FaviconCache.swift
++++ b/mac/Sources/LilChromiumApp/FaviconCache.swift
+@@ -30,10 +30,11 @@ final class FaviconCache {
+     typealias Fetch = (URL, @escaping @Sendable (Data?, URLResponse?) -> Void) -> Void
+ 
+     static let shared: FaviconCache = {
+-        // URLSession with default config (respects system proxy/TLS).
+-        let config = URLSessionConfiguration.default
++        // Ephemeral session without URLCache: ~/.lilchromium/favicons/ already
++        // persists icons on disk, so a persistent SQLite URLCache double-caches.
++        let config = URLSessionConfiguration.ephemeral
++        config.urlCache = nil
+         config.timeoutIntervalForRequest = 8
+-        config.requestCachePolicy = .returnCacheDataElseLoad
+         let session = URLSession(configuration: config)
+         return FaviconCache(
+             diskDir: LilPaths.stateDir.appendingPathComponent("favicons", isDirectory: true),
+@@ -43,8 +44,15 @@ final class FaviconCache {
+         )
+     }()
+ 
+-    /// In-memory cache keyed by host. NSCache is thread-safe and self-evicting.
+-    private let memory = NSCache<NSString, NSImage>()
++    /// Bounded in-memory cache keyed by host.
++    private let memory: NSCache<NSString, NSImage> = {
++        let cache = NSCache<NSString, NSImage>()
++        cache.countLimit = 250
++        cache.totalCostLimit = 8 * 1024 * 1024
++        return cache
++    }()
++
++    private static let maxDiskEntries = 500
+ 
+     /// Disk cache dir: ~/.lilchromium/favicons/. Created lazily.
+     private let diskDir: URL
+@@ -66,6 +74,31 @@ final class FaviconCache {
+         self.diskDir = diskDir
+         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+         fetchData = fetch
++        Self.evictDiskCacheIfNeeded(in: diskDir, maxEntries: Self.maxDiskEntries)
++    }
++
++    private nonisolated static func evictDiskCacheIfNeeded(in diskDir: URL, maxEntries: Int) {
++        DispatchQueue.global(qos: .utility).async {
++            let keys: [URLResourceKey] = [.contentModificationDateKey]
++            guard let files = try? FileManager.default.contentsOfDirectory(
++                at: diskDir, includingPropertiesForKeys: keys, options: .skipsHiddenFiles
++            ), files.count > maxEntries else { return }
++            let sorted = files.sorted { a, b in
++                let da = (try? a.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
++                let db = (try? b.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
++                return da > db
++            }
++            for stale in sorted.dropFirst(maxEntries) {
++                try? FileManager.default.removeItem(at: stale)
++            }
++        }
++    }
++
++    private static func imageCost(_ img: NSImage, fallbackBytes: Int) -> Int {
++        if let rep = img.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
++            return rep.pixelsWide * rep.pixelsHigh * 4
++        }
++        return max(fallbackBytes, 16 * 1024)
+     }
+ 
+     /// Return an image for `host`. Calls `completion` on the main thread with the
+@@ -87,7 +120,7 @@ final class FaviconCache {
+                 DispatchQueue.main.async {
+                     guard let self = self else { return }
+                     if let data = data, let img = NSImage(data: data) {
+-                        self.memory.setObject(img, forKey: Self.key(host))
++                        self.memory.setObject(img, forKey: Self.key(host), cost: Self.imageCost(img, fallbackBytes: data.count))
+                         completion(img)
+                     } else {
+                         // Corrupt cache file → refetch.
+@@ -143,7 +176,7 @@ final class FaviconCache {
+                     return
+                 }
+                 self.failures[host] = nil
+-                self.memory.setObject(img, forKey: Self.key(host))
++                self.memory.setObject(img, forKey: Self.key(host), cost: Self.imageCost(img, fallbackBytes: data.count))
+                 // Persist to disk off the main thread (best-effort).
+                 DispatchQueue.global(qos: .utility).async {
+                     try? data.write(to: diskURL, options: .atomic)

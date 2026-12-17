@@ -1,0 +1,536 @@
+From 07b9127d760d2e9a3abfb3c2207e1824ccfffdce Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:48:30 -0500
+Subject: [PATCH] =?UTF-8?q?perf(proto):=20idea=2013=20=E2=80=94=20mmap/mun?=
+ =?UTF-8?q?map=20transient=20IPC=20buffers=20+=20streaming=20HistoryResult?=
+ =?UTF-8?q?=20decoder?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ mac/Sources/LilChromiumApp/RelayClient.swift  |  88 ++++-
+ mac/Sources/LilShared/Codec.swift             | 373 ++++++++++++++++++
+ .../lilchromium-host/NativeMessaging.swift    |   6 +-
+ 3 files changed, 450 insertions(+), 17 deletions(-)
+
+diff --git a/mac/Sources/LilChromiumApp/RelayClient.swift b/mac/Sources/LilChromiumApp/RelayClient.swift
+index 20d03cd..589c00f 100644
+--- a/mac/Sources/LilChromiumApp/RelayClient.swift
++++ b/mac/Sources/LilChromiumApp/RelayClient.swift
+@@ -123,24 +123,76 @@ enum RelayClient {
+     }
+ 
+     /// Read one newline-delimited line of at most `maxBytes` (newline
+-    /// excluded). Returns nil on EOF, on timeout without a complete line, or
+-    /// for a line over the cap.
++    /// excluded). Small replies (<64 KB) use a single `Data`; multi-MB replies
++    /// promote to an anonymous `mmap` buffer so freed pages return immediately
++    /// to the kernel on `munmap` instead of lingering in `Malloc Large (empty)`.
+     static func readLine(_ fd: Int32, maxBytes: Int = 8 * 1024 * 1024) -> Data? {
+-        let lineBuffer = LineBuffer()
+-        var buf = [UInt8](repeating: 0, count: 65536)
++        let capLimit = maxBytes + 1
++        var small = Data()
++        var used = 0
++        var mmapBuf: LilCodec.MmapLineAccumulator? = nil
++        let maxChunk = 65536
+         while true {
+-            let n = read(fd, &buf, buf.count)
+-            if n == 0 { return nil }
+-            if n < 0 {
+-                if errno == EINTR { continue }
+-                return nil // includes EAGAIN on RCVTIMEO expiry
++            if mmapBuf == nil && used >= 65536 {
++                let acc = LilCodec.MmapLineAccumulator()
++                guard let dst = acc.ensureWritable(additional: used + maxChunk, cap: capLimit) else { return nil }
++                small.withUnsafeBytes { raw in
++                    if let base = raw.baseAddress, used > 0 { memcpy(dst, base, used) }
++                }
++                acc.advance(by: used)
++                small = Data()
++                mmapBuf = acc
+             }
+-            // LineBuffer's one scan finds the delimiter; the cap is checked on
+-            // what it reports. At most one chunk is buffered past the cap.
+-            if let line = lineBuffer.append(Data(buf[0..<n])).first {
+-                return line.count <= maxBytes ? line : nil
++
++            if let acc = mmapBuf {
++                if acc.count >= capLimit { return nil }
++                guard let dst = acc.ensureWritable(additional: min(maxChunk, capLimit - acc.count), cap: capLimit) else {
++                    return nil
++                }
++                let toRead = min(acc.writableBytes(cap: capLimit), maxChunk)
++                let n = read(fd, dst, toRead)
++                if n == 0 { return nil }
++                if n < 0 {
++                    if errno == EINTR { continue }
++                    return nil
++                }
++                if let found = memchr(dst, 0x0A, n) {
++                    let nl = acc.count + UnsafeRawPointer(dst).distance(to: UnsafeRawPointer(found))
++                    guard nl <= maxBytes else { return nil }
++                    return acc.takeData(length: nl)
++                }
++                acc.advance(by: n)
++                if acc.count > maxBytes { return nil }
++            } else {
++                if used == small.count {
++                    if used >= capLimit { return nil }
++                    let desired = small.isEmpty ? 4096 : min(small.count * 2, 65536)
++                    small.count = min(max(desired, used + min(maxChunk, capLimit - used)), capLimit)
++                }
++                let toRead = min(small.count - used, maxChunk)
++                let n: Int = small.withUnsafeMutableBytes { raw in
++                    guard let base = raw.baseAddress else { return -1 }
++                    return read(fd, base.advanced(by: used), toRead)
++                }
++                if n == 0 { return nil }
++                if n < 0 {
++                    if errno == EINTR { continue }
++                    return nil
++                }
++                let nlOffset: Int? = small.withUnsafeBytes { raw in
++                    guard let base = raw.baseAddress else { return nil }
++                    let start = base.advanced(by: used)
++                    guard let found = memchr(start, 0x0A, n) else { return nil }
++                    return used + start.distance(to: UnsafeRawPointer(found))
++                }
++                used += n
++                if let nl = nlOffset {
++                    guard nl <= maxBytes else { return nil }
++                    small.count = nl
++                    return small
++                }
++                if used > maxBytes { return nil }
+             }
+-            if lineBuffer.pending.count > maxBytes { return nil }
+         }
+     }
+ 
+@@ -332,7 +384,13 @@ enum RelayClient {
+     /// streams several MB, so its reads get a longer bound and the relay's full
+     /// message cap (PROTOCOL.md history-query). A reported failure throws.
+     static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
+-        let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
++        let fd = try connect(path: socketPath, timeoutMs: 500)
++        defer { Darwin.close(fd) }
++        var tv = timeval(tv_sec: 15, tv_usec: 0)
++        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
++        if !writeAll(fd, try LilCodec.encodeLine(message)) { throw RelayError.writeFailed }
++        guard let reply = readLine(fd, maxBytes: LilCodec.maxMessageBytes) else { throw RelayError.noReplyLine }
++        guard let result = try? LilCodec.decodeHistoryResult(from: reply) else { throw RelayError.decodeFailed }
+         if result.error != nil { throw RelayError.reportedFailure }
+         return result.items
+     }
+diff --git a/mac/Sources/LilShared/Codec.swift b/mac/Sources/LilShared/Codec.swift
+index e8378f4..3515379 100644
+--- a/mac/Sources/LilShared/Codec.swift
++++ b/mac/Sources/LilShared/Codec.swift
+@@ -1,5 +1,11 @@
+ import Foundation
+ 
++#if canImport(Glibc)
++import Glibc
++#else
++import Darwin
++#endif
++
+ /// JSON encode/decode helpers shared by the app and host.
+ ///
+ /// The app<->host transport is newline-delimited JSON (one compact object per
+@@ -12,6 +18,373 @@ public enum LilCodec {
+     /// several MB; nothing larger can reach the host, so neither hop cuts lower.
+     public static let maxMessageBytes = 64 * 1024 * 1024
+ 
++    /// Threshold above which transient IPC buffers use anonymous `mmap`/`munmap`
++    /// instead of `malloc`, preventing macOS 27's deferred-reclaim large cache
++    /// (`Malloc Large (empty)`) from charging freed multi-MB buffers to
++    /// `phys_footprint` indefinitely.
++    public static let mmapThresholdBytes = 256 * 1024
++
++    /// Allocate a zero-filled `Data` backed by `mmap(MAP_ANON)` for large
++    /// transient frames, returning pages immediately to the kernel on `munmap`
++    /// when `Data` is released. Falls back to normal `Data` below threshold.
++    public static func allocateTransientBuffer(count: Int) -> Data {
++        guard count >= mmapThresholdBytes else { return Data(count: count) }
++        let pageSize = Int(getpagesize())
++        let mappedSize = (count + pageSize - 1) & ~(pageSize - 1)
++        let ptr = mmap(nil, mappedSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
++        guard ptr != MAP_FAILED, let base = ptr else { return Data(count: count) }
++        return Data(bytesNoCopy: base, count: count, deallocator: .custom { p, _ in
++            _ = munmap(p, mappedSize)
++        })
++    }
++
++    /// Growable anonymous `mmap` buffer for reading multi-MB socket lines
++    /// without feeding macOS 27 `Malloc Large (empty)`.
++    public final class MmapLineAccumulator {
++        private var ptr: UnsafeMutableRawPointer?
++        private var mappedCapacity = 0
++        public private(set) var count = 0
++
++        public init() {}
++
++        deinit {
++            if let p = ptr { _ = munmap(p, mappedCapacity) }
++        }
++
++        public func ensureWritable(additional: Int, cap: Int) -> UnsafeMutableRawPointer? {
++            let needed = min(count + additional, cap)
++            if needed > mappedCapacity {
++                let pageSize = Int(getpagesize())
++                let rawNext = mappedCapacity == 0 ? max(needed, 256 * 1024) : max(needed, mappedCapacity * 2)
++                let nextCap = (min(rawNext, cap + pageSize) + pageSize - 1) & ~(pageSize - 1)
++                let newPtr = mmap(nil, nextCap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
++                guard newPtr != MAP_FAILED, let base = newPtr else { return nil }
++                if let old = ptr {
++                    if count > 0 { memcpy(base, old, count) }
++                    _ = munmap(old, mappedCapacity)
++                }
++                ptr = base
++                mappedCapacity = nextCap
++            }
++            return ptr?.advanced(by: count)
++        }
++
++        public func writableBytes(cap: Int) -> Int {
++            min(mappedCapacity, cap) - count
++        }
++
++        public func advance(by n: Int) { count += n }
++
++        public func byteBase() -> UnsafeRawPointer? { UnsafeRawPointer(ptr) }
++
++        /// Transfer ownership of the mapped buffer (trimmed to `length`) into
++        /// a zero-copy `Data` that calls `munmap` on deallocation.
++        public func takeData(length: Int) -> Data {
++            guard let p = ptr else { return Data() }
++            let cap = mappedCapacity
++            ptr = nil
++            mappedCapacity = 0
++            count = 0
++            return Data(bytesNoCopy: p, count: length, deallocator: .custom { raw, _ in
++                _ = munmap(raw, cap)
++            })
++        }
++    }
++
++    /// Streaming zero-DOM UTF-8 decoder for `HistoryResultMessage`, avoiding
++    /// Foundation `JSONDecoder`'s ~35–45 MB intermediate allocation spike on
++    /// multi-MB history snapshots. Falls back to `JSONDecoder` on any error or
++    /// unexpected structure.
++    public static func decodeHistoryResult(from data: Data) throws -> HistoryResultMessage {
++        if let fast = fastDecodeHistoryResult(from: data) {
++            return fast
++        }
++        return try decodeLine(HistoryResultMessage.self, from: data)
++    }
++
++    private static func fastDecodeHistoryResult(from data: Data) -> HistoryResultMessage? {
++        data.withUnsafeBytes { raw -> HistoryResultMessage? in
++            let bytes = raw.bindMemory(to: UInt8.self)
++            let n = bytes.count
++            var i = 0
++
++            @inline(__always) func skipWS() {
++                while i < n {
++                    let b = bytes[i]
++                    if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { i += 1 } else { break }
++                }
++            }
++
++            func parseString() -> String? {
++                guard i < n, bytes[i] == 0x22 else { return nil }
++                i += 1
++                let start = i
++                var hasEscape = false
++                while i < n {
++                    let b = bytes[i]
++                    if b == 0x22 {
++                        let s: String
++                        if !hasEscape {
++                            s = String(decoding: bytes[start..<i], as: UTF8.self)
++                        } else {
++                            guard let decoded = unescapeJSONString(bytes, start: start, end: i) else { return nil }
++                            s = decoded
++                        }
++                        i += 1
++                        return s
++                    }
++                    if b == 0x5C {
++                        hasEscape = true
++                        i += 2
++                        continue
++                    }
++                    if b < 0x20 { return nil }
++                    i += 1
++                }
++                return nil
++            }
++
++            func parseDouble() -> Double? {
++                let start = i
++                var isPlainInt = true
++                if i < n, bytes[i] == 0x2D { isPlainInt = false; i += 1 }
++                var intVal: Int64 = 0
++                var digits = 0
++                while i < n {
++                    let b = bytes[i]
++                    if b >= 0x30 && b <= 0x39 {
++                        if isPlainInt && digits < 15 {
++                            intVal = intVal * 10 + Int64(b - 0x30)
++                        } else {
++                            isPlainInt = false
++                        }
++                        digits += 1
++                        i += 1
++                    } else if b == 0x2E || b == 0x65 || b == 0x45 || b == 0x2B || b == 0x2D {
++                        isPlainInt = false
++                        i += 1
++                    } else {
++                        break
++                    }
++                }
++                guard digits > 0 else { return nil }
++                if isPlainInt { return Double(intVal) }
++                let s = String(decoding: bytes[start..<i], as: UTF8.self)
++                return Double(s)
++            }
++
++            func parseInt() -> Int? {
++                guard let d = parseDouble() else { return nil }
++                return Int(d)
++            }
++
++            func skipValue() -> Bool {
++                skipWS()
++                guard i < n else { return false }
++                let b = bytes[i]
++                if b == 0x22 {
++                    i += 1
++                    while i < n {
++                        let c = bytes[i]
++                        if c == 0x5C { i += 2; continue }
++                        if c == 0x22 { i += 1; return true }
++                        i += 1
++                    }
++                    return false
++                }
++                if b == 0x7B || b == 0x5B {
++                    var depth = 0
++                    while i < n {
++                        let c = bytes[i]
++                        if c == 0x22 {
++                            i += 1
++                            while i < n {
++                                let sc = bytes[i]
++                                if sc == 0x5C { i += 2; continue }
++                                if sc == 0x22 { i += 1; break }
++                                i += 1
++                            }
++                            continue
++                        }
++                        if c == 0x7B || c == 0x5B { depth += 1 }
++                        else if c == 0x7D || c == 0x5D {
++                            depth -= 1
++                            if depth == 0 { i += 1; return true }
++                        }
++                        i += 1
++                    }
++                    return false
++                }
++                while i < n {
++                    let c = bytes[i]
++                    if c == 0x2C || c == 0x7D || c == 0x5D || c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D { break }
++                    i += 1
++                }
++                return true
++            }
++
++            func parseItem() -> HistoryItem? {
++                skipWS()
++                guard i < n, bytes[i] == 0x7B else { return nil }
++                i += 1
++                var url: String?
++                var title = ""
++                var lastVisitTime: Double = 0
++                var visitCount = 0
++                var typedCount = 0
++                while i < n {
++                    skipWS()
++                    guard i < n else { return nil }
++                    if bytes[i] == 0x7D { i += 1; break }
++                    if bytes[i] == 0x2C { i += 1; skipWS() }
++                    guard let key = parseString() else { return nil }
++                    skipWS()
++                    guard i < n, bytes[i] == 0x3A else { return nil }
++                    i += 1
++                    skipWS()
++                    switch key {
++                    case "url":
++                        guard let v = parseString() else { return nil }
++                        url = v
++                    case "title":
++                        if i < n, bytes[i] == 0x22 {
++                            guard let v = parseString() else { return nil }
++                            title = v
++                        } else if !skipValue() { return nil }
++                    case "lastVisitTime":
++                        if let v = parseDouble() { lastVisitTime = v }
++                        else if !skipValue() { return nil }
++                    case "visitCount":
++                        if let v = parseInt() { visitCount = v }
++                        else if !skipValue() { return nil }
++                    case "typedCount":
++                        if let v = parseInt() { typedCount = v }
++                        else if !skipValue() { return nil }
++                    default:
++                        if !skipValue() { return nil }
++                    }
++                }
++                guard let url else { return nil }
++                return HistoryItem(
++                    url: url,
++                    title: title,
++                    lastVisitTime: lastVisitTime,
++                    visitCount: visitCount,
++                    typedCount: typedCount
++                )
++            }
++
++            skipWS()
++            guard i < n, bytes[i] == 0x7B else { return nil }
++            i += 1
++            var msgType: String?
++            var msgId: String?
++            var items: [HistoryItem]?
++            while i < n {
++                skipWS()
++                guard i < n else { return nil }
++                if bytes[i] == 0x7D { i += 1; break }
++                if bytes[i] == 0x2C { i += 1; skipWS() }
++                guard let key = parseString() else { return nil }
++                skipWS()
++                guard i < n, bytes[i] == 0x3A else { return nil }
++                i += 1
++                skipWS()
++                switch key {
++                case "type":
++                    guard let v = parseString() else { return nil }
++                    msgType = v
++                case "id":
++                    guard let v = parseString() else { return nil }
++                    msgId = v
++                case "error":
++                    // Error replies are tiny; defer to JSONDecoder for exact enum handling.
++                    if i < n, bytes[i] == 0x6E { // null
++                        if !skipValue() { return nil }
++                    } else {
++                        return nil
++                    }
++                case "items":
++                    guard i < n, bytes[i] == 0x5B else { return nil }
++                    i += 1
++                    var arr: [HistoryItem] = []
++                    if n > 4096 { arr.reserveCapacity(min(100_000, n / 170)) }
++                    while i < n {
++                        skipWS()
++                        guard i < n else { return nil }
++                        if bytes[i] == 0x5D { i += 1; break }
++                        if bytes[i] == 0x2C { i += 1; continue }
++                        guard let item = parseItem() else { return nil }
++                        arr.append(item)
++                    }
++                    items = arr
++                default:
++                    if !skipValue() { return nil }
++                }
++            }
++            guard msgType == MessageType.historyResult.rawValue,
++                  let msgId, let items else { return nil }
++            return HistoryResultMessage(id: msgId, items: items)
++        }
++    }
++
++    private static func unescapeJSONString(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> String? {
++        var out: [UInt8] = []
++        out.reserveCapacity(end - start)
++        var i = start
++        func hexVal(_ b: UInt8) -> UInt32? {
++            if b >= 0x30 && b <= 0x39 { return UInt32(b - 0x30) }
++            if b >= 0x61 && b <= 0x66 { return UInt32(b - 0x61 + 10) }
++            if b >= 0x41 && b <= 0x46 { return UInt32(b - 0x41 + 10) }
++            return nil
++        }
++        func parseHex4(_ pos: Int) -> UInt32? {
++            guard pos + 4 <= end,
++                  let a = hexVal(bytes[pos]), let b = hexVal(bytes[pos + 1]),
++                  let c = hexVal(bytes[pos + 2]), let d = hexVal(bytes[pos + 3]) else { return nil }
++            return (a << 12) | (b << 8) | (c << 4) | d
++        }
++        while i < end {
++            let b = bytes[i]
++            if b != 0x5C {
++                out.append(b)
++                i += 1
++                continue
++            }
++            i += 1
++            guard i < end else { return nil }
++            switch bytes[i] {
++            case 0x22: out.append(0x22); i += 1
++            case 0x5C: out.append(0x5C); i += 1
++            case 0x2F: out.append(0x2F); i += 1
++            case 0x62: out.append(0x08); i += 1
++            case 0x66: out.append(0x0C); i += 1
++            case 0x6E: out.append(0x0A); i += 1
++            case 0x72: out.append(0x0D); i += 1
++            case 0x74: out.append(0x09); i += 1
++            case 0x75: // \uXXXX
++                i += 1
++                guard let u1 = parseHex4(i) else { return nil }
++                i += 4
++                let scalarVal: UInt32
++                if u1 >= 0xD800 && u1 <= 0xDBFF {
++                    // High surrogate — expect \uXXXX low surrogate
++                    guard i + 6 <= end, bytes[i] == 0x5C, bytes[i + 1] == 0x75,
++                          let u2 = parseHex4(i + 2), u2 >= 0xDC00 && u2 <= 0xDFFF else { return nil }
++                    i += 6
++                    scalarVal = 0x10000 + ((u1 - 0xD800) << 10) + (u2 - 0xDC00)
++                } else {
++                    scalarVal = u1
++                }
++                guard let scalar = Unicode.Scalar(scalarVal) else { return nil }
++                for ub in scalar.utf8 { out.append(ub) }
++            default:
++                return nil
++            }
++        }
++        return String(decoding: out, as: UTF8.self)
++    }
++
+     /// A single encoder configured to emit compact JSON with no stray newlines.
+     /// (JSONEncoder never inserts newlines unless `.prettyPrinted` is set, so
+     /// the encoded bytes are safe to frame with a trailing '\n'.)
+diff --git a/mac/Sources/lilchromium-host/NativeMessaging.swift b/mac/Sources/lilchromium-host/NativeMessaging.swift
+index 7d6ee51..5798e2f 100644
+--- a/mac/Sources/lilchromium-host/NativeMessaging.swift
++++ b/mac/Sources/lilchromium-host/NativeMessaging.swift
+@@ -64,9 +64,11 @@ final class NativeMessaging {
+     }
+ 
+     /// Read exactly `count` bytes from stdin (fd 0), looping over partial reads.
+-    /// Returns nil on EOF (0-byte read) or a hard error.
++    /// Returns nil on EOF (0-byte read) or a hard error. Large frames use
++    /// anonymous `mmap`/`munmap` so freed multi-MB buffers never linger in
++    /// macOS 27 `Malloc Large (empty)`.
+     private func readExactly(_ count: Int) -> Data? {
+-        var buffer = Data(count: count)
++        var buffer = LilCodec.allocateTransientBuffer(count: count)
+         var total = 0
+         let ok: Bool = buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
+             guard let base = raw.baseAddress else { return false }
+
+base-commit: 5c6383d7fa9fc15dbff88075a4ceaf73416ffbdb

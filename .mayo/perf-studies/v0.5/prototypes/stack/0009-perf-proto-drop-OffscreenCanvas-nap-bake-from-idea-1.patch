@@ -1,0 +1,83 @@
+From 3428209368ab0667e8f3601c6ca634e1290cb433 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:50:17 -0500
+Subject: [PATCH 09/15] perf(proto): drop OffscreenCanvas nap bake from idea 12
+ (keep lazy loadHoverbar + revokeObjectURL)
+
+---
+ extension/background.js | 32 +++-----------------------------
+ extension/sleep.html    |  5 +++--
+ 2 files changed, 6 insertions(+), 31 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index 3ef916a..213f4d9 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -2122,41 +2122,15 @@ function throttledCapture(windowId) {
+   return next;
+ }
+ 
+-async function dataUrlToNapBlob(dataUrl, targetBounds) {
+-  let rawBlob = null;
++async function dataUrlToNapBlob(dataUrl) {
+   try {
+     if (typeof fetch === "function") {
+-      rawBlob = await (await fetch(dataUrl)).blob();
++      return await (await fetch(dataUrl)).blob();
+     }
+   } catch (_) {
+     /* fallback below */
+   }
+-  if (!rawBlob) rawBlob = dataUrlToBlob(dataUrl);
+-  if (!rawBlob) return null;
+-  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") {
+-    return rawBlob;
+-  }
+-  try {
+-    const bmp = await createImageBitmap(rawBlob);
+-    // Downscale 2x Retina captures to 1x CSS dimensions and bake saturate(0.9) blur(2px)
+-    // into the JPEG so sleep.html needs no live GPU filter/backdrop-filter surfaces.
+-    const maxW = targetBounds && targetBounds.width ? Math.min(bmp.width, Math.round(targetBounds.width)) : bmp.width;
+-    const scale = maxW / bmp.width;
+-    const w = Math.max(1, Math.round(bmp.width * scale));
+-    const h = Math.max(1, Math.round(bmp.height * scale));
+-    const canvas = new OffscreenCanvas(w, h);
+-    const ctx = canvas.getContext("2d");
+-    if (ctx) {
+-      ctx.filter = "saturate(0.9) blur(2px)";
+-      ctx.drawImage(bmp, 0, 0, w, h);
+-      bmp.close();
+-      return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.65 });
+-    }
+-    bmp.close();
+-  } catch (e) {
+-    log("nap offscreen bake fallback", e && e.message ? e.message : e);
+-  }
+-  return rawBlob;
++  return dataUrlToBlob(dataUrl);
+ }
+ 
+ function dataUrlToBlob(dataUrl) {
+diff --git a/extension/sleep.html b/extension/sleep.html
+index eae2282..1bbf72d 100644
+--- a/extension/sleep.html
++++ b/extension/sleep.html
+@@ -19,15 +19,16 @@
+         height: 100%;
+         object-fit: cover;
+         object-position: top center;
++        filter: saturate(0.9);
+       }
+       /* No image before the capture loads, or when there is none. */
+       #shot:not([src]) {
+         display: none;
+       }
+-      /* Color set at runtime from ?tint; default purple. Blur & desaturation are
+-         baked into the capture JPEG so napping lils keep no live GPU filter surfaces. */
++      /* Color set at runtime from ?tint; default purple. */
+       #tint {
+         background: rgba(88, 60, 140, 0.55);
++        backdrop-filter: blur(2px);
+       }
+       .card {
+         width: 280px;

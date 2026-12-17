@@ -1,0 +1,175 @@
+From 9ee2c8e9e4400349e5b2a1b79bb7152efe524abb Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:49:54 -0500
+Subject: [PATCH 02/15] =?UTF-8?q?Revert=20"perf(proto):=20idea=207=20?=
+ =?UTF-8?q?=E2=80=94=20fast-path=20LilFronter=20and=20async=20activation?=
+ =?UTF-8?q?=20wait"?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+This reverts commit 33294fb60afdbb6d25acfb6f6cc7a60ef9abedb2.
+---
+ mac/Sources/lilchromium-host/LilFronter.swift | 97 ++-----------------
+ .../lilchromium-host/WindowFocus.swift        |  2 +-
+ 2 files changed, 11 insertions(+), 88 deletions(-)
+
+diff --git a/mac/Sources/lilchromium-host/LilFronter.swift b/mac/Sources/lilchromium-host/LilFronter.swift
+index b8e7e96..fdd9b40 100644
+--- a/mac/Sources/lilchromium-host/LilFronter.swift
++++ b/mac/Sources/lilchromium-host/LilFronter.swift
+@@ -39,24 +39,8 @@ final class LilFronter {
+         }
+         // Without a Space per display there is only one active display.
+         guard !Self.displaysShareOneSpace,
+-              let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier, inFront != browser
+-        else { return FocusLilMessage(id: request.id) }
+-
+-        let displays = Self.displays()
+-        if displays.count <= 1 { return FocusLilMessage(id: request.id) }
+-
+-        let bounds = CGRect(request.bounds)
+-        let onScreen = Self.windows(of: browser, .optionOnScreenOnly)
+-        if let fast = Self.fastDecision(of: bounds, onScreen: onScreen, displays: displays, canCycle: windowFocus.canReachNewWindows) {
+-            switch fast {
+-            case .sameDisplay:
+-                return FocusLilMessage(id: request.id)
+-            case .via(let topDisplay):
+-                return FocusLilMessage(id: request.id, via: Self.origin(centering: request.bounds, on: topDisplay))
+-            }
+-        }
+-
+-        guard case let .anotherDisplay(lil, topDisplay) = await placement(of: bounds, displays: displays)
++              let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier, inFront != browser,
++              case let .anotherDisplay(lil, topDisplay) = await placement(of: CGRect(request.bounds))
+         else { return FocusLilMessage(id: request.id) }
+         if windowFocus.give(to: lil), await waitUntilFront(browser) {
+             return FocusLilMessage(id: request.id)
+@@ -64,17 +48,12 @@ final class LilFronter {
+         return FocusLilMessage(id: request.id, via: Self.origin(centering: request.bounds, on: topDisplay))
+     }
+ 
+-    private func placement(of bounds: CGRect, displays: [CGRect]) async -> Placement {
++    private func placement(of bounds: CGRect) async -> Placement {
+         var placement = Placement.missing
+         await poll {
+-            // Note: `.optionAll` does NOT preserve front-to-back Z-order on macOS 27
+-            // (it orders by window ID), so `.optionOnScreenOnly` is required for Z-order.
+             placement = Self.placement(
+-                of: bounds,
+-                onScreen: Self.windows(of: self.browser, .optionOnScreenOnly),
+-                all: Self.windows(of: self.browser, .optionAll),
+-                displays: displays
+-            )
++                of: bounds, onScreen: Self.windows(of: self.browser, .optionOnScreenOnly),
++                all: Self.windows(of: self.browser, .optionAll), displays: Self.displays())
+             return placement != .missing
+         }
+         return placement
+@@ -82,38 +61,7 @@ final class LilFronter {
+ 
+     @discardableResult
+     private func waitUntilFront(_ pid: pid_t) async -> Bool {
+-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+-        return await withCheckedContinuation { continuation in
+-            var resumed = false
+-            var observer: NSObjectProtocol?
+-            let finish: @MainActor (Bool) -> Void = { ok in
+-                guard !resumed else { return }
+-                resumed = true
+-                if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+-                continuation.resume(returning: ok)
+-            }
+-            observer = NSWorkspace.shared.notificationCenter.addObserver(
+-                forName: NSWorkspace.didActivateApplicationNotification,
+-                object: nil,
+-                queue: .main
+-            ) { note in
+-                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+-                let hit = app?.processIdentifier == pid
+-                MainActor.assumeIsolated {
+-                    if hit || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+-                        finish(true)
+-                    }
+-                }
+-            }
+-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+-                finish(true)
+-                return
+-            }
+-            Task { @MainActor in
+-                try? await Task.sleep(for: .milliseconds(150))
+-                finish(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+-            }
+-        }
++        await poll { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+     }
+ 
+     /// Check every 2 ms, for 150 ms at most. The extension stops waiting at 400.
+@@ -127,36 +75,15 @@ final class LilFronter {
+         return true
+     }
+ 
+-    /// "Displays have separate Spaces" is off in System Settings (only changes across login sessions).
++    /// "Displays have separate Spaces" is off in System Settings.
+     // verified: macOS 27, 2026-12-15 — NSScreen.screensHaveSeparateSpaces says
+     // false for either setting in a process that, like this host, has no
+     // NSApplication. This default is what the setting writes.
+-    private static let displaysShareOneSpace: Bool =
++    private static var displaysShareOneSpace: Bool {
+         UserDefaults(suiteName: "com.apple.spaces")?.bool(forKey: "spans-displays") ?? false
+-
+-    // MARK: - Placement
+-
+-    enum FastDecision: Equatable {
+-        case sameDisplay
+-        case via(CGRect)
+     }
+ 
+-    /// Decides without polling for the new lil when the outcome is already fixed:
+-    /// - Single display, or every window ahead of the first non-`bounds` window is on `lilDisplay`
+-    ///   and that window itself is nil or on `lilDisplay` -> guaranteed `.sameDisplay`.
+-    /// - Top on-screen window is on another display (not at `bounds`) and `SLSCycleWindows`
+-    ///   cannot reach new windows -> `via` depends only on `topDisplay`, never on `lil.id`.
+-    nonisolated static func fastDecision(
+-        of bounds: CGRect, onScreen: [Window], displays: [CGRect], canCycle: Bool
+-    ) -> FastDecision? {
+-        guard displays.count > 1 else { return .sameDisplay }
+-        guard let lilDisplay = display(forBounds: bounds, in: displays) else { return nil }
+-        guard let firstOther = onScreen.first(where: { $0.bounds != bounds }) else { return .sameDisplay }
+-        guard let topDisplay = display(of: firstOther, in: displays) else { return nil }
+-        if topDisplay == lilDisplay { return .sameDisplay }
+-        if !canCycle, onScreen.first == firstOther { return .via(topDisplay) }
+-        return nil
+-    }
++    // MARK: - Placement
+ 
+     struct Window: Equatable {
+         let id: CGWindowID
+@@ -194,12 +121,8 @@ final class LilFronter {
+ 
+     /// macOS counts a window to the display that shows most of it.
+     nonisolated private static func display(of window: Window, in displays: [CGRect]) -> CGRect? {
+-        display(forBounds: window.bounds, in: displays)
+-    }
+-
+-    nonisolated private static func display(forBounds bounds: CGRect, in displays: [CGRect]) -> CGRect? {
+         func shown(on display: CGRect) -> CGFloat {
+-            let overlap = display.intersection(bounds)
++            let overlap = display.intersection(window.bounds)
+             return overlap.isNull ? 0 : overlap.width * overlap.height
+         }
+         return displays.max { shown(on: $0) < shown(on: $1) }
+diff --git a/mac/Sources/lilchromium-host/WindowFocus.swift b/mac/Sources/lilchromium-host/WindowFocus.swift
+index 94d3e58..a66bb12 100644
+--- a/mac/Sources/lilchromium-host/WindowFocus.swift
++++ b/mac/Sources/lilchromium-host/WindowFocus.swift
+@@ -44,7 +44,7 @@ struct WindowFocus {
+     /// made, so a host that has made no call counts from its own start.
+     private var lastUse = ProcessInfo.processInfo.systemUptime
+ 
+-    var canReachNewWindows: Bool {
++    private var canReachNewWindows: Bool {
+         let buttons: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
+         let sinceClick = buttons.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min()!
+         return sinceClick < ProcessInfo.processInfo.systemUptime - lastUse

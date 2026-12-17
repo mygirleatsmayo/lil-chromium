@@ -1,0 +1,247 @@
+From 5c183fa2649a7d03f7ebe22466f37560d1a75925 Mon Sep 17 00:00:00 2001
+From: mygirleatsmayo <71596051+mygirleatsmayo@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 16:14:45 -0500
+Subject: [PATCH 08/15] =?UTF-8?q?perf(proto):=20idea=2012=20=E2=80=94=20la?=
+ =?UTF-8?q?zy=20loadHoverbar=20and=20baked-blur=201x=20Lil=20Nap=20capture?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extension/background.js          | 39 ++++++++++++++++++++++++++++-
+ extension/overlay.js             | 43 ++++++++++++++++++++++++--------
+ extension/sleep.html             |  5 ++--
+ extension/sleep.js               | 12 ++++++---
+ extension/test/moved-tab.test.js |  1 +
+ extension/test/overlay.test.js   |  1 +
+ 6 files changed, 84 insertions(+), 17 deletions(-)
+
+diff --git a/extension/background.js b/extension/background.js
+index 75a336e..3ef916a 100644
+--- a/extension/background.js
++++ b/extension/background.js
+@@ -2122,6 +2122,43 @@ function throttledCapture(windowId) {
+   return next;
+ }
+ 
++async function dataUrlToNapBlob(dataUrl, targetBounds) {
++  let rawBlob = null;
++  try {
++    if (typeof fetch === "function") {
++      rawBlob = await (await fetch(dataUrl)).blob();
++    }
++  } catch (_) {
++    /* fallback below */
++  }
++  if (!rawBlob) rawBlob = dataUrlToBlob(dataUrl);
++  if (!rawBlob) return null;
++  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") {
++    return rawBlob;
++  }
++  try {
++    const bmp = await createImageBitmap(rawBlob);
++    // Downscale 2x Retina captures to 1x CSS dimensions and bake saturate(0.9) blur(2px)
++    // into the JPEG so sleep.html needs no live GPU filter/backdrop-filter surfaces.
++    const maxW = targetBounds && targetBounds.width ? Math.min(bmp.width, Math.round(targetBounds.width)) : bmp.width;
++    const scale = maxW / bmp.width;
++    const w = Math.max(1, Math.round(bmp.width * scale));
++    const h = Math.max(1, Math.round(bmp.height * scale));
++    const canvas = new OffscreenCanvas(w, h);
++    const ctx = canvas.getContext("2d");
++    if (ctx) {
++      ctx.filter = "saturate(0.9) blur(2px)";
++      ctx.drawImage(bmp, 0, 0, w, h);
++      bmp.close();
++      return await canvas.convertToBlob({ type: "image/jpeg", quality: 0.65 });
++    }
++    bmp.close();
++  } catch (e) {
++    log("nap offscreen bake fallback", e && e.message ? e.message : e);
++  }
++  return rawBlob;
++}
++
+ function dataUrlToBlob(dataUrl) {
+   try {
+     const comma = dataUrl.indexOf(",");
+@@ -2164,7 +2201,7 @@ async function sleepLil(windowId, { keepAwake = null } = {}) {
+     log("sleepLil: capture failed for", windowId);
+     return false;
+   }
+-  const blob = dataUrlToBlob(dataUrl);
++  const blob = await dataUrlToNapBlob(dataUrl, entry.bounds);
+   if (!blob) return false;
+ 
+   const captureKey = windowId + "-" + Date.now();
+diff --git a/extension/overlay.js b/extension/overlay.js
+index f91f1af..a7ab1d0 100644
+--- a/extension/overlay.js
++++ b/extension/overlay.js
+@@ -81,8 +81,7 @@
+     const { signal } = lil;
+     startFormDirtyTracking(signal, true);
+     startInteractionReporting(signal);
+-    await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
+-    if (!signal.aborted) mountUI(signal);
++    mountUI(signal);
+   }
+ 
+   // =========================================================================
+@@ -256,7 +255,20 @@
+     };
+     let back = { rows: [], more: false }; // the Back menu, as last heard
+     let bar = null;
+-    const hoverbar = () => (bar ||= createHoverbar({ signal, send, context, back }));
++    const ensureHoverbar = async () => {
++      if (bar) return bar;
++      await (hoverbarFiles ||= send({ action: "loadHoverbar" }));
++      if (signal.aborted || typeof createHoverbar !== "function") return null;
++      return (bar ||= createHoverbar({ signal, send, context, back }));
++    };
++    const withHoverbar = (fn) => {
++      if (bar) return fn(bar);
++      if (typeof createHoverbar === "function") {
++        bar = createHoverbar({ signal, send, context, back });
++        return fn(bar);
++      }
++      void ensureHoverbar().then((b) => b && fn(b));
++    };
+ 
+     // ---- Context. The worker pushes a replaced one to every live lil
+     // (issue #12): style, tint, names and the reveal zone apply at once. ----
+@@ -282,8 +294,17 @@
+         if (near === nearTop) return;
+         nearTop = near;
+         clearTimeout(revealTimer);
+-        if (near) revealTimer = setTimeout(() => hoverbar().setPointerNear(true), REVEAL_DELAY_MS);
+-        else if (bar) bar.setPointerNear(false);
++        if (near) {
++          // Kick off lazy hoverbar script injection at t=0 so it finishes inside the 80ms intent delay.
++          hoverbarFiles ||= send({ action: "loadHoverbar" });
++          revealTimer = setTimeout(() => {
++            withHoverbar((b) => {
++              if (nearTop) b.setPointerNear(true);
++            });
++          }, REVEAL_DELAY_MS);
++        } else if (bar) {
++          bar.setPointerNear(false);
++        }
+       },
+       { capture: true, signal }
+     );
+@@ -297,7 +318,7 @@
+         if (key !== "l" && key !== "o") return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (key === "l") hoverbar().editAddress();
++        if (key === "l") withHoverbar((b) => b.editAddress());
+         else void send({ action: "promote", dest: "primary" });
+       },
+       { capture: true, signal }
+@@ -308,7 +329,7 @@
+       (e) => {
+         if (e.key.toLowerCase() !== "d" || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.defaultPrevented) return;
+         e.preventDefault();
+-        hoverbar().bookmarkPage();
++        withHoverbar((b) => b.bookmarkPage());
+       },
+       { signal }
+     );
+@@ -373,9 +394,11 @@
+ 
+     // ---- Incognito notice: an incognito lil fell back to a normal one. ----
+     const showHint = () =>
+-      hoverbar().toast("Opened without incognito. Allow lil-chromium in incognito first.", {
+-        action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
+-      });
++      withHoverbar((b) =>
++        b.toast("Opened without incognito. Allow lil-chromium in incognito first.", {
++          action: { label: "Show Setting", run: () => send({ action: "openExtensionDetails", keepLil: true }) },
++        })
++      );
+     onWorkerMessage("incognitoHint", showHint, signal);
+     // Ask for one that was sent before this page could listen.
+     void send({ action: "pendingIncognitoHint" }).then((resp) => {
+diff --git a/extension/sleep.html b/extension/sleep.html
+index 1bbf72d..eae2282 100644
+--- a/extension/sleep.html
++++ b/extension/sleep.html
+@@ -19,16 +19,15 @@
+         height: 100%;
+         object-fit: cover;
+         object-position: top center;
+-        filter: saturate(0.9);
+       }
+       /* No image before the capture loads, or when there is none. */
+       #shot:not([src]) {
+         display: none;
+       }
+-      /* Color set at runtime from ?tint; default purple. */
++      /* Color set at runtime from ?tint; default purple. Blur & desaturation are
++         baked into the capture JPEG so napping lils keep no live GPU filter surfaces. */
+       #tint {
+         background: rgba(88, 60, 140, 0.55);
+-        backdrop-filter: blur(2px);
+       }
+       .card {
+         width: 280px;
+diff --git a/extension/sleep.js b/extension/sleep.js
+index e8ed9c2..ea64517 100644
+--- a/extension/sleep.js
++++ b/extension/sleep.js
+@@ -127,12 +127,20 @@
+   }
+ 
+   let objectUrl = null;
++  function revokeObjectUrl() {
++    if (objectUrl) {
++      URL.revokeObjectURL(objectUrl);
++      objectUrl = null;
++    }
++  }
+   (async () => {
+     if (!captureKey) return;
+     try {
+       const blob = await idbGet(captureKey);
+       if (blob) {
+         objectUrl = URL.createObjectURL(blob);
++        shot.addEventListener("load", revokeObjectUrl, { once: true });
++        shot.addEventListener("error", revokeObjectUrl, { once: true });
+         shot.src = objectUrl;
+       }
+     } catch (_) {
+@@ -140,9 +148,7 @@
+     }
+   })();
+ 
+-  window.addEventListener("beforeunload", () => {
+-    if (objectUrl) URL.revokeObjectURL(objectUrl);
+-  });
++  window.addEventListener("beforeunload", revokeObjectUrl);
+ 
+   // ---- Wake on any click. The worker owns the bounded transition (see
+   // PROTOCOL.md Lil Nap). The direct fallback below fires only on an explicit
+diff --git a/extension/test/moved-tab.test.js b/extension/test/moved-tab.test.js
+index 98f5df6..b3298c6 100644
+--- a/extension/test/moved-tab.test.js
++++ b/extension/test/moved-tab.test.js
+@@ -85,6 +85,7 @@ for (const [label, dest, extra] of [
+     await t.sendToLil();
+     // Leave with the bar revealed and a suggestions query waiting.
+     t.page.key(t.page.window, "l", { metaKey: true });
++    await t.page.flush();
+     type(t.page, t.page.addr, "git");
+ 
+     await t.promote(dest, extra);
+diff --git a/extension/test/overlay.test.js b/extension/test/overlay.test.js
+index 8bce00e..4c0a6bf 100644
+--- a/extension/test/overlay.test.js
++++ b/extension/test/overlay.test.js
+@@ -44,6 +44,7 @@ test("Command+L reveals and focuses the address field when mouse reveal is disab
+   assert.equal(page.bar, null);
+ 
+   page.key(page.window, "l", { metaKey: true });
++  await page.flush();
+   assert.equal(page.bar.classList.contains("show"), true);
+   assert.equal(page.root.activeElement === page.addr, true);
+   assert.equal(page.addr.classList.contains("hidden"), false);
