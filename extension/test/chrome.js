@@ -351,7 +351,9 @@ export function createChrome(options = {}) {
 
   async function handOffKey(win) {
     if (!win.focused) return;
-    const next = [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id)) ?? WINDOW_ID_NONE;
+    // `handoffTo`: names another sibling, as Chromium need not pick the latest.
+    const next =
+      options.handoffTo?.() ?? [...focusOrder].reverse().find((id) => id !== win.id && windows.has(id)) ?? WINDOW_ID_NONE;
     focusExclusive(next);
     await events.windows.onFocusChanged.fire(next);
   }

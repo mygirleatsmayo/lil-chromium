@@ -410,7 +410,8 @@ function unwindsFocus(windowId, heldFocus) {
 // issue-31 trace-2026-09-17T23-20-49-256Z.jsonl, restore-attempt to
 // Chromium reporting no focused window in 18–26 ms; 2026-09-18.
 async function restoreAtTeardown(windowId) {
-  let prior = knownPriorContext(windowId);
+  // A key handoff to the lil's source has already rewritten the history.
+  let prior = lastTransfer?.from === windowId ? lastTransfer.fromPrior : knownPriorContext(windowId);
   if (prior === undefined) prior = await storedPriorContext(windowId);
   if (prior === undefined) return false;
   await restorePriorContext(prior, "tab-removed");
@@ -448,7 +449,9 @@ focusTraceInit({ isLil: (windowId) => isEphemeralWindow(windowId) });
 //     what it overwrote and onRemoved puts it back (revertHandoffFrom).
 const explicitFocus = new Set(); // window ids whose next focus event is the worker's doing
 const everFocused = new Set(); // window ids that have had a focus event (creation focus included)
-let lastTransfer = null; // { to, from, displaced: Promise<prior context the record replaced> } for the latest focus event
+// The latest focus event: { from, fromPrior: the prior context `from` had,
+// displaced: Promise<Map of the prior contexts the record replaced> }.
+let lastTransfer = null;
 
 // Explicit focus. Used after windows.create when a lil is asked to take focus.
 // A window Chromium already reports focused raises no event for the update,
@@ -566,7 +569,9 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   lastFocusedWindowId = windowId;
   const skipHistory = explicitFocus.delete(windowId) || previous === windowId || lilsComingForward > 0;
   if (skipHistory) endTransferUnlessHandoff();
-  else lastTransfer = { to: windowId, from: previous, displaced: recordFocusHistory(windowId, previous) };
+  else {
+    lastTransfer = { from: previous, fromPrior: knownPriorContext(previous), displaced: recordFocusHistory(windowId, previous) };
+  }
   const win = await safe(chrome.windows.get(windowId), "windows.get last-normal");
   focusTrace("focus-changed", async () => ({
     windowId,
@@ -595,39 +600,58 @@ async function priorContextOf(previousWindowId) {
   return win && win.type === "normal" ? { kind: "normal-window", windowId: previousWindowId } : undefined;
 }
 
-// Resolves to the prior context this write replaced (see setPriorContext).
+// Move a lil the user brought forward to the front of the focus history: a lil
+// that came from it now comes from wherever it did, so its own way back is not
+// lost and no two lils lead to each other. Resolves to what this replaced.
 async function recordFocusHistory(windowId, previousWindowId) {
   const prior = await priorContextOf(previousWindowId);
-  return prior === undefined ? undefined : setPriorContext(windowId, prior);
+  if (prior === undefined) return undefined;
+  return updatePriorContexts((priors) =>
+    priors.has(windowId) ? passOn(priors, windowId, priors.get(windowId)).set(windowId, prior) : new Map()
+  );
 }
 
-// Put back the prior context a key handoff from `closingWindowId` overwrote.
+// The changes that give each lil that came from `windowId` the prior context
+// `windowId` had. A registry from an older version can hold two lils that lead
+// to each other; neither may then lead to itself.
+function passOn(priors, windowId, itsPrior) {
+  const cameFrom = (prior, id) => prior?.kind === "lil" && prior.windowId === id;
+  const changes = new Map();
+  for (const [id, prior] of priors) {
+    if (cameFrom(prior, windowId)) changes.set(id, cameFrom(itsPrior, id) ? null : itsPrior);
+  }
+  return changes;
+}
+
+// Put back the prior contexts a key handoff from `closingWindowId` overwrote.
 async function revertHandoffFrom(closingWindowId) {
   const transfer = lastTransfer;
   if (!transfer || transfer.from !== closingWindowId) return;
   lastTransfer = null;
   const displaced = await transfer.displaced;
-  if (displaced !== undefined) await setPriorContext(transfer.to, displaced);
+  if (displaced) await updatePriorContexts(() => displaced);
 }
 
-// Write a lil's prior context; returns the value it replaced, or undefined
-// when `windowId` is not a lil.
-async function setPriorContext(windowId, prior) {
+// Write lils' prior contexts in one step. `change` gets every lil's as a Map
+// and returns a Map of the ones to write; resolves to the values they replaced.
+async function updatePriorContexts(change) {
   await incognitoLilsLoaded;
-  if (incognitoLils.has(windowId)) {
-    const overwrote = incognitoLils.get(windowId);
-    incognitoLils.set(windowId, prior);
-    void saveIncognitoLils();
-    return overwrote;
-  }
-  if (!(await isRegisteredLil(windowId))) return undefined;
   return updateRegistry((reg) => {
-    const entry = reg[String(windowId)];
-    if (!entry) return undefined;
-    const overwrote = normalizePriorContext(entry.priorContext);
-    entry.priorContext = prior;
-    priorContexts.set(windowId, prior);
-    return overwrote;
+    const priors = new Map(incognitoLils);
+    for (const [key, entry] of Object.entries(reg)) priors.set(Number(key), normalizePriorContext(entry.priorContext));
+    const replaced = new Map();
+    for (const [windowId, prior] of change(priors)) {
+      if (!priors.has(windowId)) continue;
+      replaced.set(windowId, priors.get(windowId));
+      if (incognitoLils.has(windowId)) {
+        incognitoLils.set(windowId, prior);
+        void saveIncognitoLils();
+      } else {
+        reg[String(windowId)].priorContext = prior;
+        priorContexts.set(windowId, prior);
+      }
+    }
+    return replaced;
   });
 }
 
@@ -1399,27 +1423,6 @@ function windowClosed(windowId, ms) {
   });
 }
 
-// A lil that came from a window now gone came, before that, from wherever the
-// window itself was opened over.
-async function inheritPriorContext(closedWindowId, closedPrior) {
-  // Refocusing the source can make the two lils each other's prior context.
-  const inherited = (id) => closedPrior?.kind === "lil" && closedPrior.windowId === id ? null : closedPrior;
-  const cameFromClosed = (prior) => !!prior && prior.kind === "lil" && prior.windowId === closedWindowId;
-  for (const [windowId, prior] of incognitoLils) {
-    if (!cameFromClosed(prior)) continue;
-    incognitoLils.set(windowId, inherited(windowId));
-    void saveIncognitoLils();
-  }
-  await updateRegistry((reg) => {
-    for (const [key, entry] of Object.entries(reg)) {
-      if (!cameFromClosed(entry.priorContext)) continue;
-      const id = Number(key);
-      entry.priorContext = inherited(id);
-      priorContexts.set(id, entry.priorContext);
-    }
-  });
-}
-
 async function refreshMenusForWindow(win) {
   const tab = win && win.tabs && win.tabs[0];
   if (tab) await updateContextMenusForTab(tab);
@@ -1693,6 +1696,7 @@ chrome.windows.onBoundsChanged.addListener(recordBounds);
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
   await incognitoLilsLoaded;
+  await revertHandoffFrom(windowId); // before this lil's own prior context is read
   const incognitoPriorContext = incognitoLils.get(windowId);
   const wasIncognito = incognitoLils.delete(windowId);
   if (wasIncognito) void saveIncognitoLils();
@@ -1719,9 +1723,10 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
     priorContext: normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext),
   });
 
-  await revertHandoffFrom(windowId);
+  // A lil that came from this one came, before that, from wherever it did.
   if (wasLil) {
-    await inheritPriorContext(windowId, normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext));
+    const prior = normalizePriorContext(entry ? entry.priorContext : incognitoPriorContext);
+    await updatePriorContexts((priors) => passOn(priors, windowId, prior));
   }
 
   // Consult the prior context exactly once, before deleting the lil's state,

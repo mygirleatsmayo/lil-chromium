@@ -194,21 +194,59 @@ test("a link from another app returns there from a browser that has not been use
 });
 
 for (const incognito of [false, true]) {
-  test(`refocusing and closing the source never sends its child back to itself (incognito: ${incognito})`, async () => {
+  test(`lils close in the order the user left them, then give the app back (nested incognito: ${incognito})`, async () => {
     const env = await bootInBackground();
+    const order = [];
+    const focused = () => env.windows().find((win) => win.focused)?.tabs[0].url;
+    const closeFront = async (win) => {
+      await env.message({ action: "closeWindow" }, sender(win));
+      await env.flush();
+      order.push(requests(env, "restore-focus").length ? "app" : focused());
+    };
     await env.deliver(fixture("message-open-prior-context"));
-    const source = lilAt(env, "https://example.com/from-mail");
-    await env.deliver({ type: "open", url: "https://nested.example/", left: 20, top: 20, incognito });
-    const nested = lilAt(env, "https://nested.example/");
-    await env.chrome.windows.update(source.id, { focused: true });
-    await env.flush();
-    await env.message({ action: "closeWindow" }, sender(source));
-    await env.flush();
-    const before = focusCalls(env, nested.id);
-    await env.message({ action: "closeWindow" }, sender(nested));
-    assert.equal(focusCalls(env, nested.id), before);
+    const first = lilAt(env, "https://example.com/from-mail");
+    await env.deliver({ type: "open", url: "https://second.example/", left: 20, top: 20, incognito });
+    const second = lilAt(env, "https://second.example/");
+    await env.deliver({ type: "open", url: "https://third.example/", left: 40, top: 40 });
+    const third = lilAt(env, "https://third.example/");
+
+    for (const win of [first, third, first]) {
+      await env.chrome.windows.update(win.id, { focused: true });
+      await env.flush();
+    }
+    for (const win of [first, third, second]) await closeFront(win);
+
+    assert.deepEqual(order, ["https://third.example/", "https://second.example/", "app"]);
+    assert.deepEqual(requests(env, "restore-focus"), [fixture("message-restore-focus")]);
   });
 }
+
+test("a closing lil whose key macOS hands to an older lil leaves the history as it was", async () => {
+  let oldest;
+  const env = await bootInBackground({ handoffFirst: true, handoffTo: () => oldest.id });
+  await env.deliver(fixture("message-open-prior-context"));
+  oldest = lilAt(env, "https://example.com/from-mail");
+  const open = async (url) => {
+    await env.deliver({ type: "open", url, left: 20, top: 20 });
+    return lilAt(env, url);
+  };
+  const middle = await open("https://middle.example/");
+  const newest = await open("https://newest.example/");
+
+  const focusedInTurn = [];
+  env.chrome.windows.onFocusChanged.addListener((id) => focusedInTurn.push(id));
+  await env.closeTab(newest.tabs[0].id);
+  await env.flush();
+  assert.deepEqual(focusedInTurn, [oldest.id, middle.id]);
+  assert.deepEqual(priorContext(env, middle), { kind: "lil", windowId: oldest.id });
+  assert.deepEqual(priorContext(env, oldest), fixture("message-open-prior-context").priorContext);
+
+  // The next one hands key to the very lil it came from: the app stays behind.
+  await env.closeTab(middle.tabs[0].id);
+  await env.flush();
+  assert.deepEqual(requests(env, "restore-focus"), []);
+  assert.deepEqual(priorContext(env, oldest), fixture("message-open-prior-context").priorContext);
+});
 
 test("a lil whose source lil is gone returns where the source lil came from", async () => {
   const env = await bootInBackground();
