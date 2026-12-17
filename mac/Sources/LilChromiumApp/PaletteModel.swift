@@ -207,12 +207,15 @@ struct PaletteReturnChord: OptionSet, Equatable, Sendable {
 /// Owns the in-memory history snapshot (as a prebuilt `Ranking.HistoryIndex`)
 /// and turns a query string into ordered rows.
 ///
-/// The index is rebuilt only when a new snapshot arrives (once per palette
-/// open). Ranking a keystroke still scans the whole window, so the controller
-/// runs it off the main thread on a `copy()`.
+/// Each open refreshes the snapshot. Ranking a keystroke still scans the
+/// whole window, so the controller runs it off the main thread on a `copy()`.
 final class PaletteModel {
 
-    private(set) var index: Ranking.HistoryIndex = .empty
+    // A page might have been deleted in the browser while the palette was
+    // closed. Never flash the previous rows or complete to one during a read.
+    private(set) var snapshot: Ranking.HistoryIndex = .empty
+    private var refreshing = false
+    var index: Ranking.HistoryIndex { refreshing ? .empty : snapshot }
 
     /// The browser the snapshot came from; nil until one lands.
     private(set) var source: String?
@@ -241,7 +244,7 @@ final class PaletteModel {
     /// `sending`: the copy shares no state, so it can move to another task.
     func copy() -> sending PaletteModel {
         let copy = PaletteModel()
-        copy.index = index
+        copy.snapshot = index
         copy.searchEngine = searchEngine
         copy.config = config
         copy.removed = removed
@@ -259,6 +262,7 @@ final class PaletteModel {
     private var newestRanking = 0
 
     func beginRefresh() -> RefreshTicket {
+        refreshing = true
         newestRefresh += 1
         return RefreshTicket(number: newestRefresh)
     }
@@ -268,12 +272,18 @@ final class PaletteModel {
     @discardableResult
     func install(_ index: Ranking.HistoryIndex, from ticket: RefreshTicket, browser: String = "") -> Bool {
         guard ticket.number == newestRefresh else { return false }
-        self.index = index
+        refreshing = false
+        snapshot = index
         source = browser
         outage = nil
         removals.snapshotInstalled(refresh: ticket.number)
         updateRemoved()
         return true
+    }
+
+    func refreshFailed() {
+        refreshing = false
+        if source == nil { outage = .primaryOutage() }
     }
 
     /// Whether `ticket`'s refresh is still the newest.
@@ -333,7 +343,7 @@ final class PaletteModel {
     func isGone(_ origin: Ranking.Origin) -> Bool { removed.origins.contains(origin) }
 
     private func updateRemoved() {
-        removed = Ranking.Removed(pages: removals.pages, from: removals.origins, in: index)
+        removed = Ranking.Removed(pages: removals.pages, from: removals.origins, in: snapshot)
     }
 
     /// Resolve Return at the native palette boundary. Unsupported modifier
@@ -472,6 +482,7 @@ final class PaletteModel {
     func status(for query: String, rows: [PaletteRow]) -> PaletteStatus? {
         let isOpening = query.trimmingWhitespace().isEmpty
         if rows.contains(where: { $0.kind == .history }) || (isOpening && config.opening == .empty) { return nil }
+        if refreshing { return .loading }
         if source == nil { return outage ?? .loading }
         if isOpening { return .noHistory(windowDays: windowDays) }
         return rows.first?.kind == .search ? .noMatch : nil

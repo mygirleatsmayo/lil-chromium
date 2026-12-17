@@ -77,6 +77,7 @@ function createClock() {
 function sandbox({ chrome, indexedDB, clock }) {
   return {
     chrome,
+    crypto,
     indexedDB,
     console: quietConsole,
     setTimeout: clock ? clock.setTimeout : setTimeout,

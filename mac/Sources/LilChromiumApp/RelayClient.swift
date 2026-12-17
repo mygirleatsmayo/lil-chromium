@@ -274,25 +274,28 @@ enum RelayClient {
         throw lastError
     }
 
-    /// A history snapshot and the browser it came from.
-    struct HistoryWindow: Sendable {
+    struct HistoryCursor: Sendable {
         let browser: String
-        let items: [HistoryItem]
+        let token: String
+
+        func token(for target: String) -> String? { target == browser ? token : nil }
     }
 
-    /// Ask for the palette's history snapshot (the whole history window).
-    /// Tries routed sockets in order (steps 1–2, no browser launch) and
-    /// returns the first reply. Throws when no socket answers, so the caller
-    /// can keep the snapshot it has. Blocks; callers use the async
-    /// `historyWindow()`.
-    private static func blockingHistoryWindow() throws -> HistoryWindow {
-        let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString)
+    struct HistoryWindow: Sendable {
+        let browser: String
+        let result: HistoryResultMessage
+    }
+
+    /// Only the browser that supplied the snapshot may update it. A stand-in
+    /// gets a plain request for the full window, even on a retry.
+    private static func blockingHistoryWindow(after cursor: HistoryCursor?) throws -> HistoryWindow {
         var lastError: Error = RelayError.connectFailed
         for target in routedSockets() {
             do {
-                let items = try historyQuery(message, socketPath: target.path)
+                let message = HistoryQueryMessage.historyWindow(id: UUID().uuidString, cursor: cursor?.token(for: target.slug))
+                let result = try historyQuery(message, socketPath: target.path)
                 setLastServed(target.slug)
-                return HistoryWindow(browser: target.slug, items: items)
+                return HistoryWindow(browser: target.slug, result: result)
             } catch {
                 lastError = error
             }
@@ -300,14 +303,10 @@ enum RelayClient {
         throw lastError
     }
 
-    /// `blockingHistoryWindow()` for async callers, which suspend instead of blocking.
-    /// Each read waits up to 15 s for data (`SO_RCVTIMEO`), and that timer
-    /// restarts whenever data arrives, so one call has no fixed bound. It runs
-    /// on a GCD thread: blocking work stays off Swift concurrency's pool,
-    /// which has one thread per core (WWDC22 110350, "Visualize and
-    /// optimize Swift concurrency").
-    static func historyWindow() async throws -> HistoryWindow {
-        try await offConcurrencyPool { try blockingHistoryWindow() }
+    /// Each read waits up to 15 s for data. Keep blocking work off Swift
+    /// concurrency's pool, which has one thread per core.
+    static func historyWindow(after cursor: HistoryCursor?) async throws -> HistoryWindow {
+        try await offConcurrencyPool { try blockingHistoryWindow(after: cursor) }
     }
 
     /// Delete `urls` from the history of `browser`, the one whose snapshot
@@ -334,10 +333,13 @@ enum RelayClient {
     /// gathering the whole window (~0.4 s for 12,400 items on Helium) and then
     /// streams several MB, so its reads get a longer bound and the relay's full
     /// message cap (`LilCodec.maxMessageBytes`). A reported failure throws.
-    static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> [HistoryItem] {
+    static func historyQuery(_ message: HistoryQueryMessage, socketPath: String) throws -> HistoryResultMessage {
         let result = try ask(message, expecting: HistoryResultMessage.self, socketPath: socketPath)
         if result.error != nil { throw RelayError.reportedFailure }
-        return result.items
+        guard result.id == message.id,
+              result.delta != true || (message.cursor != nil && result.cursor != nil && result.windowStart != nil)
+        else { throw RelayError.decodeFailed }
+        return result
     }
 
     /// One history-delete on one relay socket. A whole site is one browser call

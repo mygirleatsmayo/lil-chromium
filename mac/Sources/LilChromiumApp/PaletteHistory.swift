@@ -19,12 +19,16 @@ final class PaletteHistory {
     private(set) var failure: String?
 
     private let model: PaletteModel
-    private let fetch: @Sendable () async throws -> RelayClient.HistoryWindow
+    private var cursor: RelayClient.HistoryCursor?
+    private var windowDays: Int?
+    private let fetch: @Sendable (RelayClient.HistoryCursor?) async throws -> RelayClient.HistoryWindow
     private let delete: @Sendable ([String], String) async throws -> Void
     private var undoTimer: Task<Void, Never>?
 
     init(model: PaletteModel,
-         fetch: @escaping @Sendable () async throws -> RelayClient.HistoryWindow = { try await RelayClient.historyWindow() },
+         fetch: @escaping @Sendable (RelayClient.HistoryCursor?) async throws -> RelayClient.HistoryWindow = {
+             try await RelayClient.historyWindow(after: $0)
+         },
          delete: @escaping @Sendable ([String], String) async throws -> Void = { try await RelayClient.deleteHistory($0, from: $1) }) {
         self.model = model
         self.fetch = fetch
@@ -40,12 +44,21 @@ final class PaletteHistory {
     func refresh(patience: Duration = .zero) {
         let ticket = model.beginRefresh()
         let fetch = fetch
+        let days = model.windowDays
+        let after = days == windowDays && cursor?.browser == model.source ? cursor : nil
+        let previous = model.snapshot
         let deadline = ContinuousClock.now + patience
         Task { @concurrent [weak self] in
             while await self?.model.isNewest(ticket) == true {
-                if let window = try? await fetch() {
-                    let index = Ranking.buildIndex(items: window.items)
-                    await self?.install(index, from: ticket, browser: window.browser)
+                if let window = try? await fetch(after) {
+                    let reply = window.result
+                    let index: Ranking.HistoryIndex
+                    if reply.delta == true, let start = reply.windowStart {
+                        index = previous.merging(reply.items, windowStart: start)
+                    } else {
+                        index = Ranking.buildIndex(items: reply.items)
+                    }
+                    await self?.install(index, from: ticket, window: window, days: days)
                     return
                 }
                 guard ContinuousClock.now < deadline else {
@@ -57,15 +70,19 @@ final class PaletteHistory {
         }
     }
 
-    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket, browser: String) {
-        if model.install(index, from: ticket, browser: browser) { onChange?() }
+    private func install(_ index: Ranking.HistoryIndex, from ticket: PaletteModel.RefreshTicket,
+                         window: RelayClient.HistoryWindow, days: Int) {
+        guard model.install(index, from: ticket, browser: window.browser) else { return }
+        cursor = window.result.cursor.map { RelayClient.HistoryCursor(browser: window.browser, token: $0) }
+        windowDays = days
+        onChange?()
     }
 
     /// A failed or timed-out refresh keeps the snapshot the palette has. With
     /// none, say why.
     private func refreshFailed(_ ticket: PaletteModel.RefreshTicket) {
-        guard model.isNewest(ticket), model.source == nil else { return }
-        model.outage = .primaryOutage()
+        guard model.isNewest(ticket) else { return }
+        model.refreshFailed()
         onChange?()
     }
 
@@ -133,7 +150,13 @@ final class PaletteHistory {
             failure = removals.count == 1
                 ? "Couldn’t remove “\(removals[0].name)”. Try again."
                 : "Couldn’t remove \(removals.count) items. Try again."
-            onChange?()
+            // Chrome deletes each URL separately. A refused URL does not
+            // restore its siblings, so recheck before showing this site again.
+            if removals.first?.browser == model.source && (removals.count > 1 || removals[0].urls.count > 1) {
+                refresh()
+            } else {
+                onChange?()
+            }
         }
     }
 

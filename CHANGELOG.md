@@ -12,6 +12,7 @@
 - A full-screen or zoomed lil no longer sets the size of the next one.
 
 ### Palette (⌘⌥N)
+- The palette reopens faster, even with a long history. It usually checks only the newest visits.
 - **Firefox Places ranking**: how often and how recently you visit sets the order, in both the palette and the hoverbar.
 - **One row per page.** Pages that differ in query string or port get separate rows.
 - **⌘K** lists actions for the selected row. **⌘O** opens it in your primary browser, **⌘C** copies its URL, and **⌃X** removes it from history (**⌘Z** undoes a removal for 7 seconds).

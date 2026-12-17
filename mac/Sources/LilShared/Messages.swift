@@ -253,18 +253,22 @@ public struct HistoryQueryMessage: Codable, Sendable {
     public let id: String
     public let text: String
     public let maxResults: Int
+    public let cursor: String?
+    /// Only a host that understands incremental history adds this on the port.
+    public var allowDelta: Bool?
 
-    public init(id: String, text: String, maxResults: Int) {
+    public init(id: String, text: String, maxResults: Int, cursor: String? = nil) {
         self.type = MessageType.historyQuery.rawValue
         self.id = id
         self.text = text
         self.maxResults = maxResults
+        self.cursor = cursor
     }
 
     /// Every item in the extension's history window (issue #41): `maxResults`
     /// 0 is "no cap".
-    public static func historyWindow(id: String) -> HistoryQueryMessage {
-        HistoryQueryMessage(id: id, text: "", maxResults: 0)
+    public static func historyWindow(id: String, cursor: String? = nil) -> HistoryQueryMessage {
+        HistoryQueryMessage(id: id, text: "", maxResults: 0, cursor: cursor)
     }
 }
 
@@ -311,12 +315,19 @@ public struct HistoryResultMessage: Codable, Sendable {
     public let id: String
     public let items: [HistoryItem]
     public let error: HistoryResultError?
+    public let cursor: String?
+    public let delta: Bool?
+    /// The browser's lower time bound in milliseconds, including on an empty delta.
+    public let windowStart: Double?
 
-    public init(id: String, items: [HistoryItem]) {
+    public init(id: String, items: [HistoryItem], cursor: String? = nil, delta: Bool? = nil, windowStart: Double? = nil) {
         self.type = MessageType.historyResult.rawValue
         self.id = id
         self.items = items
         self.error = nil
+        self.cursor = cursor
+        self.delta = delta
+        self.windowStart = windowStart
     }
 
     private init(id: String, error: HistoryResultError) {
@@ -324,6 +335,9 @@ public struct HistoryResultMessage: Codable, Sendable {
         self.id = id
         self.items = []
         self.error = error
+        self.cursor = nil
+        self.delta = nil
+        self.windowStart = nil
     }
 
     public static func failed(id: String, _ error: HistoryResultError) -> HistoryResultMessage {

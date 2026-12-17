@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { boot, WORKER_PATH } from "./harness.js";
 import { fixture } from "./fixture.js";
+import { chromeState } from "./chrome.js";
 
 function sender(win) {
   const tab = win.tabs[0];
@@ -630,6 +631,102 @@ test("the palette's history-window query returns every item in the window, not a
   assert.equal(reply.id, query.id);
   assert.equal(reply.items.length, 3500);
   assert.ok(!reply.items.some((i) => i.url === "https://ancient.example/"));
+});
+
+const deltaQuery = fixture("message-history-query-delta");
+
+async function historyReply(env, cursor, overrides = {}) {
+  await env.deliver({ ...deltaQuery, cursor, ...overrides });
+  return env.outgoing().at(-1);
+}
+
+test("the palette reads only the inclusive tail, with current titles and counts", async () => {
+  const expected = fixture("message-history-result-delta");
+  const latest = { ...expected.items[0], title: "Loading", visitCount: 1 };
+  const older = { url: "https://older.example/", lastVisitTime: latest.lastVisitTime - 5000 };
+  const env = await boot({ history: [older, latest], clock: true });
+  const cold = await historyReply(env);
+  assert.equal(cold.delta, false);
+  assert.equal(cold.items.length, 2);
+  Object.assign(latest, expected.items[0]);
+  const reply = await historyReply(env, cold.cursor);
+  assert.ok(reply.cursor && reply.cursor !== cold.cursor);
+  assert.deepEqual({ ...reply, cursor: expected.cursor }, expected);
+  assert.equal((await historyReply(env, cold.cursor)).items.length, 2, "a lost reply forces a full read");
+});
+
+test("an old component, worker restart or changed window gives a full reply", async () => {
+  const env = await boot({ history: datedHistory() });
+  let reply = await historyReply(env);
+  for (const overrides of [{ allowDelta: undefined }, { cursor: undefined }]) {
+    reply = await historyReply(env, reply.cursor, overrides);
+    assert.equal(reply.delta, false);
+    assert.equal(reply.items.length, 3);
+  }
+  await env.restartWorker();
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.equal(reply.items.length, 3);
+  await env.deliver({ ...fixture("message-config-update"), history: { windowDays: 0 } });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.equal(reply.items.length, 4);
+});
+
+test("visits synced behind the cutoff and titles changed on older tabs appear on the next open", async () => {
+  const history = datedHistory();
+  const env = await boot({ history: history.slice(0, 2) });
+  let reply = await historyReply(env);
+  const synced = history[2];
+  chromeState(env.chrome).history.push(synced);
+  await env.chrome.history.onVisited.fire(synced);
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.ok(reply.items.some((item) => item.url === synced.url));
+
+  synced.title = "Updated";
+  await env.chrome.tabs.onUpdated.fire(99, { title: synced.title }, { id: 99, url: synced.url });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.equal(reply.items.find((item) => item.url === synced.url).title, "Updated");
+});
+
+test("palette deletion, History and Clear Browsing Data each invalidate the last snapshot", async () => {
+  const history = datedHistory().slice(0, 3);
+  const env = await boot({ history });
+  let reply = await historyReply(env);
+  await env.deliver({ ...fixture("message-history-delete"), urls: [history[0].url] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items.map((item) => item.url), history.slice(1).map((item) => item.url));
+
+  await env.chrome.history.deleteUrl({ url: history[1].url });
+  await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [history[1].url] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items.map((item) => item.url), [history[2].url]);
+
+  chromeState(env.chrome).history.length = 0;
+  await env.chrome.history.onVisitRemoved.fire({ allHistory: true, urls: [] });
+  reply = await historyReply(env, reply.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, []);
+});
+
+test("a removal during a search discards the stale reply before it reaches the app", async () => {
+  const env = await boot({ history: datedHistory() });
+  const cold = await historyReply(env);
+  const search = env.chrome.history.search;
+  env.chrome.history.search = async (query) => {
+    const stale = await search(query);
+    env.chrome.history.search = search;
+    await env.chrome.history.deleteUrl({ url: stale[0].url });
+    await env.chrome.history.onVisitRemoved.fire({ allHistory: false, urls: [stale[0].url] });
+    return stale;
+  };
+  const reply = await historyReply(env, cold.cursor);
+  assert.equal(reply.delta, false);
+  assert.deepEqual(reply.items, cold.items.slice(1));
 });
 
 test("a rejected history search replies as a failure, not an empty history (#41)", async () => {

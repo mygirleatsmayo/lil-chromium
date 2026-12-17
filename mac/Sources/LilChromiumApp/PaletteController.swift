@@ -110,8 +110,7 @@ final class PaletteController: NSObject, NSTextFieldDelegate {
         content.tabHint.show(nil)
         currentReturnChord = .plain
 
-        // Show what the last snapshot holds at once (~1 ms at 20,000 items),
-        // then again when the fresh one lands.
+        // The field is ready while the browser checks the snapshot.
         cancelPendingRank()
         history.refresh()
         render(model.rows(for: ""), resetSelection: true)

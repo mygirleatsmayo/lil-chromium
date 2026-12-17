@@ -23,4 +23,8 @@ Only what the JSON cannot show: sender, receiver, reply, and what happens on sil
 | `open-settings` | extension → host | none | The host opens the app's Settings URL by the app's bundle ID. |
 | `lil-focus-trace` | `scripts/focus-loop.mjs` → extension | none | Diagnostics only. The host forwards only lines `FocusTraceControl.swift` accepts. |
 
+For the palette’s uncapped, empty-text `history-query`, the app sends the last installed `cursor` only to the same browser for the same history window. The host adds `allowDelta` on the port. Only the worker that issued that cursor can answer with `delta: true`. The app replaces items by exact URL and drops visits older than `windowStart` (milliseconds since the Unix epoch), even when the reply has no items. Only the newest refresh installs its rows and next cursor together.
+
+A missing or stale cursor, an older component, a changed window, a deletion, or a visit synced from before the last search boundary gets a full window. A reply without `delta: true` always replaces the snapshot.
+
 With no port, the host answers `history-query` and `history-delete` itself with `error: "extension-disconnected"`.

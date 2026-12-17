@@ -113,11 +113,27 @@ struct PaletteRemovalTests {
         #expect(titles(model, "page").contains("Page A"))
     }
 
+    @Test("A failed batch only restores URLs the browser still has", .timeLimit(.minutes(1)))
+    @MainActor func partialDelete() async throws {
+        let model = model()
+        let history = PaletteHistory(model: model, fetch: { _ in
+            let reply = HistoryResultMessage(id: "1", items: [site[2]])
+            return RelayClient.HistoryWindow(browser: "helium", result: reply)
+        }, delete: { _, _ in throw CancellationError() })
+        history.remove(try removal("Page A", "page", in: model))
+        await withCheckedContinuation { ready in
+            history.onChange = { if history.failure != nil { ready.resume() } }
+            history.paletteClosed()
+        }
+        let remaining = try removal("Page A", "page", in: model)
+        #expect(remaining.urls == [site[2].url])
+    }
+
     @Test("A failed delete brings the rows back and says so", .bug(id: 57), .timeLimit(.minutes(1)))
     @MainActor func aFailedDeleteBringsTheRowsBack() async throws {
         let model = model()
         try await confirmation { asked in
-            let history = PaletteHistory(model: model, fetch: { throw CancellationError() }, delete: { urls, browser in
+            let history = PaletteHistory(model: model, fetch: { _ in throw CancellationError() }, delete: { urls, browser in
                 #expect(urls.count == 2)
                 #expect(browser == "helium")
                 asked()
@@ -133,6 +149,40 @@ struct PaletteRemovalTests {
             #expect(history.failure == "Couldn’t remove “Page A”. Try again.")
             #expect(titles(model, "page").contains("Page A"))
         }
+    }
+}
+
+struct PaletteHistoryTests {
+    @Test("The palette hides unconfirmed rows, merges only its own window and resets on a window change",
+          .timeLimit(.minutes(1)))
+    @MainActor func refresh() async {
+        let model = PaletteModel()
+        let history = PaletteHistory(model: model, fetch: { cursor in
+            let reply: HistoryResultMessage
+            if let cursor {
+                #expect(cursor.browser == "chrome")
+                #expect(cursor.token == "first")
+                reply = HistoryResultMessage(id: "2", items: [visit("https://new.example/", "New")],
+                                             cursor: "second", delta: true, windowStart: 0)
+            } else {
+                reply = HistoryResultMessage(id: "1", items: [visit("https://original.example/", "Original")],
+                                             cursor: "first")
+            }
+            return RelayClient.HistoryWindow(browser: "chrome", result: reply)
+        })
+        func open() async -> Set<String> {
+            await withCheckedContinuation { ready in
+                history.onChange = { ready.resume() }
+                history.refresh()
+                #expect(model.rows(for: "").isEmpty)
+                #expect(model.copy().results(for: "ori").autocompleteOrigin == nil)
+            }
+            return Set(model.rows(for: "").map(\.title))
+        }
+        #expect(await open() == ["Original"])
+        #expect(await open() == ["Original", "New"])
+        model.windowDays = 1
+        #expect(await open() == ["Original"])
     }
 }
 

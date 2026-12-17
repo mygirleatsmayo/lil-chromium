@@ -124,7 +124,7 @@ final class Relay {
             // No extension to ask is a failure, not an empty history: the
             // app keeps its snapshot.
             let id = env.id ?? UUID().uuidString
-            ask(line, id: id, kind: env.type, for: conn,
+            ask(Self.historyRequest(line), id: id, kind: env.type, for: conn,
                 ifDisconnected: HistoryResultMessage.failed(id: id, .extensionDisconnected))
 
         case MessageType.historyDelete.rawValue:
@@ -157,6 +157,15 @@ final class Relay {
             // Unknown from socket -> forward to extension verbatim.
             forwardToExtension(line, kind: "unknown(\(env.type))")
         }
+    }
+
+    /// An older host forwards the socket line unchanged. Only opt in when
+    /// the app supplied a cursor, and only re-encode the small request.
+    static func historyRequest(_ line: Data) -> Data {
+        guard var query = try? LilCodec.decodeLine(HistoryQueryMessage.self, from: line),
+              query.cursor != nil else { return line }
+        query.allowDelta = true
+        return (try? LilCodec.encode(query)) ?? line
     }
 
     /// Forward a request the extension answers, and remember who asked. With no

@@ -201,6 +201,7 @@ async function getContext() {
 
 async function storeContext(ctx) {
   contextCache = normalizeContext(ctx);
+  if (paletteSnapshot && paletteSnapshot.windowDays !== contextCache.history.windowDays) invalidateHistory();
   contextTs = Date.now();
   await safe(
     chrome.storage.local.set({ [CONTEXT_KEY]: contextCache, [CONTEXT_TS_KEY]: contextTs }),
@@ -776,38 +777,86 @@ async function broadcastToLils(message) {
 // The oldest visit `history.search` may return under the configured window.
 // 0 ("All") must pass startTime 0 explicitly: an omitted startTime means
 // "the last 24 hours" to chrome.history.search.
-async function historyStartTime() {
-  const { windowDays } = (await getContext()).history;
+function historyStartTime(windowDays) {
   return windowDays === 0 ? 0 : Date.now() - windowDays * DAY_MS;
 }
 
+// Only the last palette reply can be continued. Losing a reply or restarting
+// the worker therefore costs one full read. No history is persisted here.
+let paletteSnapshot = null;
+let historyRevision = 0;
+
+function invalidateHistory() {
+  historyRevision++;
+  paletteSnapshot = null;
+  suggestionBurst = null;
+}
+
+chrome.history.onVisitRemoved.addListener(invalidateHistory);
+chrome.history.onVisited.addListener(({ lastVisitTime }) => {
+  // Sync can add visits from days ago. The next time-bounded search would
+  // miss those, so let Chrome give us the authoritative window again.
+  if (paletteSnapshot && (!Number.isFinite(lastVisitTime) || lastVisitTime < paletteSnapshot.since)) {
+    invalidateHistory();
+  }
+});
+
+chrome.tabs.onUpdated.addListener((_, change, tab) => {
+  // A title may settle after a later page was visited. Most are in the next
+  // search anyway. Check the rest before trusting a partial result.
+  if (paletteSnapshot && "title" in change && tab && !tab.incognito && /^https?:/.test(tab.url)) {
+    paletteSnapshot.titles.add(tab.url);
+    if (paletteSnapshot.titles.size > 256) paletteSnapshot = null;
+  }
+});
+
 async function answerHistoryQuery(msg) {
-  // A rejected search is a failure, never an empty history: the palette keeps
-  // the snapshot it has.
-  const results = await safe(
-    chrome.history.search({
-      text: typeof msg.text === "string" ? msg.text : "",
-      // maxResults 0 = no cap: every item in the window (the palette's
-      // snapshot, issue #41). verified: Helium (Chromium) 2026-11-19 —
-      // maxResults 0 and 100000 both returned the same 12,403 items reaching
-      // back 90 days; 3000 reached 19 days.
-      maxResults: typeof msg.maxResults === "number" ? msg.maxResults : 100,
-      startTime: await historyStartTime(),
-    }),
-    "history.search"
-  );
-  if (!results) {
-    postToHost({ type: "history-result", id: msg.id, items: [], error: "history-search-failed" });
+  const text = typeof msg.text === "string" ? msg.text : "";
+  // maxResults 0 = no cap: every item in the window (the palette's
+  // snapshot, issue #41). verified: Helium (Chromium) 2026-11-19 —
+  // maxResults 0 and 100000 both returned the same 12,403 items reaching
+  // back 90 days; 3000 reached 19 days.
+  const maxResults = typeof msg.maxResults === "number" ? msg.maxResults : 100;
+  const palette = text === "" && maxResults === 0;
+  for (;;) {
+    const { windowDays } = (await getContext()).history;
+    const windowStart = historyStartTime(windowDays);
+    const prior = paletteSnapshot;
+    const delta =
+      palette && msg.allowDelta === true && prior !== null && msg.cursor === prior.cursor &&
+      windowDays === prior.windowDays && windowStart >= prior.windowStart;
+    const startTime = delta ? Math.max(windowStart, prior.since) : windowStart;
+    const revision = historyRevision;
+    // Listen for changes even while search is pending. Keep the cursor local
+    // too, so a stale reply can never claim a later search's cursor.
+    const next = { cursor: crypto.randomUUID(), windowDays, windowStart, since: Date.now(), titles: new Set() };
+    if (palette) paletteSnapshot = next;
+    const results = await safe(chrome.history.search({ text, maxResults, startTime }), "history.search");
+    if (!results) {
+      postToHost({ type: "history-result", id: msg.id, items: [], error: "history-search-failed" });
+      return;
+    }
+    // Even a full read can race a removal, a window change or a sync.
+    if (revision !== historyRevision) continue;
+    if (delta && prior.titles.size) {
+      for (const item of results) prior.titles.delete(item.url);
+      if (prior.titles.size) continue; // msg.cursor no longer matches, so this reads the whole window
+    }
+    const items = results.map((h) => ({
+      url: h.url,
+      title: h.title || "",
+      lastVisitTime: h.lastVisitTime || 0,
+      visitCount: h.visitCount || 0,
+      typedCount: h.typedCount || 0,
+    }));
+    // Include ties and the newest page's late title. Chromium timestamps
+    // have fractional milliseconds. Never advance past the start of this read.
+    let latest = startTime;
+    for (const item of items) latest = Math.max(latest, item.lastVisitTime);
+    if (items.length) next.since = Math.min(next.since, Math.floor(latest));
+    postToHost({ type: "history-result", id: msg.id, items, ...(palette && { cursor: next.cursor, delta, windowStart }) });
     return;
   }
-  const items = results.map((h) => ({
-    url: h.url,
-    title: h.title || "",
-    lastVisitTime: h.lastVisitTime || 0,
-    visitCount: h.visitCount || 0,
-    typedCount: h.typedCount || 0,
-  }));
-  postToHost({ type: "history-result", id: msg.id, items });
 }
 
 // The palette's Remove from History (issue #57): delete every visit to each
@@ -817,7 +866,7 @@ async function answerHistoryDelete(msg) {
   // `deleteUrl` throws on a malformed argument; inside an async callback that
   // is a rejection like any other.
   const outcomes = await Promise.allSettled(urls.map(async (url) => chrome.history.deleteUrl({ url })));
-  suggestionBurst = null; // its index still holds the deleted pages
+  invalidateHistory();
   const failed = outcomes.some((outcome) => outcome.status === "rejected");
   if (failed) log("history-delete failed");
   postToHost({ type: "history-deleted", id: msg.id, ...(failed && { error: "history-delete-failed" }) });
@@ -2844,9 +2893,9 @@ const SUGGESTION_BURST_MS = 10 * 1000; // longest pause within a burst
 let suggestionBurst = null; // { windowDays, index: Promise<index | null> }
 let suggestionExpiry;
 
-async function loadHistoryIndex() {
+async function loadHistoryIndex(windowDays) {
   const items = await safe(
-    chrome.history.search({ text: "", maxResults: 0, startTime: await historyStartTime() }),
+    chrome.history.search({ text: "", maxResults: 0, startTime: historyStartTime(windowDays) }),
     "omnibox history.search"
   );
   return items && buildHistoryIndex(items, Date.now());
@@ -2856,7 +2905,7 @@ async function loadHistoryIndex() {
 // even if the user only opened the field to copy the address.
 async function suggestionIndex() {
   const { windowDays } = (await getContext()).history;
-  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex() };
+  if (suggestionBurst?.windowDays !== windowDays) suggestionBurst = { windowDays, index: loadHistoryIndex(windowDays) };
   clearTimeout(suggestionExpiry);
   suggestionExpiry = setTimeout(() => (suggestionBurst = null), SUGGESTION_BURST_MS);
   const burst = suggestionBurst;

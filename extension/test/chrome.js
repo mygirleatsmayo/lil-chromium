@@ -208,6 +208,7 @@ export function createChrome(options = {}) {
   }
 
   const events = {
+    history: { onVisited: makeEvent(), onVisitRemoved: makeEvent() },
     runtime: { onMessage: makeEvent(), onStartup: makeEvent(), onInstalled: makeEvent() },
     windows: { onFocusChanged: makeEvent(), onBoundsChanged: makeEvent(), onRemoved: makeEvent() },
     tabs: {
@@ -796,6 +797,7 @@ export function createChrome(options = {}) {
     },
     bookmarks,
     history: {
+      ...events.history,
       async search({ text = "", maxResults, startTime } = {}) {
         if (rejectHistorySearch) throw new Error("history.search rejected");
         const q = String(text).toLowerCase();
