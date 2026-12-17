@@ -306,6 +306,13 @@ test("the red button of a window that isn't the focused lil moves no focus", asy
   assert.deepEqual(requests(env, "restore-focus"), []);
 });
 
+test("a close request racing a move out of a lil cannot close the ordinary window", async () => {
+  const env = await boot();
+  const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal" });
+  await env.message({ action: "closeWindow" }, sender(normal));
+  assert.ok(env.windows().some((w) => w.id === normal.id));
+});
+
 test("only documents in a lil get the close key", async () => {
   const env = await bootInBackground();
   const normal = await env.chrome.windows.create({ url: "https://normal.example/", type: "normal", focused: false });

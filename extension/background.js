@@ -490,14 +490,15 @@ let lilsComingForward = 0; // focus changes during one are not the user's
 function askToFront(win, extra) {
   const id = "lil-" + win.id;
   const bounds = { left: win.left, top: win.top, width: win.width, height: win.height };
+  let timer;
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, FRONT_REPLY_MS, null);
-    frontReplies.set(id, (answer) => {
-      clearTimeout(timer);
-      resolve(answer);
-    });
-    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) frontReplies.get(id)(null);
-  }).finally(() => frontReplies.delete(id));
+    frontReplies.set(id, resolve);
+    if (!postToHost({ type: "front-lil", id, bounds, ...extra })) resolve(null);
+    else timer = setTimeout(resolve, FRONT_REPLY_MS, null);
+  }).finally(() => {
+    clearTimeout(timer);
+    frontReplies.delete(id);
+  });
 }
 
 async function bringLilForward(win) {
@@ -1132,16 +1133,16 @@ function signalCreationChange() {
   settled.resolve();
 }
 
-// Settles once `windowId` is a known lil, or no pending creation can still be
+// Answers once `windowId` is a known lil, or no pending creation can still be
 // its own: its own creation, or one whose window is not yet known. Re-checked
 // on every creation change, not fixed when the wait starts.
-async function lilCreationSettled(windowId) {
+async function isLilAfterCreation(windowId) {
   for (;;) {
     // Take the signal before checking, so a change during the check still wakes us.
     const changed = creationChange.promise;
-    if (await isEphemeralWindow(windowId)) return;
+    if (await isEphemeralWindow(windowId)) return true;
     const couldBeSender = (c) => c.windowId === undefined || c.windowId === windowId;
-    if (![...lilCreations].some(couldBeSender)) return;
+    if (![...lilCreations].some(couldBeSender)) return false;
     await changed;
   }
 }
@@ -1510,11 +1511,10 @@ async function restoreWindows() {
   const entries = await updateRegistry((reg) => {
     const parked = Object.entries(reg);
     for (const [key] of parked) delete reg[key];
+    priorContexts.clear();
     return parked;
   });
   if (!entries.length) return;
-
-  priorContexts.clear();
 
   const ctx = await getContext();
 
@@ -1674,6 +1674,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   const teardownRestore = teardownRestores.get(windowId);
   teardownRestores.delete(windowId);
   closingWindows.delete(windowId);
+  for (const tabId of windowTabs.get(windowId) || []) tabWindows.delete(tabId);
   windowTabs.delete(windowId);
   everFocused.delete(windowId);
   explicitFocus.delete(windowId);
@@ -2684,9 +2685,10 @@ async function tabIsInLil(tabId) {
   // A commit can wake the worker before its window snapshot arrives.
   const windowId = tabWindows.get(tabId) ?? (await safe(chrome.tabs.get(tabId), "tabs.get commit"))?.windowId;
   if (windowId === undefined) return false;
-  await lilCreationSettled(windowId);
-  if (tabWindows.has(tabId) && tabWindows.get(tabId) !== windowId) return false;
-  return isEphemeralWindow(windowId);
+  const inLil = await isLilAfterCreation(windowId);
+  // A second move can overtake the first while creation is pending.
+  if (tabWindows.has(tabId) && tabWindows.get(tabId) !== windowId) return tabIsInLil(tabId);
+  return inLil;
 }
 
 // The nap page takes the place of the page it covers, and waking puts that
@@ -3000,9 +3002,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           // A known lil answers at once; any other sender may be a lil still
           // being created. Only this answer waits: isEphemeralWindow also
           // runs inside createLil, where waiting would deadlock.
-          if (senderWindowId !== undefined) await lilCreationSettled(senderWindowId);
           sendResponse({
-            ephemeral: await isEphemeralWindow(senderWindowId),
+            ephemeral: senderWindowId !== undefined && (await isLilAfterCreation(senderWindowId)),
             incognito: incognitoLils.has(senderWindowId),
           });
           return;
@@ -3179,10 +3180,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         case "closeWindow": {
-          if (senderWindowId !== undefined) {
-            await closeLil(senderWindowId, "windows.remove close");
-          }
-          sendResponse({ ok: true });
+          // A moved tab can still have the old key listener until it hears from us.
+          const inLil = await isEphemeralWindow(senderWindowId);
+          if (inLil) await closeLil(senderWindowId, "windows.remove close");
+          sendResponse({ ok: inLil });
           return;
         }
         default:

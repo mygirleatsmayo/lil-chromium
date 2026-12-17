@@ -263,6 +263,17 @@ test("a drag writes the first and final frames and the next lil gets the latest 
   assert.equal(env.windows().at(-1).width, 860);
 });
 
+test("closing a lil before the trailing write saves its last size without reviving it", async () => {
+  const env = await boot({ clock: true });
+  const lil = await openTitledLil(env);
+  await env.chrome.windows.update(lil.id, { width: 800 });
+  await env.chrome.windows.update(lil.id, { width: 840 });
+  await env.chrome.windows.remove(lil.id);
+  assert.equal((await env.chrome.storage.local.get("lastSize")).lastSize.width, 840);
+  await env.clock.advance(200);
+  assert.equal(env.registry()[lil.id], undefined);
+});
+
 test("a worker restart during a drag recovers the live lil's final frame", async () => {
   const env = await boot({ clock: true });
   const lil = await openTitledLil(env);
