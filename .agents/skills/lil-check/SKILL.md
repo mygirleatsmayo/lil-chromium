@@ -1,5 +1,5 @@
 ---
-name: live-check
+name: lil-check
 description: Call before a live check (running Lil Chromium or a browser on screen), or when the Mac reads as locked.
 ---
 
