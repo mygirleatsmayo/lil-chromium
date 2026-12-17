@@ -1,12 +1,15 @@
 .DS_Store
 mac/.build/
 mac/build/
+.swiftpm/
 *.pem
 node_modules/
 # Installed skills come back from skills-lock.json; skills written here are tracked.
 /.agents/skills/*
 !/.agents/skills/live-check/
 /README.local.md
+# Local-only archive; tracked archives live beside what they archive.
+/_archive/
 /.atuin
 
 
