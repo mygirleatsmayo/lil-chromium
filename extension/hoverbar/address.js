@@ -1,11 +1,10 @@
 // The address field: the page's address at rest, an input with suggestions
 // (an omnibox) while it is edited.
 
-function createAddress({ signal, root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
+function createAddress({ root, field, display, input, list, icons, send, searchEngine, onEdit, onDone, onCancel }) {
   let suggestions = []; // [{type: "history"|"search", url?, title, detail?, query?}]
   let chosen = -1;
   let asked = 0;
-  let querying = false; // suggestions open or pending
   let shown = ""; // the address the display holds
 
   const editing = () => !input.classList.contains("hidden");
@@ -46,7 +45,6 @@ function createAddress({ signal, root, field, display, input, list, icons, send,
   // Closing, by any path, drops any reply still pending.
   function close() {
     asked++;
-    querying = false;
     suggestions = [];
     choose(-1);
     list.classList.remove("open");
@@ -108,7 +106,6 @@ function createAddress({ signal, root, field, display, input, list, icons, send,
   async function query() {
     const q = typedQuery();
     if (!q) return close();
-    querying = true;
     const ask = ++asked; // supersedes any reply still pending
     const resp = await send({ action: "omnibox", query: q });
     if (ask !== asked || root.activeElement !== input) return;
@@ -147,12 +144,6 @@ function createAddress({ signal, root, field, display, input, list, icons, send,
     if (index >= 0) go(index);
   });
 
-  // History may have been cleared in another window while this list stayed open.
-  window.addEventListener("focus", () => {
-    if (!querying) return;
-    close();
-    void query();
-  }, { signal });
   input.addEventListener("input", query);
   input.addEventListener("blur", stop);
   input.addEventListener("keydown", (e) => {

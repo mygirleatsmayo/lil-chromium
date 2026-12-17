@@ -72,7 +72,6 @@ function createHoverbar({ signal, send, context, back }) {
   const icons = createSiteIcons(send);
   const bookmarks = createBookmarks({ root, layer, panel: $(".bookmark"), star: $(".star"), toasts, send, signal });
   const address = createAddress({
-    signal,
     root,
     field: $(".addrwrap"),
     display: $(".url"),
