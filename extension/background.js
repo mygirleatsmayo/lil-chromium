@@ -1596,8 +1596,10 @@ async function restoreWindows() {
     // Slept lils reopen straight to their sleep page (screenshot still in IDB).
     const slept = entry.slept && entry.sleepCaptureKey && entry.originalUrl;
 
-    // One at a time, in registry order: concurrent windows.create calls finish
-    // in any order, so the lils would stack differently from launch to launch.
+    // One at a time, in registry order: openLil awaits other calls before
+    // windows.create, so concurrent restores would create, and stack, the lils
+    // in a different order on each launch. It also keeps at most one creation
+    // pending, so isLilAfterCreation waits less.
     // eslint-disable-next-line no-await-in-loop
     const win = await openLil({
       url: slept ? napUrlOf(entry, ctx) : entry.url,
@@ -2478,8 +2480,9 @@ async function runSweep() {
     const focusedTop =
       lastFocused && lastFocused.focused && lastFocused.id !== undefined ? lastFocused.id : null;
 
-    // One lil at a time: nothing waits on the sweep, and naps queue on the
-    // capture throttle anyway.
+    // One lil at a time. Order does not matter here, but concurrency would
+    // gain nothing: nothing waits on the sweep, and naps queue on the capture
+    // throttle anyway.
     /* eslint-disable no-await-in-loop */
     for (const [key, entry] of Object.entries(reg)) {
       const windowId = parseInt(key, 10);
