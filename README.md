@@ -37,7 +37,7 @@ flowchart TB
 - Lils are real browser tabs: video, audio, Slack, and dev tools all work.
 - Lils parked for days **survive browser restarts**, and they reopen at the same size and position.
 
-Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly (PopClip, for example) stay in that browser, because Lil Chromium never sees the event. PopClip doesn't currently recognize Chrome Beta, so its actions there fall back to the system default browser.
+Lil Chromium catches links other apps send to the system default browser and opens them as lils in your primary browser. Tools that target a recognized browser directly (PopClip, for example) stay in that browser, because Lil Chromium never sees the event.
 
 ## Install (~3 minutes)
 
